@@ -26,6 +26,7 @@ import 'package:mangayomi/eval/model/m_home_section.dart';
 import 'package:mangayomi/services/get_popular.dart';
 import 'package:mangayomi/services/isolate_service.dart';
 import 'package:mangayomi/services/listing_filters.dart';
+import 'package:mangayomi/services/photo_filter.dart';
 import 'package:mangayomi/services/get_source_baseurl.dart';
 import 'package:mangayomi/services/missing_cover_fetcher.dart';
 import 'package:mangayomi/services/search.dart';
@@ -743,7 +744,7 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
                         }
                       }
                       if (_mangaList.isEmpty && data!.list.isNotEmpty) {
-                        _mangaList.addAll(data.list);
+                        _mangaList.addAll(visibleBrowseEntries(data.list));
                         _requestMissingCovers(data.list);
                       }
                       Widget buildProgressIndicator() {

@@ -101,6 +101,18 @@ refreshPreferences() { return this.getSourcePreferences(); }
 `layout` may be `grid`, `list`, or `carousel`. A source that does not define
 `getHomeSections` keeps Popular and Latest.
 
+## Folders, albums, and photos
+
+A list item or chapter may set `kind` to `profile`, `album`, `live`, `folder`,
+or `category`, and `mediaType` to `video` or `image`. `videoCount` and
+`imageCount` are optional.
+
+The app drops photo entries from the list the extension already returned. It
+does not fetch anything else and does not open subfolders to decide. A folder
+is hidden before it is opened only when `videoCount` is 0 and `imageCount` is
+above 0. Otherwise the folder stays visible and is hidden after it is opened
+if that page contains no video. Covers, thumbnails, and posters are unchanged.
+
 ## Covers, video links, and errors
 
 No new hook is required for these:

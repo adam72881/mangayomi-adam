@@ -5,6 +5,7 @@ import 'package:mangayomi/models/manga.dart';
 import 'package:mangayomi/models/source.dart';
 import 'package:mangayomi/repositories/chapter_repository.dart';
 import 'package:mangayomi/services/isolate_service.dart';
+import 'package:mangayomi/services/photo_filter.dart';
 import 'package:mangayomi/utils/extensions/string_extensions.dart';
 
 /// Pagination state for a title whose source implements getEpisodes.
@@ -48,7 +49,7 @@ Future<bool> loadNextEpisodePage({
   };
   final now = DateTime.now().millisecondsSinceEpoch;
   final added = <Chapter>[];
-  for (final MChapter episode in next.episodes) {
+  for (final MChapter episode in visibleFolderEntries(next.episodes)) {
     final url = episode.url?.trim();
     if (url == null || url.isEmpty) continue;
     final key = url.getUrlWithoutDomain;

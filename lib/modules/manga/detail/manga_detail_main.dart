@@ -7,7 +7,9 @@ import 'package:mangayomi/modules/manga/detail/providers/update_manga_detail_pro
 import 'package:mangayomi/modules/manga/detail/providers/isar_providers.dart';
 import 'package:mangayomi/modules/widgets/error_text.dart';
 import 'package:mangayomi/modules/widgets/progress_center.dart';
+import 'package:mangayomi/repositories/manga_repository.dart';
 import 'package:mangayomi/repositories/source_repository.dart';
+import 'package:mangayomi/services/photo_filter.dart';
 
 class MangaReaderDetail extends ConsumerStatefulWidget {
   final int mangaId;
@@ -30,6 +32,12 @@ class _MangaReaderDetailState extends ConsumerState<MangaReaderDetail> {
     await ref.read(
       updateMangaDetailProvider(mangaId: widget.mangaId, isInit: true).future,
     );
+    if (photoOnlyFolderIds.remove(widget.mangaId) && mounted) {
+      final link = mangaRepository.findById(widget.mangaId)?.link;
+      if (link != null && link.isNotEmpty) photoOnlyFolderLinks.add(link);
+      Navigator.of(context).pop();
+      return;
+    }
     if (mounted) {
       setState(() {
         _isLoading = false;

@@ -7,12 +7,14 @@ import 'package:mangayomi/repositories/manga_repository.dart';
 import 'package:mangayomi/repositories/update_repository.dart';
 import 'package:mangayomi/services/chapter_cache.dart';
 import 'package:mangayomi/services/downloaded_chapter.dart';
+import 'package:mangayomi/eval/model/m_chapter.dart';
 import 'package:mangayomi/eval/model/m_episode_page.dart';
 import 'package:mangayomi/providers/browse_state_provider.dart';
 import 'package:mangayomi/services/get_detail.dart';
 import 'package:mangayomi/services/data_image.dart';
 import 'package:mangayomi/services/episode_pages.dart';
 import 'package:mangayomi/services/isolate_service.dart';
+import 'package:mangayomi/services/photo_filter.dart';
 import 'package:mangayomi/utils/extensions/string_extensions.dart';
 import 'package:mangayomi/utils/fetch_interval.dart';
 import 'package:mangayomi/utils/utils.dart';
@@ -111,7 +113,13 @@ Future<dynamic> updateMangaDetail(
       ..lastUpdate = now
       ..updatedAt = now;
 
-    final chaps = getManga.chapters;
+    final returnedChapters = getManga.chapters ?? const <MChapter>[];
+    final chaps = visibleFolderEntries(returnedChapters);
+    // Opened folder with photos and no videos: remember it so the parent can
+    // hide it. No subfolder was fetched to decide this.
+    if (returnedChapters.isNotEmpty && chaps.isEmpty) {
+      photoOnlyFolderIds.add(mangaId);
+    }
 
     final metadata = manga;
     final aliases = <int, Chapter>{};
@@ -157,7 +165,7 @@ Future<dynamic> updateMangaDetail(
       manga = current;
       final savedMangaId = await mangaRepository.putAsync(manga);
 
-      if (chaps == null || chaps.isEmpty) return;
+      if (chaps.isEmpty) return;
 
       final existingChapters = consolidated.chapters;
       final recognition = ChapterRecognition();
@@ -262,6 +270,8 @@ Future<dynamic> updateMangaDetail(
             description: chap.description,
             downloadSize: chap.downloadSize,
             duration: chap.duration,
+            kind: chap.kind,
+            mediaType: chap.mediaType,
           )..manga.value = manga;
 
           if (alreadyRead) {

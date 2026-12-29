@@ -26,6 +26,7 @@ import 'package:mangayomi/repositories/chapter_repository.dart';
 import 'package:mangayomi/repositories/download_repository.dart';
 import 'package:mangayomi/providers/browse_state_provider.dart';
 import 'package:mangayomi/repositories/manga_repository.dart';
+import 'package:mangayomi/services/photo_filter.dart';
 import 'package:mangayomi/services/episode_pages.dart';
 import 'package:mangayomi/utils/utils.dart';
 import 'package:mangayomi/modules/widgets/bottom_select_bar.dart';
@@ -153,7 +154,19 @@ class _MangaDetailViewState extends ConsumerState<MangaDetailView>
     return ChapterSelectionResetScope(
       child: chapters.when(
         data: (_) {
-          List<Chapter> chapters = widget.manga!.getSortedFilteredChapters();
+          List<Chapter> chapters = widget.manga!
+              .getSortedFilteredChapters()
+              .where(
+                (chapter) =>
+                    !photoOnlyFolderLinks.contains(chapter.url ?? '') &&
+                    !isPhotoEntry(
+                      kind: chapter.kind,
+                      mediaType: chapter.mediaType,
+                      url: chapter.url,
+                      name: chapter.name,
+                    ),
+              )
+              .toList();
           ref.read(chaptersListttStateProvider.notifier).set(chapters);
           _notifyUnrecognizedChapterNumbers();
           return _buildWidget(chapters: chapters);

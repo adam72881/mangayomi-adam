@@ -1,7 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:mangayomi/utils/haptics.dart';
 import 'package:flutter/services.dart';
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:mangayomi/repositories/manga_repository.dart';
 import 'package:mangayomi/modules/reader_common/providers/chapter_display.dart';
 import 'package:mangayomi/modules/widgets/custom_extended_image_provider.dart';
 import 'package:mangayomi/modules/widgets/progress_center.dart';
@@ -243,6 +247,14 @@ class ChapterListTileWidget extends ConsumerWidget {
       }
     } else {
       if (context != null) {
+        final kind = chapter.kind ?? '';
+        if (kind == 'folder' ||
+            kind == 'album' ||
+            kind == 'category' ||
+            kind == 'profile') {
+          unawaited(_openFolder(context));
+          return;
+        }
         chapter.pushToReaderView(context, ignoreIsRead: true);
       } else {
         selectionHaptic();
@@ -250,6 +262,37 @@ class ChapterListTileWidget extends ConsumerWidget {
         ref.read(isLongPressedStateProvider.notifier).update(!isLongPressed);
       }
     }
+  }
+
+  Future<void> _openFolder(BuildContext context) async {
+    final link = chapter.url?.trim() ?? '';
+    if (link.isEmpty) return;
+    final existing = mangaRepository.findByLinkAndItemType(
+      link,
+      manga.itemType,
+    );
+    final folder =
+        existing ??
+        Manga(
+          name: chapter.name,
+          link: link,
+          imageUrl: chapter.thumbnailUrl,
+          source: manga.source,
+          lang: manga.lang,
+          sourceId: manga.sourceId,
+          itemType: manga.itemType,
+          author: '',
+          artist: '',
+          genre: const [],
+          status: Status.unknown,
+          description: '',
+          favorite: false,
+        );
+    if (existing == null) {
+      await mangaRepository.save(folder);
+    }
+    if (!context.mounted || folder.id == null) return;
+    await context.push('/manga-reader/detail', extra: folder.id);
   }
 
   Widget _buildTitle(String text, BuildContext context) {

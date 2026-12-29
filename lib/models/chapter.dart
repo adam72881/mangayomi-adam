@@ -44,6 +44,11 @@ class Chapter {
   /// video duration
   String? duration;
 
+  /// profile, album, live, folder, category, video, or image.
+  String? kind;
+
+  String? mediaType;
+
   int? updatedAt;
 
   final manga = IsarLink<Manga>();
@@ -65,6 +70,8 @@ class Chapter {
     this.description,
     this.downloadSize,
     this.duration,
+    this.kind,
+    this.mediaType,
     this.updatedAt = 0,
   });
 

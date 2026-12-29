@@ -19,6 +19,16 @@ class MChapter {
   /// video duration
   String? duration;
 
+  /// profile, album, live, folder, category, video, or image.
+  String? kind;
+
+  /// image, photo, video, or folder when the extension knows the type.
+  String? mediaType;
+
+  int? videoCount;
+
+  int? imageCount;
+
   MChapter({
     this.name,
     this.url,
@@ -29,6 +39,10 @@ class MChapter {
     this.description,
     this.downloadSize,
     this.duration,
+    this.kind,
+    this.mediaType,
+    this.videoCount,
+    this.imageCount,
   });
   factory MChapter.fromJson(Map<String, dynamic> json) {
     return MChapter(
@@ -41,6 +55,10 @@ class MChapter {
       description: json['description'],
       downloadSize: json['downloadSize'],
       duration: json['duration'],
+      kind: json['kind']?.toString(),
+      mediaType: json['mediaType']?.toString() ?? json['type']?.toString(),
+      videoCount: (json['videoCount'] as num?)?.toInt(),
+      imageCount: (json['imageCount'] as num?)?.toInt(),
     );
   }
   Map<String, dynamic> toJson() => {
@@ -53,5 +71,9 @@ class MChapter {
     'description': description,
     'downloadSize': downloadSize,
     'duration': duration,
+    'kind': kind,
+    'mediaType': mediaType,
+    'videoCount': videoCount,
+    'imageCount': imageCount,
   };
 }
