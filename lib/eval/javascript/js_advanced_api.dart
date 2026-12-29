@@ -51,7 +51,8 @@ globalThis.mangayomi = {
     "related",
     "partialEpisodes",
     "stableEpisodeIds",
-    "dependentFilters"
+    "dependentFilters",
+    "forumPosts"
   ],
   has: function (name) {
     return this.features.indexOf(name) >= 0;

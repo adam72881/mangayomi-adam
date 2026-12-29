@@ -15,6 +15,7 @@ import 'package:mangayomi/services/data_image.dart';
 import 'package:mangayomi/services/episode_pages.dart';
 import 'package:mangayomi/services/isolate_service.dart';
 import 'package:mangayomi/services/episode_identity.dart';
+import 'package:mangayomi/services/forum/forum_entry_store.dart';
 import 'package:mangayomi/services/photo_filter.dart';
 import 'package:mangayomi/utils/extensions/string_extensions.dart';
 import 'package:mangayomi/utils/fetch_interval.dart';
@@ -134,6 +135,10 @@ Future<dynamic> updateMangaDetail(
       ..itemType = source.itemType
       ..lastUpdate = now
       ..updatedAt = now;
+
+    // Persist the discussion flag only. Posts load when Discussione opens.
+    await forumEntryStore.load();
+    await forumEntryStore.setHasDiscussion(mangaId, getManga.hasDiscussion);
 
     final returnedChapters = getManga.chapters ?? const <MChapter>[];
     final chaps = visibleFolderEntries(returnedChapters);

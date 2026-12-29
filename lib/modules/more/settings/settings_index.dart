@@ -1099,6 +1099,12 @@ final settingsIndex = <SettingsEntry>[
     route: '/browseS',
   ),
   SettingsEntry(
+    title: (l) => 'Traduzione',
+    subtitle: (l) => 'Pacchetti lingua sul dispositivo',
+    section: (l) => l.settings,
+    route: '/translation',
+  ),
+  SettingsEntry(
     title: (l) => l.security,
     subtitle: null,
     section: (l) => l.security,

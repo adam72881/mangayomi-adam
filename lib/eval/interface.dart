@@ -4,6 +4,7 @@ import 'package:mangayomi/models/video.dart';
 
 import 'model/filter.dart';
 import 'model/m_episode_page.dart';
+import 'model/m_forum_post.dart';
 import 'model/m_home_section.dart';
 import 'model/m_manga.dart';
 import 'model/m_pages.dart';
@@ -23,13 +24,17 @@ abstract class ExtensionService {
 
   Future<MPages> getPopular(int page, {List<dynamic> filters = const []});
 
-  Future<MPages> getLatestUpdates(
-    int page, {
-    List<dynamic> filters = const [],
-  });
+  Future<MPages> getLatestUpdates(int page, {List<dynamic> filters = const []});
 
   /// Optional progressive episode list. Null means the source uses [getDetail].
   Future<MEpisodePage?> getEpisodes(
+    String url,
+    int page,
+    String? cursor,
+  ) async => null;
+
+  /// Optional forum posts. Null means the source has no discussion.
+  Future<MForumPage?> getForumPosts(
     String url,
     int page,
     String? cursor,

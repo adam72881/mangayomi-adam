@@ -51,6 +51,12 @@ class SettingsScreen extends StatelessWidget {
                   icon: Symbols.palette_rounded,
                   onTap: () => context.push('/appearance'),
                 ),
+                ListTileWidget(
+                  title: 'Traduzione',
+                  subtitle: 'Pacchetti lingua sul dispositivo',
+                  icon: Symbols.translate_rounded,
+                  onTap: () => context.push('/translation'),
+                ),
                 if (!Platform.isLinux)
                   ListTileWidget(
                     title: l10n.security,

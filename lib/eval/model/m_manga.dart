@@ -27,6 +27,9 @@ class MManga {
 
   int? imageCount;
 
+  /// When true, the detail page offers the Discussione tab.
+  bool hasDiscussion;
+
   MManga({
     this.author,
     this.artist,
@@ -40,6 +43,7 @@ class MManga {
     this.kind,
     this.videoCount,
     this.imageCount,
+    this.hasDiscussion = false,
   });
 
   factory MManga.fromJson(Map<String, dynamic> json) {
@@ -62,6 +66,7 @@ class MManga {
       kind: json['kind']?.toString(),
       videoCount: (json['videoCount'] as num?)?.toInt(),
       imageCount: (json['imageCount'] as num?)?.toInt(),
+      hasDiscussion: json['hasDiscussion'] == true,
       chapters: json['chapters'] != null
           ? (json['chapters'] as List).map((e) => MChapter.fromJson(e)).toList()
           : json['episodes'] != null

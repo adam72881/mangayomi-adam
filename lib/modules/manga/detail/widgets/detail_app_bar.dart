@@ -31,6 +31,12 @@ class DetailAppBar extends ConsumerWidget implements PreferredSizeWidget {
   final Future<void> Function(int value) onOverflowAction;
   final bool coverView;
   final VoidCallback onToggleCoverView;
+  final bool discussionTab;
+  final bool videoOnly;
+  final VoidCallback? onForumJumpToPage;
+  final VoidCallback? onForumToggleVideoOnly;
+  final VoidCallback? onForumRefresh;
+  final VoidCallback? onForumTranslatePage;
 
   const DetailAppBar({
     super.key,
@@ -44,6 +50,12 @@ class DetailAppBar extends ConsumerWidget implements PreferredSizeWidget {
     required this.onOverflowAction,
     required this.coverView,
     required this.onToggleCoverView,
+    this.discussionTab = false,
+    this.videoOnly = false,
+    this.onForumJumpToPage,
+    this.onForumToggleVideoOnly,
+    this.onForumRefresh,
+    this.onForumTranslatePage,
   });
 
   @override
@@ -159,33 +171,37 @@ class DetailAppBar extends ConsumerWidget implements PreferredSizeWidget {
                 : context.shiori.color.ink0,
             actions: [
               // Downloads are hidden on TV.
-              if (!isLocalArchive && !isTv) ...[
+              if (!discussionTab && !isLocalArchive && !isTv) ...[
                 DownloadQuickMenu(
                   itemType: itemType,
                   manga: manga,
                   onDownload: onDownload,
                 ),
               ],
-              IconButton(
-                tooltip: coverView ? 'Elenco' : 'Copertine',
-                splashRadius: 20,
-                onPressed: onToggleCoverView,
-                icon: Icon(
-                  coverView
-                      ? Symbols.view_agenda_rounded
-                      : Symbols.image_rounded,
+              if (!discussionTab)
+                IconButton(
+                  tooltip: coverView ? 'Elenco' : 'Copertine',
+                  splashRadius: 20,
+                  onPressed: onToggleCoverView,
+                  icon: Icon(
+                    coverView
+                        ? Symbols.view_agenda_rounded
+                        : Symbols.image_rounded,
+                  ),
                 ),
-              ),
-              IconButton(
-                tooltip: context.l10n.filter,
-                splashRadius: 20,
-                onPressed: onShowFilterMenu,
-                icon: Icon(
-                  Symbols.filter_list_rounded,
-                  fill: isNotFiltering ? 0 : 1,
-                  color: isNotFiltering ? null : context.shiori.color.accentInk,
+              if (!discussionTab)
+                IconButton(
+                  tooltip: context.l10n.filter,
+                  splashRadius: 20,
+                  onPressed: onShowFilterMenu,
+                  icon: Icon(
+                    Symbols.filter_list_rounded,
+                    fill: isNotFiltering ? 0 : 1,
+                    color: isNotFiltering
+                        ? null
+                        : context.shiori.color.accentInk,
+                  ),
                 ),
-              ),
               // The menu's items are conditional, so its values
               // are not its indices: keep label and value paired so
               // the centred TV menu cannot fire the wrong action.
@@ -226,52 +242,76 @@ class DetailAppBar extends ConsumerWidget implements PreferredSizeWidget {
                 ShioriMenuButton(
                   tooltip: MaterialLocalizations.of(context).moreButtonTooltip,
                   items: [
-                    ShioriMenuItem(
-                      label: 'Casuale',
-                      icon: Symbols.shuffle_rounded,
-                      onSelected: () => onOverflowAction(7),
-                    ),
-                    if (!isLocalArchive)
+                    if (discussionTab) ...[
+                      ShioriMenuItem(
+                        label: 'Vai a pagina',
+                        icon: Symbols.tag_rounded,
+                        onSelected: () => onForumJumpToPage?.call(),
+                      ),
+                      ShioriMenuItem(
+                        label: 'Solo messaggi con video',
+                        icon: Symbols.movie_rounded,
+                        checked: videoOnly,
+                        onSelected: () => onForumToggleVideoOnly?.call(),
+                      ),
                       ShioriMenuItem(
                         label: l10n.refresh,
                         icon: Symbols.refresh_rounded,
-                        onSelected: () => onOverflowAction(0),
+                        onSelected: () => onForumRefresh?.call(),
                       ),
-                    if (manga.favorite! && checkCategoryList)
                       ShioriMenuItem(
-                        label: l10n.set_categories,
-                        icon: Symbols.label_rounded,
-                        onSelected: () => onOverflowAction(1),
+                        label: 'Traduci tutta la pagina',
+                        icon: Symbols.translate_rounded,
+                        onSelected: () => onForumTranslatePage?.call(),
                       ),
-                    if (!isLocalArchive)
+                    ] else ...[
                       ShioriMenuItem(
-                        label: l10n.share,
-                        icon: Symbols.share_rounded,
-                        onSelected: () => onOverflowAction(2),
+                        label: 'Casuale',
+                        icon: Symbols.shuffle_rounded,
+                        onSelected: () => onOverflowAction(7),
                       ),
-                    null,
-                    ShioriMenuItem(
-                      label: l10n.migrate,
-                      icon: Symbols.swap_horiz_rounded,
-                      onSelected: () => onOverflowAction(3),
-                    ),
-                    ShioriMenuItem(
-                      label: l10n.mass_migration_title,
-                      icon: Symbols.move_up_rounded,
-                      onSelected: () => onOverflowAction(6),
-                    ),
-                    null,
-                    if (!isLocalArchive)
+                      if (!isLocalArchive)
+                        ShioriMenuItem(
+                          label: l10n.refresh,
+                          icon: Symbols.refresh_rounded,
+                          onSelected: () => onOverflowAction(0),
+                        ),
+                      if (manga.favorite! && checkCategoryList)
+                        ShioriMenuItem(
+                          label: l10n.set_categories,
+                          icon: Symbols.label_rounded,
+                          onSelected: () => onOverflowAction(1),
+                        ),
+                      if (!isLocalArchive)
+                        ShioriMenuItem(
+                          label: l10n.share,
+                          icon: Symbols.share_rounded,
+                          onSelected: () => onOverflowAction(2),
+                        ),
+                      null,
                       ShioriMenuItem(
-                        label: l10n.extension_settings,
-                        icon: Symbols.extension_rounded,
-                        onSelected: () => onOverflowAction(4),
+                        label: l10n.migrate,
+                        icon: Symbols.swap_horiz_rounded,
+                        onSelected: () => onOverflowAction(3),
                       ),
-                    ShioriMenuItem(
-                      label: l10n.export_metadata,
-                      icon: Symbols.ios_share_rounded,
-                      onSelected: () => onOverflowAction(5),
-                    ),
+                      ShioriMenuItem(
+                        label: l10n.mass_migration_title,
+                        icon: Symbols.move_up_rounded,
+                        onSelected: () => onOverflowAction(6),
+                      ),
+                      null,
+                      if (!isLocalArchive)
+                        ShioriMenuItem(
+                          label: l10n.extension_settings,
+                          icon: Symbols.extension_rounded,
+                          onSelected: () => onOverflowAction(4),
+                        ),
+                      ShioriMenuItem(
+                        label: l10n.export_metadata,
+                        icon: Symbols.ios_share_rounded,
+                        onSelected: () => onOverflowAction(5),
+                      ),
+                    ],
                   ],
                 ),
             ],

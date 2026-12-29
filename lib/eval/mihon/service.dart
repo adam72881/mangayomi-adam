@@ -8,6 +8,7 @@ import 'package:mangayomi/eval/model/filter.dart';
 import 'package:mangayomi/eval/model/m_chapter.dart';
 import 'package:mangayomi/eval/model/m_manga.dart';
 import 'package:mangayomi/eval/model/m_episode_page.dart';
+import 'package:mangayomi/eval/model/m_forum_post.dart';
 import 'package:mangayomi/eval/model/m_home_section.dart';
 import 'package:mangayomi/eval/model/m_pages.dart';
 import 'package:mangayomi/eval/model/source_preference.dart';
@@ -361,6 +362,13 @@ class MihonExtensionService implements ExtensionService {
   @override
   Future<MEpisodePage?> getEpisodes(String url, int page, String? cursor) async =>
       null;
+
+  @override
+  Future<MForumPage?> getForumPosts(
+    String url,
+    int page,
+    String? cursor,
+  ) async => null;
 
   @override
   String getWebViewUrl(String url) => url;

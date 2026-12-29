@@ -2,7 +2,7 @@
 
 This file is the contract for a JavaScript extension on Mangayomi **0.9.98**
 (API version **4**). Every statement below was checked against the app code
-on this branch. Build number **0.9.98+135**.
+on this branch. Build number **0.9.98+136**.
 
 An extension written for upstream Mangayomi 0.9.97 still runs. Extra
 arguments are ignored by an older function signature. The class name must be
@@ -28,6 +28,8 @@ var extention = new DefaultExtension();
 - There is no visible web-view button. A hidden web view still solves
   Cloudflare checks and runs scripts the extension asks for.
 - iOS does not enter Picture-in-Picture.
+- An entry whose `getDetail` sets `hasDiscussion: true` can show a
+  Discussione tab. Posts come from `getForumPosts`. See section 16.
 
 ## 1. JavaScript engine
 
@@ -294,6 +296,10 @@ Popular and Latest.
 
 If the extension overrides `getEpisodes`, the detail screen replaces that
 chapter list with the first `getEpisodes` page.
+
+`hasDiscussion: true` on that object shows **Video | Discussione** on the
+detail page. Opening the entry does not call `getForumPosts`. Posts load
+when the reader opens Discussione.
 
 ### Episode or folder row
 
@@ -653,7 +659,7 @@ redacts known secret patterns, and a log line can still be copied.
 ```javascript
 mangayomi.apiVersion; // 4
 mangayomi.appVersion; // "0.9.98"
-mangayomi.build;      // 135
+mangayomi.build;      // 136
 mangayomi.os;         // Platform.operatingSystem, for example "ios"
 mangayomi.features;   // array of the flags below
 mangayomi.has("episodes");
@@ -674,6 +680,7 @@ mangayomi.has("episodes");
 | `partialEpisodes` | Episode pages may set `hasNextPage` and `cursor`. |
 | `stableEpisodeIds` | Episode `id` is stored and used for history. |
 | `dependentFilters` | Filters may set `dependsOn` and `showWhen`. |
+| `forumPosts` | The runtime can call `getForumPosts`. |
 
 `mangayomi.has(name)` is true only when `name` is in that array.
 
@@ -1044,7 +1051,8 @@ class DefaultExtension extends MProvider {
       genre: ["Azione"],
       status: 0,
       kind: "folder",
-      episodes: []
+      episodes: [],
+      hasDiscussion: true
     };
   }
 
@@ -1080,6 +1088,30 @@ class DefaultExtension extends MProvider {
       hasNextPage: false,
       cursor: "",
       partial: false
+    };
+  }
+
+  async getForumPosts(url, page, cursor) {
+    if (typeof mangayomi !== "undefined" && !mangayomi.has("forumPosts")) {
+      return { posts: [], hasNextPage: false };
+    }
+    return {
+      posts: [
+        {
+          id: "p1",
+          author: "Ada",
+          date: "1710000000000",
+          text: "First post",
+          url: url + "#p1",
+          blocks: [
+            { type: "text", text: "First post" },
+            { type: "video", url: url + "/1", title: "Episode 1" }
+          ]
+        }
+      ],
+      hasNextPage: false,
+      page: page,
+      totalPages: 1
     };
   }
 
@@ -1173,3 +1205,121 @@ None of these rows has been tested on an iPhone.
 itself, proof that a screen calls the hook. The flags in this build match
 hooks the UI calls, except `webview`, which is the hidden Cloudflare and
 script web view.
+
+## 16. Forum posts
+
+This is a guide for an extension that also has a discussion. The app does
+not post. The SimpCity extension is separate; this section is the app
+contract.
+
+Guard the call:
+
+```javascript
+if (typeof mangayomi !== "undefined" && mangayomi.has("forumPosts")) {
+  // implement getForumPosts
+}
+```
+
+### When the tab appears
+
+1. `getDetail(url)` returns `hasDiscussion: true`.
+2. The detail page then shows **Video | Discussione**. Other entries stay
+   unchanged.
+3. Opening the entry does **not** call `getForumPosts`. That keeps album
+   and folder opens as cheap as before.
+4. The first `getForumPosts(url, page, cursor)` runs when the reader opens
+   Discussione.
+
+`url` is the same detail URL. `page` starts at 1. `cursor` is the value
+you returned on the previous page, or `null` on page 1.
+
+### Return value
+
+```javascript
+{
+  posts: [ /* posts */ ],
+  hasNextPage: true,
+  cursor: "page-2",   // optional
+  page: 1,            // optional
+  totalPages: 12      // optional, used by Vai a pagina
+}
+```
+
+Each post:
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `id` | string | Stable. Used for last-read position and new-post marks. |
+| `author` | string | |
+| `avatar` | string | Optional image URL. |
+| `date` | string | Shown as returned. |
+| `text` | string | Plain text. Used when `blocks` is empty. |
+| `html` | string | Optional HTML, rendered when `blocks` is empty. |
+| `blocks` | array | Optional ordered list. See below. |
+| `attachments` | array | `{ url, name, mime, size }`. |
+| `url` | string | Permalink. **Copia link** copies this. |
+| `error` | string | Same values as an episode row. The post shows a placeholder and **Riprova**. |
+
+### Blocks
+
+Each block has `type`: `text`, `quote`, `image`, `video`, `link`,
+`spoiler`, or `embed`.
+
+- `text`: `text` or `html`
+- `quote`: `author`, `text` or `html`, optional nested `blocks`
+- `image`: `url`
+- `video`: `url` — must be the **same URL** as the episode / `getVideoList`
+  `originalUrl` for that video, so playback and watch history stay one row
+- `link`: `url`, optional `title`
+- `spoiler`: `text` or nested `blocks`, hidden until the reader opens it
+- `embed`: `url`, optional `title`. The app opens the URL outside a web
+  view. There is no visible WebView.
+
+A post with a `video` block, or an attachment whose `mime` starts with
+`video`, is kept by **Solo messaggi con video**.
+
+### History
+
+Forum read position is stored per extension and thread, apart from episode
+history. Playing a video from a post uses the normal player and the normal
+video history, keyed by that shared URL.
+
+### Example
+
+```javascript
+async getDetail(url) {
+  return {
+    name: "Thread title",
+    link: url,
+    imageUrl: "",
+    hasDiscussion: true,
+    episodes: [
+      { id: "ep-1", name: "Clip", url: url + "/video/1", kind: "video" }
+    ]
+  };
+}
+
+async getForumPosts(url, page, cursor) {
+  return {
+    posts: [
+      {
+        id: "1001",
+        author: "Ada",
+        avatar: "https://example.com/ada.png",
+        date: "1710000000000",
+        text: "Look at this",
+        url: url + "#1001",
+        blocks: [
+          { type: "text", text: "Look at this" },
+          { type: "quote", author: "Bob", text: "Earlier note" },
+          { type: "video", url: url + "/video/1", title: "Clip" }
+        ]
+      }
+    ],
+    hasNextPage: page < 3,
+    cursor: String(page + 1),
+    page: page,
+    totalPages: 3
+  };
+}
+```

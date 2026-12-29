@@ -16,6 +16,7 @@ import 'package:mangayomi/eval/javascript/preferences.dart';
 import 'package:mangayomi/eval/javascript/utils.dart';
 import 'package:mangayomi/eval/model/filter.dart';
 import 'package:mangayomi/eval/model/m_episode_page.dart';
+import 'package:mangayomi/eval/model/m_forum_post.dart';
 import 'package:mangayomi/eval/model/m_manga.dart';
 import 'package:mangayomi/eval/model/m_pages.dart';
 import 'package:mangayomi/eval/model/source_preference.dart';
@@ -67,6 +68,9 @@ class MProvider {
     }
     async getEpisodes(url, page, cursor) {
         throw new Error("getEpisodes not implemented");
+    }
+    async getForumPosts(url, page, cursor) {
+        throw new Error("getForumPosts not implemented");
     }
     getWebViewUrl(url) {
         return url;
@@ -207,7 +211,11 @@ var extention = new DefaultExtension();
   }
 
   @override
-  Future<MEpisodePage?> getEpisodes(String url, int page, String? cursor) async {
+  Future<MEpisodePage?> getEpisodes(
+    String url,
+    int page,
+    String? cursor,
+  ) async {
     _init();
     // Sources that never overrode the base method must not pay for a call.
     final custom = runtime.evaluate(
@@ -220,6 +228,31 @@ var extention = new DefaultExtension();
       );
       if (raw is Map) {
         return MEpisodePage.fromJson(Map<String, dynamic>.from(raw));
+      }
+    } catch (error) {
+      if (isNotImplementedError(error.toString())) return null;
+      rethrow;
+    }
+    return null;
+  }
+
+  @override
+  Future<MForumPage?> getForumPosts(
+    String url,
+    int page,
+    String? cursor,
+  ) async {
+    _init();
+    final custom = runtime.evaluate(
+      'extention.getForumPosts !== MProvider.prototype.getForumPosts',
+    );
+    if (custom.stringResult != 'true') return null;
+    try {
+      final raw = await _extensionCallAsync<dynamic>(
+        'getForumPosts(${jsonEncode(url)},$page,${jsonEncode(cursor)})',
+      );
+      if (raw is Map) {
+        return MForumPage.fromJson(Map<String, dynamic>.from(raw));
       }
     } catch (error) {
       if (isNotImplementedError(error.toString())) return null;

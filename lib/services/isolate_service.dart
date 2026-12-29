@@ -161,6 +161,12 @@ class GetIsolateService {
                           page ?? 1,
                           query,
                         );
+                      case 'getForumPosts':
+                        return await service.getForumPosts(
+                          url!,
+                          page ?? 1,
+                          query,
+                        );
                       case 'getWebViewUrl':
                         return service.getWebViewUrl(url!);
                       case 'getHomeSections':
@@ -186,9 +192,7 @@ class GetIsolateService {
                       case 'getFilterListContext':
                         if (service is JsExtensionService) {
                           return (await service.getFilterListAsync(
-                            context: {
-                              'filters': filterList ?? const [],
-                            },
+                            context: {'filters': filterList ?? const []},
                           )).filters;
                         }
                         return service.getFilterList().filters;
@@ -315,29 +319,28 @@ class GetIsolateService {
               return (await service.getDetail(url!)) as T;
             case 'getPopular':
               return (await service.getPopular(
-                    page!,
-                    filters: filterList ?? const [],
-                  ))
-                  as T;
+                page!,
+                filters: filterList ?? const [],
+              )) as T;
             case 'getLatestUpdates':
               return (await service.getLatestUpdates(
-                    page!,
-                    filters: filterList ?? const [],
-                  ))
-                  as T;
+                page!,
+                filters: filterList ?? const [],
+              )) as T;
             case 'getEpisodes':
               return (await service.getEpisodes(url!, page ?? 1, query)) as T;
+            case 'getForumPosts':
+              return (await service.getForumPosts(url!, page ?? 1, query)) as T;
             case 'getWebViewUrl':
               return service.getWebViewUrl(url!) as T;
             case 'getHomeSections':
               return (await service.getHomeSections()) as T;
             case 'getSection':
               return (await service.getSection(
-                    query ?? '',
-                    page ?? 1,
-                    filters: filterList ?? const [],
-                  ))
-                  as T;
+                query ?? '',
+                page ?? 1,
+                filters: filterList ?? const [],
+              )) as T;
             case 'getRelated':
               return (await service.getRelated(url!)) as T;
             case 'getCover':
