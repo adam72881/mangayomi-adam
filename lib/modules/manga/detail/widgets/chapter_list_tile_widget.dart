@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:mangayomi/utils/haptics.dart';
 import 'package:flutter/services.dart';
+
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -21,6 +22,7 @@ import 'package:mangayomi/utils/extensions/chapter_extensions.dart';
 import 'package:mangayomi/utils/extensions/string_extensions.dart';
 import 'package:mangayomi/modules/manga/detail/providers/state_providers.dart';
 import 'package:mangayomi/modules/manga/detail/widgets/chapter_swipe.dart';
+import 'package:mangayomi/modules/manga/detail/widgets/episode_cover_card.dart';
 import 'package:mangayomi/modules/manga/download/download_page_widget.dart';
 import 'package:photo_view/photo_view.dart';
 import 'package:photo_view/photo_view_gallery.dart';
@@ -35,12 +37,14 @@ class ChapterListTileWidget extends ConsumerWidget {
   final List<Chapter> chapterList;
   final List<Chapter> allChapters;
   final bool sourceExist;
+  final bool coverMode;
   const ChapterListTileWidget({
     required this.chapterList,
     required this.chapter,
     required this.manga,
     required this.allChapters,
     required this.sourceExist,
+    this.coverMode = false,
     super.key,
   });
 
@@ -69,6 +73,24 @@ class ChapterListTileWidget extends ConsumerWidget {
         final metaColor = isRead
             ? c.fgMuted.withValues(alpha: Alphas.secondary)
             : c.fgMuted;
+        if (coverMode) {
+          return Material(
+            color: chapterList.contains(chapter)
+                ? c.accent.withValues(alpha: Alphas.accentTint)
+                : Colors.transparent,
+            child: InkWell(
+              onTap: () async => _handleInteraction(ref, context),
+              onLongPress: () => _handleInteraction(ref),
+              onSecondaryTap: () => _handleInteraction(ref),
+              child: EpisodeCoverCard(
+                chapter: chapter,
+                manga: manga,
+                title: title,
+                sourceExist: sourceExist,
+              ),
+            ),
+          );
+        }
         return Material(
           color: chapterList.contains(chapter)
               ? c.accent.withValues(alpha: Alphas.accentTint)

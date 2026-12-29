@@ -2,7 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:mangayomi/modules/manga/detail/widgets/missing_chapters_label.dart';
 import 'package:mangayomi/modules/manga/detail/widgets/chapter_selection_reset_scope.dart';
 import 'package:mangayomi/modules/manga/detail/widgets/chapter_quick_filters.dart';
-import 'package:mangayomi/modules/manga/detail/widgets/entry_action_row.dart';
+import 'package:mangayomi/services/entry_cover_view_store.dart';
 import 'package:shiori/shiori.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mangayomi/eval/model/m_bridge.dart';
@@ -70,9 +70,9 @@ class MangaDetailView extends ConsumerStatefulWidget {
 class _MangaDetailViewState extends ConsumerState<MangaDetailView>
     with TickerProviderStateMixin {
   String _entryQuery = '';
-  bool _unwatchedOnly = false;
   bool _episodeLoadPaused = false;
-  bool _newestFirst = true;
+  bool _coverView = false;
+  List<Chapter> _visibleChapters = const [];
   @override
   void initState() {
     super.initState();
@@ -80,6 +80,12 @@ class _MangaDetailViewState extends ConsumerState<MangaDetailView>
     if (mangaId != null) {
       restoreEpisodePage(mangaId).then((_) {
         if (mounted) setState(() {});
+      });
+      _coverView = entryCoverViewStore.coverView(mangaId);
+      entryCoverViewStore.load().then((_) {
+        if (!mounted) return;
+        final saved = entryCoverViewStore.coverView(mangaId);
+        if (saved != _coverView) setState(() => _coverView = saved);
       });
     }
     _scrollController = ScrollController()
@@ -141,14 +147,36 @@ class _MangaDetailViewState extends ConsumerState<MangaDetailView>
 
   /// The detail overflow actions, shared by the popup menu off-TV and the
   /// centred TV menu.
-  Future<void> _onDetailOverflow(int value) => handleDetailOverflowAction(
-    value: value,
-    context: context,
-    ref: ref,
-    manga: widget.manga!,
-    isLocalArchive: isLocalArchive,
-    checkForUpdate: widget.checkForUpdate,
-  );
+  Future<void> _onDetailOverflow(int value) {
+    if (value == 7) {
+      _openRandomEpisode();
+      return Future.value();
+    }
+    return handleDetailOverflowAction(
+      value: value,
+      context: context,
+      ref: ref,
+      manga: widget.manga!,
+      isLocalArchive: isLocalArchive,
+      checkForUpdate: widget.checkForUpdate,
+    );
+  }
+
+  void _openRandomEpisode() {
+    final chapters = _visibleChapters;
+    if (chapters.isEmpty) return;
+    final pick =
+        chapters[DateTime.now().millisecondsSinceEpoch % chapters.length];
+    pick.pushToReaderView(context, ignoreIsRead: true);
+  }
+
+  Future<void> _toggleCoverView() async {
+    final mangaId = widget.manga?.id;
+    if (mangaId == null) return;
+    final next = !_coverView;
+    setState(() => _coverView = next);
+    await entryCoverViewStore.setCoverView(mangaId, next);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -170,34 +198,19 @@ class _MangaDetailViewState extends ConsumerState<MangaDetailView>
     return ChapterSelectionResetScope(
       child: chapters.when(
         data: (_) {
-          List<Chapter> chapters =
-              widget.manga!
-                  .getSortedFilteredChapters()
-                  .where((chapter) {
-                    final query = _entryQuery.trim().toLowerCase();
-                    if (query.isEmpty) return true;
-                    return (chapter.name ?? '').toLowerCase().contains(query) ||
-                        (chapter.duration ?? '').toLowerCase().contains(
-                          query,
-                        ) ||
-                        (chapter.downloadSize ?? '').toLowerCase().contains(
-                          query,
-                        ) ||
-                        (chapter.resolution ?? '').toLowerCase().contains(
-                          query,
-                        );
-                  })
-                  .where(
-                    (chapter) => !_unwatchedOnly || !(chapter.isRead ?? false),
-                  )
-                  .toList()
-                ..sort((a, b) {
-                  final left = int.tryParse(a.dateUpload ?? '') ?? 0;
-                  final right = int.tryParse(b.dateUpload ?? '') ?? 0;
-                  return _newestFirst
-                      ? right.compareTo(left)
-                      : left.compareTo(right);
-                });
+          List<Chapter> chapters = widget.manga!
+              .getSortedFilteredChapters()
+              .where((chapter) {
+                final query = _entryQuery.trim().toLowerCase();
+                if (query.isEmpty) return true;
+                return (chapter.name ?? '').toLowerCase().contains(query) ||
+                    (chapter.duration ?? '').toLowerCase().contains(query) ||
+                    (chapter.downloadSize ?? '').toLowerCase().contains(
+                      query,
+                    ) ||
+                    (chapter.resolution ?? '').toLowerCase().contains(query);
+              })
+              .toList();
           chapters = chapters
               .where(
                 (chapter) =>
@@ -210,6 +223,7 @@ class _MangaDetailViewState extends ConsumerState<MangaDetailView>
                     ),
               )
               .toList();
+          _visibleChapters = chapters;
           ref.read(chaptersListttStateProvider.notifier).set(chapters);
           _notifyUnrecognizedChapterNumbers();
           return _buildWidget(chapters: chapters);
@@ -242,9 +256,9 @@ class _MangaDetailViewState extends ConsumerState<MangaDetailView>
     ref.read(processDownloadsProvider());
   }
 
-  Future<void> _loadMoreEpisodes() async {
+  Future<void> _loadMoreEpisodes({bool force = false}) async {
     final manga = widget.manga;
-    if (manga == null || _episodeLoadPaused) return;
+    if (manga == null || (_episodeLoadPaused && !force)) return;
     final state = episodePageCursors[manga.id];
     if (state == null || !state.hasNext) return;
     final source = getSource(
@@ -292,6 +306,8 @@ class _MangaDetailViewState extends ConsumerState<MangaDetailView>
             onDownload: _downloadChaptersWithDestination,
             onShowFilterMenu: _showDraggableMenu,
             onOverflowAction: _onDetailOverflow,
+            coverView: _coverView,
+            onToggleCoverView: _toggleCoverView,
           ),
           body: SafeArea(
             child: Row(
@@ -324,30 +340,6 @@ class _MangaDetailViewState extends ConsumerState<MangaDetailView>
                               ),
                               onChanged: (value) =>
                                   setState(() => _entryQuery = value),
-                            ),
-                            EntryActionRow(
-                              unwatchedOnly: _unwatchedOnly,
-                              paused: _episodeLoadPaused,
-                              newestFirst: _newestFirst,
-                              onUnwatchedOnly: () => setState(
-                                () => _unwatchedOnly = !_unwatchedOnly,
-                              ),
-                              onPaused: () => setState(
-                                () => _episodeLoadPaused = !_episodeLoadPaused,
-                              ),
-                              onNewestFirst: () =>
-                                  setState(() => _newestFirst = !_newestFirst),
-                              onRandom: () {
-                                if (chapters.isEmpty) return;
-                                final pick =
-                                    chapters[DateTime.now()
-                                            .millisecondsSinceEpoch %
-                                        chapters.length];
-                                pick.pushToReaderView(
-                                  context,
-                                  ignoreIsRead: true,
-                                );
-                              },
                             ),
                           ],
                         ),
@@ -391,7 +383,11 @@ class _MangaDetailViewState extends ConsumerState<MangaDetailView>
                                       final progressText = progress.isEmpty
                                           ? ''
                                           : progress.substring(3);
-                                      final partial = pageState?.partial == true
+                                      final partial =
+                                          pageState?.pagesDone != null &&
+                                              pageState?.pagesTotal != null
+                                          ? 'Pagine lette: ${pageState!.pagesDone} di ${pageState.pagesTotal}'
+                                          : pageState?.partial == true
                                           ? 'Elenco parziale$progress'
                                           : progressText;
                                       final failed = pageState?.failed == true;
@@ -401,18 +397,44 @@ class _MangaDetailViewState extends ConsumerState<MangaDetailView>
                                         ),
                                         child: Column(
                                           children: [
-                                            if (partial.isNotEmpty)
+                                            if (partial.isNotEmpty ||
+                                                pageState?.hasNext == true)
                                               Padding(
                                                 padding: const EdgeInsets.only(
                                                   bottom: ShioriSpace.s8,
                                                 ),
-                                                child: Text(partial),
+                                                child: Row(
+                                                  mainAxisAlignment:
+                                                      MainAxisAlignment.center,
+                                                  children: [
+                                                    if (partial.isNotEmpty)
+                                                      Flexible(
+                                                        child: Text(partial),
+                                                      ),
+                                                    if (pageState?.hasNext ==
+                                                        true)
+                                                      TextButton(
+                                                        onPressed: () => setState(
+                                                          () => _episodeLoadPaused =
+                                                              !_episodeLoadPaused,
+                                                        ),
+                                                        child: Text(
+                                                          _episodeLoadPaused
+                                                              ? 'Riprendi'
+                                                              : 'Pausa',
+                                                        ),
+                                                      ),
+                                                  ],
+                                                ),
                                               ),
                                             ShioriButton.secondary(
                                               label: failed
                                                   ? 'Riprova pagina'
                                                   : 'Continua caricamento',
-                                              onPressed: _loadMoreEpisodes,
+                                              onPressed: () =>
+                                                  _loadMoreEpisodes(
+                                                    force: true,
+                                                  ),
                                             ),
                                           ],
                                         ),
@@ -578,6 +600,7 @@ class _MangaDetailViewState extends ConsumerState<MangaDetailView>
                                         chapterList: chapterList,
                                         allChapters: chapters,
                                         sourceExist: widget.sourceExist,
+                                        coverMode: _coverView,
                                       );
                                     }
 
