@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:mangayomi/eval/javascript/http.dart';
 import 'package:mangayomi/eval/javascript/service.dart';
+import 'package:mangayomi/eval/model/filter.dart';
 import 'package:mangayomi/eval/lib.dart';
 import 'package:mangayomi/repositories/db.dart';
 import 'package:mangayomi/models/source.dart';
@@ -151,7 +152,7 @@ class GetIsolateService {
                 final url = map['url'] as String?;
                 final page = map['page'] as int?;
                 final query = map['query'] as String?;
-                final filterList = map['filterList'] as List?;
+                final filterList = reviveFilterList(map['filterList'] as List?);
                 final source = map['source'] as Source?;
                 final proxyServer = map['proxyServer'] as String?;
                 final serviceType = map['serviceType'] as String?;
@@ -574,7 +575,9 @@ class GetIsolateService {
           'url': ?url,
           'page': ?page,
           'query': ?query,
-          'filterList': ?filterList,
+          'filterList': filterList == null
+              ? null
+              : filterValuesListToJson(filterList),
           'serviceType': ?serviceType,
           'source': ?source,
           'proxyServer': ?proxyServer,
@@ -629,6 +632,15 @@ class GetIsolateService {
     _workers.clear();
     _isRunning = false;
   }
+}
+
+/// Filter objects become maps for the isolate message. The worker turns those
+/// maps back into the same filter objects the extension call expects.
+List<dynamic>? reviveFilterList(List? raw) {
+  if (raw == null) return null;
+  if (raw.isEmpty) return raw;
+  if (raw.first is Map) return fromJsonFilterValuesToList(raw);
+  return raw;
 }
 
 final getIsolateService = GetIsolateService();

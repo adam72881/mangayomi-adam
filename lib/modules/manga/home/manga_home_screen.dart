@@ -28,6 +28,7 @@ import 'package:mangayomi/services/isolate_service.dart';
 import 'package:mangayomi/services/listing_filters.dart';
 import 'package:mangayomi/services/listing_page_cache.dart';
 import 'package:mangayomi/services/photo_filter.dart';
+import 'package:mangayomi/services/browse_listing_state.dart';
 import 'package:mangayomi/services/saved_source_filters.dart';
 import 'package:mangayomi/services/missing_cover_fetcher.dart';
 import 'package:mangayomi/services/search.dart';
@@ -79,8 +80,8 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
   bool _isLoading = false;
   final ScrollController _scrollController = ScrollController();
   int _fullDataLength = 50;
-  int _page = 1;
-  bool _hasNextPage = true;
+  final _listing = BrowseListingState();
+  bool get _hasNextPage => _listing.hasNextPage;
   late int _selectedIndex = widget.isLatest
       ? 1
       : widget.isSearch
@@ -106,35 +107,45 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
   Future<MPages?> _loadMore() async {
     MPages? mangaRes;
     if (_isLoading) {
-      if (source.isFullData!) {
-        await Future.delayed(const Duration(milliseconds: 500));
-        _fullDataLength = _fullDataLength + 50;
-      } else {
-        if (_selectedIndex == 0 && !_isSearch && _query.isEmpty) {
-          mangaRes = await ref.read(
-            getPopularProvider(source: source, page: _page + 1).future,
-          );
-        } else if (_selectedIndex == 1 && !_isSearch && _query.isEmpty) {
-          mangaRes = await ref.read(
-            getLatestUpdatesProvider(source: source, page: _page + 1).future,
-          );
-        } else if (_selectedIndex == 2 && (_isSearch && _query.isNotEmpty) ||
-            _isFiltering) {
+      try {
+        if (source.isFullData!) {
+          await Future.delayed(const Duration(milliseconds: 500));
+          _fullDataLength = _fullDataLength + 50;
+        } else if (_usesSearch) {
+          // Same list the sheet shows. Page 2 must not fall back to defaults.
           mangaRes = await ref.read(
             searchProvider(
               source: source,
               query: _query,
-              page: _page + 1,
+              page: _listing.nextPage,
               filterList: filters,
             ).future,
           );
+        } else if (_selectedIndex == 1 && !_isSearch && _query.isEmpty) {
+          mangaRes = await ref.read(
+            getLatestUpdatesProvider(
+              source: source,
+              page: _listing.nextPage,
+            ).future,
+          );
+        } else if (_selectedIndex == 0 && !_isSearch && _query.isEmpty) {
+          mangaRes = await ref.read(
+            getPopularProvider(source: source, page: _listing.nextPage).future,
+          );
         }
-      }
-      if (mangaRes!.list.isNotEmpty) {
+        if (mangaRes != null && mounted) {
+          setState(() {
+            _listing.finishLoadMore(hasNextPage: mangaRes!.hasNextPage);
+            _isLoading = false;
+          });
+        }
+      } catch (error) {
         if (mounted) {
           setState(() {
-            _page = _page + 1;
-            _hasNextPage = mangaRes!.hasNextPage;
+            _isLoading = false;
+            _listing.failLoadMore(
+              describeSourceError(error, sourceName: source.name).reason,
+            );
           });
         }
       }
@@ -143,11 +154,35 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
     return mangaRes;
   }
 
+  void _beginListing() {
+    _listing.resetForNewQuery();
+    _isLoading = false;
+    _mangaList.clear();
+  }
+
+  void _retryLoadMore() {
+    if (_isLoading) return;
+    setState(() {
+      _isLoading = true;
+      _listing.beginLoadMore();
+    });
+    _loadMore().then((value) {
+      if (mounted && value != null) {
+        setState(() {
+          _mangaList.addAll(value.list);
+          _requestMissingCovers(value.list);
+        });
+      }
+    });
+  }
+
   List<MHomeSection> _homeSections = [];
 
   Timer? _filterReload;
   StateSetter? _filterSheetSetState;
   bool _filtersReady = false;
+  int _filterEpoch = 0;
+  List<dynamic> _defaultFilters = const [];
 
   /// First paint uses the synchronous list. This then awaits an async
   /// getFilterList so a Promise is not dropped.
@@ -161,9 +196,12 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
         proxyServer: ref.read(androidProxyServerStateProvider),
       );
       if (!mounted || fresh.isEmpty) return;
+      // A reload that started before Apply must not put the defaults back.
+      if (restore && _filterEpoch > 0) return;
       final next = restore
           ? restoreSourceFilters(source.id ?? 0, fresh)
           : mergeSavedFilterList(fresh, filters);
+      _defaultFilters = fresh;
       setState(() => filters = next);
       _filterSheetSetState?.call(() {});
     } catch (_) {}
@@ -192,6 +230,7 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
   @override
   void initState() {
     super.initState();
+    _defaultFilters = filters;
     _openOnGenre();
     // The listing starts immediately unless a saved filter or a genre has to
     // be applied first. Waiting on every source blocked the home screen for
@@ -276,12 +315,14 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
           _hasNextPage &&
           !_isLoading &&
           !(_getManga?.isLoading ?? false)) {
-        setState(() => _isLoading = true);
+        setState(() {
+          _isLoading = true;
+          _listing.beginLoadMore();
+        });
         _loadMore().then((value) {
           if (mounted && value != null) {
             setState(() {
               _mangaList.addAll(value.list);
-              _isLoading = false;
               _requestMissingCovers(value.list);
             });
           }
@@ -312,8 +353,8 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
   void _retry() {
     missingCoverFetcher.cancelPending();
     bypassListingCache = true;
-    if (_selectedIndex == 2 && (_isSearch && _query.isNotEmpty) ||
-        _isFiltering) {
+    _beginListing();
+    if (_usesSearch) {
       ref.invalidate(
         searchProvider(
           source: source,
@@ -343,13 +384,12 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
   }
 
   void _runSavedSearch(String query) {
-    _mangaList.clear();
+    _beginListing();
     _textEditingController.text = query;
     setState(() {
       _isSearch = true;
       _selectedIndex = 2;
       _query = query;
-      _page = 1;
     });
   }
 
@@ -364,6 +404,9 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
   AsyncValue<MPages?>? _getManga;
   int _length = 0;
   bool _isFiltering = false;
+
+  /// The Filtri / search listing. Page 1 and later pages send [filters].
+  bool get _usesSearch => _isFiltering || (_isSearch && _query.isNotEmpty);
   late final supportsLatest = isLocal
       ? true
       : ref.watch(supportsLatestProvider(source: source));
@@ -378,8 +421,7 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
     if (!_filtersReady) {
       return const Scaffold(body: ProgressCenter());
     }
-    if (_selectedIndex == 2 && (_isSearch && _query.isNotEmpty) ||
-        _isFiltering) {
+    if (_usesSearch) {
       _getManga = ref.watch(
         searchProvider(
           source: source,
@@ -433,7 +475,7 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
           _isSearch
               ? SeachFormTextField(
                   onFieldSubmitted: (submit) {
-                    _mangaList.clear();
+                    _beginListing();
                     setState(() {
                       if (submit.isNotEmpty) {
                         _selectedIndex = 2;
@@ -442,7 +484,6 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
                       } else {
                         _selectedIndex = 0;
                       }
-                      _page = 1;
                     });
                     // Hand focus to the next button in the row so it never
                     // reverts to Popular / Latest.
@@ -466,9 +507,8 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
                         _query = "";
                         _isFiltering = false;
                         _selectedIndex = 0;
-                        _page = 1;
                         _textEditingController.clear();
-                        _mangaList.clear();
+                        _beginListing();
                       } else {
                         Navigator.pop(context);
                       }
@@ -617,8 +657,10 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
                         // Switch immediately. Waiting on getFilterList behind a
                         // slow source made Popular / Latest look frozen.
                         if (index != 2) {
+                          // Switching Popolari / Recenti resets the listing
+                          // filters, as before.
                           missingCoverFetcher.cancelPending();
-                          _mangaList.clear();
+                          _beginListing();
                           if (source.id != null) {
                             activeListingFilters.remove(source.id!);
                           }
@@ -628,33 +670,37 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
                             _isSearch = false;
                             _query = "";
                             _textEditingController.clear();
-                            _page = 1;
-                            _isLoading = false;
                           });
                         }
-                        // Reload when the sheet opens so a source can refresh
-                        // categories without the reader pressing Reset.
-                        filters = restoreSourceFilters(
-                          source.id ?? 0,
-                          getFilterList(source: source),
-                        );
-                        try {
-                          final fresh = await getIsolateService
-                              .get<List<dynamic>>(
-                                source: source,
-                                serviceType: 'getFilterListContext',
-                                filterList: filters,
-                                proxyServer: ref.read(
-                                  androidProxyServerStateProvider,
-                                ),
+                        // Inside the filter view, the sheet shows the same
+                        // list the catalog was loaded with. Reloading
+                        // getFilterList() would show a selection the request
+                        // did not send.
+                        final keepApplied = index == 2 && _isFiltering;
+                        if (!keepApplied) {
+                          filters = restoreSourceFilters(
+                            source.id ?? 0,
+                            getFilterList(source: source),
+                          );
+                          try {
+                            final fresh = await getIsolateService
+                                .get<List<dynamic>>(
+                                  source: source,
+                                  serviceType: 'getFilterListContext',
+                                  filterList: filters,
+                                  proxyServer: ref.read(
+                                    androidProxyServerStateProvider,
+                                  ),
+                                );
+                            if (fresh.isNotEmpty) {
+                              _defaultFilters = fresh;
+                              filters = restoreSourceFilters(
+                                source.id ?? 0,
+                                fresh,
                               );
-                          if (fresh.isNotEmpty) {
-                            filters = restoreSourceFilters(
-                              source.id ?? 0,
-                              fresh,
-                            );
-                          }
-                        } catch (_) {}
+                            }
+                          } catch (_) {}
+                        }
                         if (!mounted || !context.mounted) return;
                         if (index == 2) {
                           final result = await showShioriSheet<String>(
@@ -670,10 +716,10 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
                                     setSheetState(() {});
                                     _reloadDependentFilters();
                                   },
-                                  onReset: () => setSheetState(
-                                    () =>
-                                        filters = getFilterList(source: source),
-                                  ),
+                                  onReset: () => setSheetState(() {
+                                    filters = getFilterList(source: source);
+                                    _defaultFilters = filters;
+                                  }),
                                   onApply: () =>
                                       Navigator.pop(context, 'filter'),
                                   resetLabel: l10n.reset,
@@ -685,47 +731,39 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
                           _filterSheetSetState = null;
                           if (result == 'filter') {
                             missingCoverFetcher.cancelPending();
-                            _mangaList.clear();
+                            _beginListing();
+                            final defaults = _defaultFilters.isEmpty
+                                ? getFilterList(source: source)
+                                : _defaultFilters;
+                            final active = listingFiltersActive(
+                              filters,
+                              defaults,
+                            );
+                            _filterEpoch++;
                             if (mounted) {
                               setState(() {
-                                // Popular and Latest keep their own lists and
-                                // receive the filters. Search still uses search.
-                                if (_selectedIndex == 0 ||
-                                    _selectedIndex == 1) {
-                                  _isFiltering = false;
-                                } else {
-                                  _selectedIndex = 2;
-                                  _isFiltering = true;
-                                }
-                                _page = 1;
-                                _isLoading = false;
+                                // Apply opens the filter listing and search
+                                // receives these filters on every page.
+                                _selectedIndex = 2;
+                                _isFiltering = active;
                               });
                             }
                             if (source.id != null) {
-                              activeListingFilters[source.id!] = filters;
-                              saveSourceFilters(source.id!, filters);
+                              if (active) {
+                                activeListingFilters[source.id!] = filters;
+                              } else {
+                                activeListingFilters.remove(source.id!);
+                              }
+                              await saveSourceFilters(source.id!, filters);
                             }
-                            if (_selectedIndex == 0) {
-                              _getManga = ref.refresh(
-                                getPopularProvider(source: source, page: 1),
-                              );
-                            } else if (_selectedIndex == 1) {
-                              _getManga = ref.refresh(
-                                getLatestUpdatesProvider(
-                                  source: source,
-                                  page: 1,
-                                ),
-                              );
-                            } else {
-                              _getManga = ref.refresh(
-                                searchProvider(
-                                  source: source,
-                                  query: _query,
-                                  page: 1,
-                                  filterList: filters,
-                                ),
-                              );
-                            }
+                            _getManga = ref.refresh(
+                              searchProvider(
+                                source: source,
+                                query: _query,
+                                page: 1,
+                                filterList: filters,
+                              ),
+                            );
                           }
                         }
                       },
@@ -777,20 +815,36 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
                         ))
                 : _getManga!.when(
                     data: (data) {
-                      if (_hasNextPage) {
-                        if (!data!.hasNextPage) {
-                          if (mounted) {
-                            setState(() {
-                              _hasNextPage = false;
-                            });
-                          }
-                        }
+                      if (_listing.page == 1) {
+                        _listing.hasNextPage = data!.hasNextPage;
+                      } else if (_hasNextPage && !data!.hasNextPage) {
+                        _listing.hasNextPage = false;
                       }
                       if (_mangaList.isEmpty && data!.list.isNotEmpty) {
                         _mangaList.addAll(visibleBrowseEntries(data.list));
                         _requestMissingCovers(data.list);
                       }
                       Widget buildProgressIndicator() {
+                        if (_listing.loadMoreError != null) {
+                          return Padding(
+                            padding: const EdgeInsets.all(ShioriSpace.s16),
+                            child: Column(
+                              children: [
+                                Text(
+                                  _listing.loadMoreError!,
+                                  textAlign: TextAlign.center,
+                                  style: context.shiori.text.meta,
+                                ),
+                                const SizedBox(height: ShioriSpace.s8),
+                                ShioriButton.secondary(
+                                  label: l10n.retry,
+                                  icon: Symbols.refresh_rounded,
+                                  onPressed: _retryLoadMore,
+                                ),
+                              ],
+                            ),
+                          );
+                        }
                         return !(data!.list.isNotEmpty &&
                                 (data.hasNextPage || _hasNextPage))
                             ? Container()
@@ -810,18 +864,7 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
                                     icon: Symbols.expand_more_rounded,
                                     onPressed: () {
                                       if (!_getManga!.isLoading) {
-                                        if (mounted) {
-                                          setState(() => _isLoading = true);
-                                        }
-                                        _loadMore().then((value) {
-                                          if (mounted && value != null) {
-                                            setState(() {
-                                              _mangaList.addAll(value.list);
-                                              _isLoading = false;
-                                              _requestMissingCovers(value.list);
-                                            });
-                                          }
-                                        });
+                                        _retryLoadMore();
                                       }
                                     },
                                   ),

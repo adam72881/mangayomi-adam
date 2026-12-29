@@ -131,6 +131,13 @@ int _sortIndex(SortFilter fresh, SortFilter saved) {
   return fresh.state.index;
 }
 
+/// True when [current] is not the extension's default selection.
+bool listingFiltersActive(List<dynamic> current, List<dynamic> defaults) {
+  if (current.isEmpty) return false;
+  return jsonEncode(filterValuesListToJson(current)) !=
+      jsonEncode(filterValuesListToJson(defaults));
+}
+
 /// A dependent filter stays hidden until its parent matches [showWhen].
 bool filterIsVisible(dynamic filter, List<dynamic> all) {
   String? dependsOn;
