@@ -203,7 +203,8 @@ void main() {
       ),
     );
     expect(last.bottom, lessThanOrEqualTo(capsule.top));
-    expect(FloatingNavBar.iosContentPadding, 62 + 22 + 8);
+    expect(iosFloatingNavContentPadding, 62 + 22 + 8);
+    expect(FloatingNavBar.iosContentPadding, iosFloatingNavContentPadding);
     final list = tester.widget<ListView>(find.byType(ListView));
     expect(list.padding, const EdgeInsets.only(bottom: 62 + 22 + 8));
   });

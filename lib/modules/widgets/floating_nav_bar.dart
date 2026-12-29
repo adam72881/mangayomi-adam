@@ -5,6 +5,7 @@ import 'dart:ui';
 import 'package:material_ui/material_ui.dart';
 import 'package:mangayomi/modules/widgets/floating_nav/floating_nav_item.dart';
 import 'package:mangayomi/modules/widgets/floating_nav/glass_edge.dart';
+import 'package:mangayomi/utils/platform_utils.dart';
 import 'package:shiori/shiori.dart';
 
 /// The optional floating capsule used in place of the material NavigationBar
@@ -168,8 +169,7 @@ class FloatingNavBar extends StatefulWidget {
   static const iosContentGap = 8.0;
 
   /// Room a scrolling page leaves under the iOS capsule.
-  static const iosContentPadding =
-      iosCapsuleHeight + iosBottomGap + iosContentGap;
+  static const iosContentPadding = iosFloatingNavContentPadding;
 
   /// How much the whole bar scales up while a drag is in flight. This is a
   /// zoom, not a stretch: the icons scale with it, so the bar keeps its
@@ -614,6 +614,7 @@ class _FloatingNavBarState extends State<FloatingNavBar> {
     final barColor = glass
         ? (light
               ? Colors.white.withValues(alpha: FloatingNavBar.iosLightTint)
+              // shiori: measured dark glass tint from the Tachimanga capsule
               : const Color(0xFF1C1C1E)
                     .withValues(alpha: FloatingNavBar.iosDarkTint))
         : light

@@ -223,7 +223,7 @@ void main() {
           signal: controller.signal,
           timeout: 8000
         });
-        await new Promise((resolve) => setTimeout(resolve, 150));
+        await new Promise((resolve) => setTimeout(resolve, 600));
         controller.abort();
         try {
           await pending;

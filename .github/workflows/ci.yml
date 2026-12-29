@@ -1,6 +1,8 @@
 name: CI
 
-# Analysis, tests, and build/compile checks for pull requests and main branch for Android, Android TV, iOS, macOS, Windows & Linux in debug mode.
+# Analysis, tests, and the iOS debug build. Android, Android TV, macOS,
+# Windows, and Linux builds stay in this file behind `if: false` so they can
+# be turned back on later.
 on:
   pull_request:
     branches: [main]
@@ -100,6 +102,8 @@ jobs:
 
   build-android:
     name: Build (Android debug)
+    # Disabled while builds are iPhone-only. Remove this line to re-enable.
+    if: false
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -141,6 +145,8 @@ jobs:
 
   build-android-tv:
     name: Build (Android TV debug)
+    # Disabled while builds are iPhone-only. Remove this line to re-enable.
+    if: false
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -232,6 +238,8 @@ jobs:
 
   build-macos:
     name: Build (macOS debug)
+    # Disabled while builds are iPhone-only. Remove this line to re-enable.
+    if: false
     runs-on: macos-latest
     steps:
       - name: Checkout
@@ -271,6 +279,8 @@ jobs:
 
   build-windows:
     name: Build (Windows debug)
+    # Disabled while builds are iPhone-only. Remove this line to re-enable.
+    if: false
     runs-on: windows-latest
     steps:
       - name: Checkout
@@ -306,6 +316,8 @@ jobs:
 
   build-linux:
     name: Build (Linux debug)
+    # Disabled while builds are iPhone-only. Remove this line to re-enable.
+    if: false
     runs-on: ubuntu-latest
     steps:
       - name: Checkout

@@ -4,6 +4,10 @@ import 'package:mangayomi/services/torrent_status.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// Samples torrent peer counts and download speed for the player overlay.
+/// Info-hash of the video track currently playing, or empty when it is not a torrent.
+String torrentInfoHash(String? trackId) =>
+    Uri.tryParse(trackId ?? '')?.queryParameters['infohash'] ?? '';
+
 class TorrentStatusSampler {
   TorrentStatus? status;
   int bytesPerSecond = 0;
@@ -18,8 +22,8 @@ class TorrentStatusSampler {
     if (previousAt != null) {
       final seconds = now.difference(previousAt).inMilliseconds / 1000;
       if (seconds > 0) {
-        bytesPerSecond =
-            ((next.bytesDownloaded - _bytesAtLastSample) / seconds).round();
+        bytesPerSecond = ((next.bytesDownloaded - _bytesAtLastSample) / seconds)
+            .round();
       }
     }
     _bytesAtLastSample = next.bytesDownloaded;

@@ -32,6 +32,7 @@ import 'package:mangayomi/modules/anime/widgets/tv_player_settings_panel.dart';
 import 'package:mangayomi/modules/main_view/providers/tv_mode_provider.dart';
 import 'package:mangayomi/modules/anime/widgets/desktop.dart';
 import 'package:mangayomi/modules/anime/widgets/mobile.dart';
+import 'package:mangayomi/modules/anime/widgets/player_lock_scope.dart';
 import 'package:mangayomi/modules/anime/widgets/torrent_status_overlay.dart';
 import 'package:mangayomi/modules/anime/widgets/subtitle_view.dart';
 import 'package:mangayomi/router/push_router.dart';
@@ -173,8 +174,7 @@ class _AnimePlayerViewState extends riv.ConsumerState<AnimePlayerView> {
           isTorrent: videos.any(
             (video) =>
                 video.isTorrent == true ||
-                (Uri.tryParse(video.url)?.queryParameters['infohash'] ?? '')
-                    .isNotEmpty,
+                torrentInfoHash(video.url).isNotEmpty,
           ),
           infoHashList: infoHashList,
           desktopFullScreenPlayer: (value) {
@@ -450,10 +450,7 @@ class _AnimeStreamPageState extends riv.ConsumerState<AnimeStreamPage>
   late final _firstVid = widget.videos.first;
 
   bool get _playingTorrent =>
-      (Uri.tryParse(_video.value?.videoTrack?.id ?? '')
-                  ?.queryParameters['infohash'] ??
-              '')
-          .isNotEmpty;
+      torrentInfoHash(_video.value?.videoTrack?.id).isNotEmpty;
   late final ValueNotifier<VideoPrefs?> _video = ValueNotifier(
     VideoPrefs(
       videoTrack: VideoTrack(
@@ -828,10 +825,7 @@ class _AnimeStreamPageState extends riv.ConsumerState<AnimeStreamPage>
 
   Future<void> _refreshTorrentStatus() async {
     if (!_playingTorrent) return;
-    final hash =
-        Uri.tryParse(_video.value?.videoTrack?.id ?? '')
-            ?.queryParameters['infohash'] ??
-        '';
+    final hash = torrentInfoHash(_video.value?.videoTrack?.id);
     if (hash.isEmpty) return;
     final updated = await _torrentSampler.refresh(hash);
     if (mounted && updated) setState(() {});
@@ -1386,29 +1380,16 @@ class _AnimeStreamPageState extends riv.ConsumerState<AnimeStreamPage>
   @override
   Widget build(BuildContext context) {
     final body = _videoPlayer(context);
-    // Desktop already gets player keyboard shortcuts through media_kit's
-    // DesktopControllerWidget. On mobile / Android TV the controls have none,
-    // so wrap the player so a physical keyboard or TV remote can drive
-    // playback too. See #668 / #729.
     final content = Scaffold(
       body: isDesktop ? body : wrapWithPlayerShortcuts(body),
     );
 
     if (isDesktop) return content;
 
-    return ValueListenableBuilder<bool>(
-      valueListenable: _isLocked,
-      builder: (context, isLocked, _) {
-        return PopScope(
-          canPop: !isLocked,
-          onPopInvokedWithResult: (didPop, result) {
-            if (!didPop) {
-              _revealControls.value++;
-            }
-          },
-          child: content,
-        );
-      },
+    return PlayerLockScope(
+      locked: _isLocked,
+      onBlockedPop: () => _revealControls.value++,
+      child: content,
     );
   }
 }

@@ -270,12 +270,17 @@ Future<dynamic> updateMangaDetail(
           continue;
         }
 
+        final matched = matchStoredEpisode(
+          originalChapters,
+          extensionId: chap.id,
+          url: url,
+        );
+        // A duplicate removed above still matches by URL. Follow it to the
+        // chapter that was kept, otherwise the deleted row is written back.
         final existing =
-            matchStoredEpisode(
-              originalChapters,
-              extensionId: chap.id,
-              url: url,
-            ) ??
+            (matched == null
+                ? null
+                : consolidated.canonicalById[matched.id] ?? matched) ??
             existingByUrl[key] ??
             (compositeKey != null ? existingByComposite[compositeKey] : null);
 
