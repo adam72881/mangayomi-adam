@@ -1,194 +1,809 @@
 # Extension developer documentation
 
-Minimum app version: **0.9.98**. API version: **4**.
+This file is the contract for a JavaScript extension on Mangayomi **0.9.98**
+(API version **4**). Every statement below was checked against the app code
+on `main`. If a hook exists on the runtime but no screen calls it, that is
+said explicitly.
 
-These APIs are optional. An extension written for upstream Mangayomi 0.9.97
-keeps working. Extra arguments are ignored by an older function signature.
-JavaScript sources use `DefaultExtension`.
+An extension written for upstream Mangayomi 0.9.97 still runs. Extra
+arguments are ignored by an older function signature. The class name must be
+`DefaultExtension`, and it must extend `MProvider`.
 
-This app differs from upstream Mangayomi in these ways:
-
-- Popular and Latest receive the current filters.
-- Episodes can arrive one page at a time.
-- Home sections, related titles, cache, login, and capability flags are available.
-- Photo entries inside folders are hidden. Covers are not.
-- The reader has no manual web view button. The hidden web view still solves
-  Cloudflare checks.
-- iOS does not enter Picture-in-Picture.
-
-## Capabilities
+The runtime evaluates:
 
 ```javascript
-mangayomi.apiVersion; // 4
-mangayomi.appVersion; // "0.9.98"
-mangayomi.os;         // "ios", "android", ...
-mangayomi.has("episodes");
+var extention = new DefaultExtension();
 ```
 
-Flags: `polyfills`, `http`, `filtersOnLists`, `episodes`, `webview`,
-`homeSections`, `cache`, `imageHeaders`, `login`, `related`,
-`partialEpisodes`, `stableEpisodeIds`, `dependentFilters`.
+`this.source` is the installed source object: `id`, `name`, `lang`,
+`baseUrl`, `apiUrl`, `iconUrl`, `typeSource`, `itemType`, `version`,
+`isNsfw`, `hasCloudflare`, and the other stored fields.
 
-`webview` means the hidden engine used by `evaluateJavascriptViaWebview` and
-`waitForWebView`. It does not mean a visible browser button.
+## What this app changes from 0.9.97
 
-## Login
+- Popular and Latest receive the current filters.
+- Episodes can arrive one page at a time through `getEpisodes`.
+- Home sections, related titles, a string cache, login, and capability flags
+  are available.
+- Photo rows inside a folder are hidden. Covers and thumbnails are not.
+- There is no visible web-view button. A hidden web view still solves
+  Cloudflare checks and runs scripts the extension asks for.
+- iOS does not enter Picture-in-Picture.
+
+## 1. JavaScript engine
+
+The engine is QuickJS through `flutter_qjs`. The app then installs the
+polyfills and helpers below. The in-app self-test checks that each of these
+names exists.
+
+### Installed by the app
+
+| Name | What it actually does |
+| --- | --- |
+| `setTimeout(fn, ms)` | Calls `fn` once after `ms` milliseconds. A negative delay becomes 0. Extra callback arguments are not passed. |
+| `clearTimeout(id)` | Cancels that timer. |
+| `setInterval(fn, ms)` | Repeats `fn`. Each tick schedules the next timeout. |
+| `clearInterval(id)` | Stops the interval. |
+| `btoa(value)` | UTF-8 encodes the string, then Base64. This is not the browser Latin-1 `btoa`. |
+| `atob(value)` | Base64-decodes, then UTF-8 decodes the bytes. |
+| `TextEncoder` | `encode(input)` returns a `Uint8Array` of UTF-8 bytes. `null` becomes `""`. |
+| `TextDecoder` | `decode(input)` reads a `Uint8Array` or array-like as UTF-8. There is no encoding argument and no `fatal` option. |
+| `URL(url, base)` | Sets `href`, `protocol`, `host`, `hostname`, `pathname`, `search`, `hash`, `origin`, and `searchParams`. A relative `url` needs `base`. `toString()` returns `href`. Changing `searchParams` later does not rewrite `href`. |
+| `URLSearchParams(init)` | Accepts a query string, with or without `?`, or a plain object. Methods: `get`, `set`, `append`, `delete`, `has`, `toString`. |
+| `AbortController` | `signal.aborted` and `signal.onabort` work. `fetch` does not read the signal, so abort does not cancel the request. |
+| `fetch(url, options)` | See the limits below. |
+| `DOMParser` | `parseFromString(html)` returns `new Document(html)`. The MIME type argument is ignored. |
+| `Promise.allSettled` | Added when QuickJS does not already provide it. |
+| `queueMicrotask` | Added when missing. It uses `Promise.resolve().then`. |
+| `console.log`, `console.warn`, `console.error` | One argument. An object is `JSON.stringify`ed. All three write the same diagnosis event. |
+| `Client` | The HTTP client. See section 2. |
+| `Document` and `Element` | HTML parsing. See below. |
+| `SharedPreferences` | Reads and writes this extension's settings. |
+| `mangayomi` | Capability flags and the cache. |
+| String helpers | `substringAfter`, `substringAfterLast`, `substringBefore`, `substringBeforeLast`, `substringBetween`. |
+| Crypto and unpack helpers | `cryptoHandler`, `encryptAESCryptoJS`, `decryptAESCryptoJS`, `decryptAESGCM`, `deobfuscateJsPassword`, `unpackJs`, `unpackJsAndCombine`, `parseDates`. |
+| Hidden web view | `evaluateJavascriptViaWebview(url, headers, scripts, time = 30)` and `waitForWebView(url, headers, selector, time = 30)`. |
+| HLS | `createHlsProxyUrl(url, headers = {})`. |
+| EPUB | `parseEpub(bookName, url, headers)` and `parseEpubChapter(bookName, url, headers, chapterTitle)`. |
+| Extractors | `sibnetExtractor`, `myTvExtractor`, `okruExtractor`, `voeExtractor`, `vidBomExtractor`, `streamlareExtractor`, `sendVidExtractor`, `yourUploadExtractor`, `gogoCdnExtractor`, `doodExtractor`, `streamTapeExtractor`, `mp4UploadExtractor`, `streamWishExtractor`, `filemoonExtractor`, `quarkVideosExtractor`, `ucVideosExtractor`, `quarkFilesExtractor`, `ucFilesExtractor`. |
+
+### `fetch` limits
+
+```javascript
+const response = await fetch(url, { method: "GET", headers: {}, body: null });
+response.ok;       // status 200-299
+response.status;
+response.headers;
+await response.text();
+await response.json();
+```
+
+- `GET` calls `Client.get`. `HEAD` calls `Client.head`. Any other method
+  calls `Client.post`, including `PUT`, `PATCH`, and `DELETE`.
+- There is no `arrayBuffer`, `blob`, `redirect`, or `credentials` option.
+- `options.signal` is ignored.
+- The body is passed through as `options.body`. Send a string.
+
+### `Document` and `Element`
+
+`new Document(html)` parses an HTML string.
+
+Document: `body`, `documentElement`, `head`, `parent`, `text`, `outerHtml`,
+`select(selector)`, `selectFirst(selector)`, `xpath(xpath)`,
+`xpathFirst(xpath)`, `getElementById(id)`, `getElementsByTagName(name)`,
+`getElementsByClassName(name)`, `children`, `attr(name)`, `hasAttr(name)`.
+
+Element: `text`, `outerHtml`, `innerHtml`, `className`, `localName`,
+`namespaceUri`, `getSrc`, `getImg`, `getHref`, `getDataSrc`,
+`previousElementSibling`, `nextElementSibling`, `children`,
+`select`, `selectFirst`, `xpath`, `xpathFirst`, `attr`, `hasAttr`,
+`getElementsByTagName`, `getElementsByClassName`.
+
+Selectors use the Dart `html` package, not a browser DOM.
+
+### Not available
+
+These are not installed. Do not call them:
+
+- `window`, `document`, `navigator`, `location`, `history`
+- `localStorage`, `sessionStorage`, `indexedDB`
+- `XMLHttpRequest`, `WebSocket`, `EventSource`
+- `Worker`, `importScripts`
+- `crypto.subtle`
+- `Blob`, `File`, `FormData`, `Headers`, `Request`, `Response` as browser classes
+- `URLSearchParams` iteration: no `forEach`, `keys`, `values`, `entries`, `sort`, or `size`
+- `URL` fields `username`, `password`, `port`, and `URL.canParse`
+- `console.info`, `console.debug`, `console.table`, and extra `console.log` arguments
+- Node APIs: `require`, `process`, `Buffer`, `module`
+
+QuickJS built-ins such as `JSON`, `Math`, `Date`, `Promise`, `Map`, `Set`,
+`Array`, and `Uint8Array` are the engine's own. The app does not add a
+browser environment on top of them.
+
+Timers are cancelled when the runtime is disposed.
+
+## 2. HTTP client
+
+```javascript
+const client = new Client();
+// Optional request options, reused for this client:
+// new Client({ followRedirects: true, maxRedirects: 5 })
+```
+
+`reqcopyWith` may set `followRedirects`, `maxRedirects`, `contentLength`,
+and `persistentConnection`. There is no per-call timeout option.
+
+### Methods
+
+| Call | Result |
+| --- | --- |
+| `await client.get(url, headers)` | Response object |
+| `await client.head(url, headers)` | Response object |
+| `await client.post(url, headers, body)` | Response object |
+| `await client.put(url, headers, body)` | Response object |
+| `await client.delete(url, headers, body)` | Response object |
+| `await client.patch(url, headers, body)` | Response object |
+| `await client.postJson(url, headers, body)` | Sets `Content-Type: application/json`. A string body is sent unchanged. Any other body is `JSON.stringify`ed once. |
+| `await client.postForm(url, headers, body)` | Sets `Content-Type: application/x-www-form-urlencoded`. A string is sent unchanged. An object becomes `URLSearchParams`. |
+| `await client.postRaw(url, headers, body)` | `post` with the headers you pass. |
+| `await client.getBytes(url, headers)` | `{ statusCode, headers, bodyBytes }` where `bodyBytes` is Base64. |
+
+There is no `client.bytes` and no `client.raw`. Use `getBytes` and `postRaw`.
+
+### Response object
+
+`get`, `head`, `post`, `put`, `delete`, and `patch` return:
+
+- `body` string
+- `headers` object
+- `statusCode` number
+- `reasonPhrase`
+- `isRedirect`
+- `persistentConnection`
+- `request` with `method`, `url`, and the request headers
+
+The body is text. Binary data must use `getBytes`.
+
+### Timeout, retry, and rate limit
+
+Every `Client` request, including `getBytes`, waits at most **30 seconds**.
+
+For `get`, `head`, `post`, `put`, `delete`, and `patch`:
+
+- A response is retried only after a thrown error or timeout, HTTP **429**,
+  or HTTP **5xx**.
+- At most **3** attempts. A successful first response returns immediately.
+- After a 429, the client waits for `Retry-After` as whole seconds, clamped
+  between 1 and 30. A missing or non-numeric header waits 1 second.
+- After a timeout or 5xx, the wait is `200 * attempt` milliseconds.
+- If every attempt throws, the last error is thrown to the extension.
+
+`getBytes` is different: it retries once after HTTP 429, using the same
+`Retry-After` wait. It does not use the 3-attempt loop.
+
+Per host, for every method including `getBytes`:
+
+- At most **4** requests in flight.
+- After the first request to a host, the next request to that host waits
+  until **200 ms** have passed since the previous one started. The first
+  request is not delayed.
+- These limits are fixed. An extension cannot change them.
+
+### JSON body and double encoding
+
+When the request headers contain `Content-Type` with `application/json`:
+
+- A string body is sent as-is.
+- An object body is `JSON.stringify`ed by the app.
+
+So `postJson` must receive either an object or an already serialized string.
+Passing a string is safe. Passing the same object to `post` without a JSON
+content type does not use this path: the Dart HTTP client then receives the
+map as the body.
+
+Headers values are converted to strings.
+
+### Cookies and login headers on requests
+
+`Client` requests for an installed source also attach:
+
+- Cookies already stored for that host.
+- The login session for that source, when one exists. See section 6.
+
+Cloudflare challenge pages are detected by the HTTP client and solved in the
+hidden web view, then the request is retried by that policy. The extension
+does not need to open a web view for that.
+
+## 3. Schemas
+
+### List page
+
+`getPopular`, `getLatestUpdates`, and `search` return:
+
+```javascript
+{
+  list: [ /* list items */ ],
+  hasNextPage: false
+}
+```
+
+`hasNextPage` must be a boolean. The parser assigns the value directly.
+
+### List item
+
+Used by browse lists, home-section items, and `getRelated`.
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `name` | string | Required for the row to be useful. |
+| `link` | string | Opened as the detail URL. |
+| `imageUrl` | string | `https` URL, `data:image/...;base64,...`, or raw Base64 of a JPEG, PNG, GIF, or WebP. |
+| `description` | string | |
+| `author` | string | Also used by **Altro di questo autore**. |
+| `artist` | string | |
+| `status` | number | `0` ongoing, `1` completed, `2` on hiatus, `3` canceled, `4` publishing finished. Anything else is unknown. |
+| `genre` | string array | |
+| `chapters` or `episodes` | array | Detail payload. Lists usually omit this. |
+| `kind` | string | `profile`, `album`, `live`, `folder`, or `category`. |
+| `videoCount` | number | |
+| `imageCount` | number | |
+
+A browse list item does **not** read `mediaType`. Photo hiding on a browse
+list uses only `kind`, `videoCount`, and `imageCount`.
+
+### Home section
+
+`getHomeSections` returns an array. Each element:
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `id` | string | Falls back to `title`. |
+| `title` | string | Falls back to `name`. Shown above the row. |
+| `layout` | string | `grid` uses a 110-wide card. Any other value, including `carousel`, uses 140. Both are horizontal rows. |
+| `icon` | string | Parsed. The browse page does not display it. |
+| `items` or `list` | list items | The browse page shows these items. |
+| `hasNextPage` | boolean | Parsed. The browse page does not request another page. |
+
+`getSection(id, page, filters)` is implemented on the runtime and returns
+one section object. **No screen calls `getSection`.** Put the items on the
+object returned by `getHomeSections`. If `getHomeSections` is missing or
+returns an empty list, the page keeps Popular and Latest.
+
+### Detail
+
+`getDetail(url)` returns one list item, plus `chapters` or `episodes`.
+
+If the extension overrides `getEpisodes`, the detail screen replaces that
+chapter list with the first `getEpisodes` page.
+
+### Episode or folder row
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `name` | string | |
+| `url` | string | Required. A row with an empty URL is skipped. |
+| `id` | string | Stable id. History and watched state use it when present. |
+| `dateUpload` | string | Milliseconds since epoch, as a string. |
+| `scanlator` | string | |
+| `isFiller` | boolean | |
+| `thumbnailUrl` | string | Same image forms as `imageUrl`. |
+| `description` | string | |
+| `duration` | string | Shown on the row when non-empty. |
+| `resolution` | string | Shown on the row. |
+| `downloadSize` | string | Shown on the row. |
+| `format` | string | Shown on the row. |
+| `author` | string | Shown on the row. |
+| `kind` | string | `folder`, `album`, `category`, and `profile` open another detail page. `live`, `video`, and an empty kind open the player or reader. |
+| `mediaType` | string | Also accepted as `type`. `image` or `photo` hides the row. |
+| `videoCount` | number | |
+| `imageCount` | number | |
+| `error` | string | `deleted`, `unavailable`, `unreachable`, `session`, `unauthorized`, `rateLimited`, `notLoaded`, or `unsupported`. The row shows **Riprova**. |
+
+### Episode page
+
+```javascript
+{
+  episodes: [ /* rows */ ],  // chapters or list are also accepted
+  hasNextPage: true,
+  cursor: "2",
+  partial: true,
+  pagesDone: 1,
+  pagesTotal: 4
+}
+```
+
+`partial`, `pagesDone`, and `pagesTotal` are parsed. The detail screen does
+not display them. A later page appends rows. A URL or stable id already
+stored is not inserted again. The refresh path does not delete stored
+episodes that the latest response omitted.
+
+The first page is shown immediately. Scrolling near the bottom, or
+**Carica altri episodi**, loads the next page. **Pausa** stops further page
+loads. **Riprendi** allows them again.
+
+### Video source
+
+`getVideoList(url)` returns an array. A entry is kept only when both `url`
+and `originalUrl` are present.
+
+```javascript
+{
+  url: "https://cdn.example/v.m3u8",
+  originalUrl: "https://example.com/watch/1",
+  quality: "1080p",
+  headers: { Referer: "https://example.com/" },
+  subtitles: [{ file: "https://cdn.example/en.vtt", label: "English" }],
+  audios: [{ file: "https://cdn.example/en.m4a", label: "English" }]
+}
+```
+
+`quality` is shown in the server picker. `headers` are sent with the media
+request. Subtitle and audio tracks use `file` and `label`.
+
+### Torrent and magnet sources
+
+Torrent status appears only when playback resolved a torrent info hash.
+That happens when the source is a torrent source:
+
+- `typeSource` is `torrent`, compared case-insensitively, or
+- the library entry's source name is `torrent`.
+
+Then each `getVideoList` URL is passed to the torrent server:
+
+- A URL that starts with `magnet:?` is a magnet.
+- Any other URL is treated as a torrent file URL, including an `https` link
+  to a `.torrent` file.
+
+Return the magnet or the torrent file URL in `url`, and the episode page in
+`originalUrl`. The player then shows peers, speed, buffer percent, and the
+file count. A normal HTTP source does not show that overlay, even if the
+URL happens to be a magnet.
+
+### Page list, novels
+
+`getPageList(url)` returns an array of URL strings, or objects with a `url`
+field. `getHtmlContent(name, url)` and `cleanHtmlContent(html)` are the
+novel hooks.
+
+## 4. Nested folders
+
+A folder is a row, not a separate API.
+
+1. The parent `getDetail` or `getEpisodes` returns a row whose `kind` is
+   `folder`, `album`, `category`, or `profile`, and whose `url` is the
+   subfolder link.
+2. Tapping that row opens a detail page for that link. The app calls
+   `getDetail` on the subfolder URL, then `getEpisodes` if the extension
+   implements it.
+3. The subfolder returns its own rows. Those rows may themselves be folders.
+   The app does not fetch a subfolder until it is opened.
+4. Back uses the normal detail-page back stack. There is no folder-specific
+   back API.
+
+A video row has no folder kind, or `kind: "video"`. Tapping it opens
+playback. `kind: "live"` is not treated as a folder; it opens the same way
+as a video.
+
+Photo rules, applied in memory to the list already returned:
+
+- A row is hidden when `mediaType` or `kind` contains `image` or `photo`.
+- A row is also hidden when the URL or name ends with `.jpg`, `.jpeg`,
+  `.png`, `.webp`, `.gif`, `.heic`, `.heif`, `.bmp`, or `.avif`.
+- `video`, `folder`, `album`, `category`, `profile`, and `live` are not
+  treated as photos.
+- A folder is hidden before it is opened only when `kind` is `folder`,
+  `album`, or `category`, `videoCount` is `0`, and `imageCount` is greater
+  than 0. A missing `videoCount` leaves the folder visible.
+- After a folder is opened, if every returned row was a photo, that folder
+  is hidden on the parent page.
+
+Covers and episode thumbnails are not rows in this list, so they stay.
+
+Return counts on the parent row when you already know them. Do not open
+subfolders just to count photos.
+
+## 5. Preferences
+
+`getSourcePreferences()` returns an array. Each object has a `key` and
+exactly one of these objects.
+
+### Text
+
+```javascript
+{
+  key: "quality",
+  editTextPreference: {
+    title: "Qualità",
+    summary: "Testo mostrato sotto il titolo",
+    value: "1080",
+    dialogTitle: "Qualità",
+    dialogMessage: "Valore salvato",
+    text: "1080"
+  }
+}
+```
+
+The settings screen edits `value`. `SharedPreferences.get("quality")`
+returns that string.
+
+### Checkbox and switch
+
+```javascript
+{ key: "hd", checkBoxPreference: { title: "HD", summary: "", value: true } }
+{ key: "dub", switchPreferenceCompat: { title: "Doppiaggio", summary: "", value: false } }
+```
+
+Both are shown as a switch. `get` returns the boolean.
+
+### One choice
+
+```javascript
+{
+  key: "server",
+  listPreference: {
+    title: "Server",
+    summary: "",
+    valueIndex: 0,
+    entries: ["Principale", "Mirror"],
+    entryValues: ["main", "mirror"]
+  }
+}
+```
+
+`get` returns `entryValues[valueIndex]`.
+
+### Several choices
+
+```javascript
+{
+  key: "langs",
+  multiSelectListPreference: {
+    title: "Lingue",
+    summary: "",
+    entries: ["Italiano", "English"],
+    entryValues: ["it", "en"],
+    values: ["it"]
+  }
+}
+```
+
+`get` returns the array of selected `entryValues`.
+
+### Reading and writing
+
+```javascript
+const prefs = new SharedPreferences();
+prefs.get("server");                 // typed value for a declared preference
+prefs.getString("token", "");        // free string, default if missing
+prefs.setString("token", "abc");
+```
+
+`get` looks up a declared preference key. It does not read a string stored
+with `setString`.
+
+### Change hook
+
+After the user saves a preference, the app calls
+`onPreferenceChanged(key, value)`. `value` is the same typed value `get`
+would return. Errors from this hook are ignored.
+
+### What the settings screen does not have
+
+- There is no button preference type. `SourcePreference` stores only the
+  five types above.
+- `onPreferenceAction(key)` exists on `MProvider` and on the runtime. No
+  screen calls it.
+- Preferences have no `dependsOn` or `showWhen`. Dependent visibility exists
+  only for filters.
+- **Aggiorna preferenze** calls `getSourcePreferences()` again and redraws
+  the list. It does not call `refreshPreferences()`. The base
+  `refreshPreferences()` just returns `getSourcePreferences()`, and an
+  extension may override it, but the app does not invoke that override.
+- A list preference is dynamic only in the sense that **Aggiorna preferenze**
+  reloads whatever `getSourcePreferences()` returns at that moment.
+
+### Export and import
+
+**Esporta impostazioni** shares a JSON array of the current preference
+objects, in the same shape `getSourcePreferences` returns, plus stored
+`id` and `sourceId` fields.
+
+**Importa impostazioni** asks for that JSON, then asks before overwriting.
+Import accepts a JSON array of those objects and saves each one. A value
+that is not an array fails with **Importazione non riuscita**.
+
+## 6. Login
 
 ```javascript
 supportsLogin() { return true; }
+
 getLoginFields() {
   return [
     { key: "username", label: "Username", type: "text" },
     { key: "password", label: "Password", type: "password" },
-    { key: "otp", label: "2FA", type: "otp", optional: true }
+    { key: "email", label: "Email", type: "email" },
+    { key: "otp", label: "Codice", type: "otp", optional: true }
   ];
 }
+
 async login(fields) {
-  return { cookies: "session=...", headers: { Authorization: "Bearer ..." } };
+  // fields is { username: "...", password: "..." }
+  return {
+    cookies: "session=abc",          // string, or { session: "abc" }
+    headers: { Authorization: "Bearer ..." },
+    tokens: { "X-Token": "..." }     // copied into headers when the header is absent
+  };
 }
+
 async logout() {}
 ```
 
-Throw an error containing `NOT_LOGGED_IN` when the session expired. The app
-logs in again once with the stored fields.
+When it runs:
 
-Cookies and headers returned by `login` are attached to later requests.
-`getHeaders` and `getImageHeaders(url)` can add more.
+- The extension detail page calls `supportsLogin()`. If true, it shows
+  **Login**, or **Log in again** when a session is already stored.
+- Opening login calls `getLoginFields()`. The dialog shows one text field
+  per entry. `type: "password"` hides the text. `type: "email"` uses an
+  email keyboard. Any other type is a normal text field.
+- A required field left empty blocks the dialog. An optional empty field is
+  omitted from the map passed to `login`.
+- On success, the app stores the field map and the returned session in
+  platform secure storage. They are not written to settings or logs.
+- **Logout** calls `logout()`, then deletes the stored fields and session,
+  even if `logout()` throws.
 
-## Lists and filters
+How the session is reused:
 
-```javascript
-getFilterList(context) {
-  // context is optional. Return the same filter objects search() already uses.
-  // A filter may set dependsOn and showWhen.
-  return [
-    { type_name: "SelectFilter", name: "Tipo", state: 0, values: [{ type_name: "SelectOption", name: "Anime", value: "anime" }] },
-    { type_name: "GroupFilter", name: "Generi", state: [] },
-    { type_name: "SelectFilter", name: "Stato", dependsOn: "Tipo", showWhen: "0", state: 0, values: [] }
-  ];
-}
-async getPopular(page, filters) { return { list: [], hasNextPage: false }; }
-async getLatestUpdates(page, filters) { return { list: [], hasNextPage: false }; }
-async search(query, page, filters) { return { list: [], hasNextPage: false }; }
-```
+- Later `Client` requests for that source add session headers that the
+  request does not already have, and merge session cookies into the
+  `Cookie` header when the cookie name is not already present.
+- `getHeaders` is still called for source headers. Image requests also call
+  `getImageHeaders("")`. The URL argument is the empty string on that path.
 
-`getPopular(page)` and `getLatestUpdates(page)` still work. The app saves the
-last applied selections for that extension.
+When a source call throws an error whose text contains `NOT_LOGGED_IN` or
+`not logged in`, the app calls `login` once with the stored fields and
+retries the original call once. If nothing is stored, the reader is told to
+log in again. The login call itself is not retried this way.
 
-Group filters are the multi-select control. They already existed in 0.9.97.
+Throw `NOT_LOGGED_IN` from `getPopular`, `getLatestUpdates`, `search`,
+`getDetail`, `getEpisodes`, `getVideoList`, or any other source call. Do
+not only set it on one episode row.
 
-## Home sections
+## 7. Diagnosis, console, and capability flags
 
-Shown on the extension browse page, not on the app home.
-
-```javascript
-async getHomeSections() {
-  return [{ id: "top", title: "In evidenza", layout: "carousel", icon: "" }];
-}
-async getSection(sectionId, page, filters) {
-  return { id: sectionId, title: "In evidenza", layout: "grid", items: [], hasNextPage: false };
-}
-```
-
-`layout` is `carousel` or `grid`. If `getHomeSections` is absent, the page
-keeps Popular and Latest.
-
-## Episodes, partial loads, stable ids
+### Console
 
 ```javascript
-async getEpisodes(url, page, cursor) {
-  return {
-    episodes: [{
-      id: "ep-1",
-      name: "Episode 1",
-      url: "/e/1",
-      duration: "24 min",
-      resolution: "1080p",
-      downloadSize: "300 MB",
-      format: "mp4",
-      author: "Studio",
-      dateUpload: "1710000000000",
-      thumbnailUrl: "https://cdn.example/1.jpg"
-    }],
-    hasNextPage: true,
-    cursor: "2",
-    partial: true,
-    pagesDone: 1,
-    pagesTotal: 4
-  };
-}
+console.log("Example: popular page " + page);
+console.warn("Example: empty list");
+console.error("Example: parse failed");
 ```
 
-The first page is shown immediately. **Carica altri** and scrolling load the
-next page. Duplicate URLs are skipped. A partial response never deletes
-episodes already stored. **Continua caricamento** asks for the next cursor.
+Each call records a `console` diagnosis event. The three functions are
+otherwise the same. Only the first argument is recorded.
 
-If `id` is present, history and watched state use it. Otherwise the current
-URL key is used. Existing library rows keep their URL match.
+**Registro estensione**, on the extension detail page, shows recent events
+for that extension: console lines, HTTP lines, and JavaScript errors. The
+screen can copy or share the redacted text. The log keeps the latest 200
+events.
 
-An episode may set `error` to `deleted`, `unavailable`, `unreachable`,
-`session`, `unauthorized`, `rateLimited`, `notLoaded`, or `unsupported`.
-The row shows **Riprova** for that item only.
+A console event has no source name of its own. It appears in **Registro
+estensione** only when the message text contains the extension name. Put
+the name in the message.
 
-## Related titles
+HTTP events record method, URL, and status, with the source name. They do
+not record response bodies. JavaScript errors record the function and line
+when the engine reports `at name (file:line)`.
+
+Do not log passwords, cookies, tokens, or full login responses. The report
+redacts known secret patterns, and a log line can still be copied.
+
+### Capability flags
 
 ```javascript
-async getRelated(url) {
-  return [{ name: "Other title", link: "/t/2", imageUrl: "https://cdn.example/2.jpg" }];
-}
+mangayomi.apiVersion; // 4
+mangayomi.appVersion; // "0.9.98"
+mangayomi.os;         // Platform.operatingSystem, for example "ios"
+mangayomi.features;   // array of the flags below
+mangayomi.has("episodes");
 ```
 
-Tapping a genre or **Altro di questo autore** searches that text in the same
-source. There is no profile-follow feature.
+| Flag | Meaning |
+| --- | --- |
+| `polyfills` | The web polyfills in section 1 are installed. |
+| `http` | `Client` is available, including retry and the host limit. |
+| `filtersOnLists` | `getPopular` and `getLatestUpdates` receive the filter list. |
+| `episodes` | The runtime can call `getEpisodes`. |
+| `webview` | Hidden web view helpers exist. This is not a visible browser button. |
+| `homeSections` | The runtime can call `getHomeSections` and `getSection`. |
+| `cache` | `mangayomi.cache` exists. |
+| `imageHeaders` | `getImageHeaders` exists. |
+| `login` | The login hooks exist. |
+| `related` | The runtime can call `getRelated`. |
+| `partialEpisodes` | Episode pages may set `hasNextPage` and `cursor`. |
+| `stableEpisodeIds` | Episode `id` is stored and used for history. |
+| `dependentFilters` | Filters may set `dependsOn` and `showWhen`. |
 
-## Folders and photos
+`mangayomi.has(name)` is true only when `name` is in that array.
 
-`kind` may be `profile`, `album`, `live`, `folder`, or `category`.
-`mediaType` may be `video` or `image`. `videoCount` and `imageCount` are optional.
-
-The app filters the list already returned. It does not fetch subfolders to
-decide. A folder is hidden up front only when `videoCount` is 0 and
-`imageCount` is above 0.
-
-## Covers and images
-
-```javascript
-getImageHeaders(url) { return { Referer: this.source.baseUrl }; }
-async getCover(url) { return "data:image/jpeg;base64,..."; }
-async getThumbnail(url) { return "https://cdn.example/thumb.jpg"; }
-```
-
-A cover or episode thumbnail may be an `https` URL or a `data:image` URL.
-The app stores data-image bytes with the library entry. Lists decode images
-lazily.
-
-## Settings
-
-```javascript
-getSourcePreferences() { return []; }
-onPreferenceChanged(key, value) {}
-async onPreferenceAction(key) {}
-refreshPreferences() { return this.getSourcePreferences(); }
-```
-
-## Cache
+### Cache
 
 ```javascript
 mangayomi.cache.set("key", "value", 60000);
-mangayomi.cache.get("key");
+mangayomi.cache.get("key");    // string, or null when missing or expired
 mangayomi.cache.remove("key");
 mangayomi.cache.clear();
 ```
 
-## iOS limits
+- The value is stored with `String(value)`.
+- The third argument is a lifetime in milliseconds. The bridge sends `0`
+  when the lifetime is omitted, and a lifetime of 0 expires immediately.
+  Pass a positive number of milliseconds.
+- The cache is per extension, in memory, at most 200 entries and 512 KiB.
+  The oldest entry is dropped when either cap is exceeded.
+- Updating the extension clears its cache and its listing cache.
 
-- Background time is short. Do not assume a long load continues after the app
-  leaves the screen.
-- Picture-in-Picture is off.
-- The hidden web view is only for Cloudflare and for scripts the extension
-  already calls. Do not depend on a visible web view.
+Popular, Latest, and search pages are also cached by the app for 3 minutes.
+Pull to refresh bypasses that listing cache.
 
-## Complete example
+## 8. Errors
+
+Throw from the function that failed. The reader sees the extension name and
+the message. A JavaScript stack of the form `at name (file:line)` adds the
+function and line.
+
+```javascript
+throw new Error("NOT_LOGGED_IN");
+throw new Error("RATE_LIMITED");
+throw new Error("Cloudflare");
+```
+
+The app maps the message text, case-insensitively:
+
+| Text in the error | What the reader is told |
+| --- | --- |
+| `not_logged_in`, `not logged in`, `login expired` | The source needs a new login. `NOT_LOGGED_IN` also triggers one automatic re-login. |
+| `cloudflare` | The source is blocked by a Cloudflare browser check. |
+| `timeout`, `timed out`, `isolate response timeout` | The source took too long. |
+| `socketexception`, `failed host lookup`, `connection refused`, `network is unreachable`, `connection reset` | The source could not be reached. |
+| anything else | The source failed. The original text stays available to copy. |
+
+`RATE_LIMITED` is not a special reader message. The HTTP client already
+retries status 429. If the extension still cannot continue, throw an error
+whose text says the source failed, and include `rate` or `429` in the text
+you log.
+
+Per-episode `error` is separate. It marks one row and shows **Riprova** for
+that row. It does not replace a thrown error from `getDetail` or
+`getVideoList`.
+
+A missing optional method may throw `"<name> not implemented"`. The app
+treats that as "not provided" for optional hooks. Do not use that phrase
+for a real failure.
+
+## 9. Filters
+
+The browse page calls `getFilterList()` with no context. The runtime also
+defines `getFilterList(context)`, and the JavaScript service can call it
+with a context object, but the browse page does not pass one.
+
+```javascript
+getFilterList() {
+  return [
+    { type_name: "HeaderFilter", name: "Filtri" },
+    { type_name: "SeparatorFilter" },
+    { type_name: "TextFilter", name: "Anno", state: "" },
+    { type_name: "SelectFilter", name: "Tipo", state: 0, values: [
+      { type_name: "SelectOption", name: "Anime", value: "anime" }
+    ]},
+    { type_name: "SortFilter", name: "Ordine", state: { index: 0, ascending: false }, values: [
+      { type_name: "SelectOption", name: "Data", value: "date" }
+    ]},
+    { type_name: "GroupFilter", name: "Generi", state: [
+      { type_name: "CheckBox", name: "Azione", value: "action", state: false },
+      { type_name: "TriState", name: "Commedia", value: "comedy", state: 0 }
+    ]},
+    { type_name: "SelectFilter", name: "Stato", dependsOn: "Tipo", showWhen: "0", state: 0, values: [] }
+  ];
+}
+```
+
+`type_name` must be one of: `SelectFilter`, `SelectOption`, `SeparatorFilter`,
+`HeaderFilter`, `TextFilter`, `SortFilter`, `TriState`, `GroupFilter`,
+`CheckBox`. Any other value is dropped.
+
+`dependsOn` is the parent filter's `name`. The child stays hidden until the
+parent `state`, converted to a string, equals `showWhen`. If `showWhen` is
+empty, any parent state shows the child. Only `SelectFilter` stores
+`dependsOn` and `showWhen`.
+
+The app saves the last applied selections for that extension and restores
+them by filter name the next time the list opens.
+
+`getPopular(page, filters)`, `getLatestUpdates(page, filters)`, and
+`search(query, page, filters)` receive that list. A one-argument
+`getPopular(page)` still runs, because the extra argument is ignored.
+
+## 10. Other hooks
+
+```javascript
+get supportsLatest() { return true; }
+getHeaders(url) { return { Referer: this.source.baseUrl }; }
+getImageHeaders(url) { return { Referer: this.source.baseUrl }; }
+async getCover(url) { return "data:image/jpeg;base64,..."; }
+async getRelated(url) {
+  return [{ name: "Other", link: "/t/2", imageUrl: "" }];
+}
+getWebViewUrl(url) { return url; }
+```
+
+- `getHeaders` is called with the source `baseUrl`.
+- `getImageHeaders` is called with `""` when image headers are collected.
+- `getCover` is called when a cover is missing. The return value may be an
+  `https` URL, a `data:image` URL, or raw Base64 of an image.
+- `getThumbnail` exists on `MProvider` and returns `null` by default. No
+  screen calls it. Put the thumbnail on the episode `thumbnailUrl`.
+- `getRelated` fills **Correlati**. Tapping a genre, or **Altro di questo
+  autore**, searches that text in the same source.
+- `getWebViewUrl` is used by the hidden web view. It is not a button.
+
+## 11. How to update an existing extension
+
+1. Keep `id`, `name`, `lang`, and `itemType` unchanged. The installed copy
+   is matched by `id`.
+2. Raise `version` in both the JavaScript `mangayomiSources` entry and the
+   repository index. The app offers an update only when
+   `compareVersions(installed, listed) < 0`. Comparison is numeric by
+   dotted part. `1.0.0-beta.1` is older than `1.0.0`. Build metadata after
+   `+` is ignored.
+3. Set `appMinVerReq` to `0.9.98` when the extension uses an API in this
+   file. The source is hidden when the app version is older than that.
+4. Publish the new `.js` file and update `sourceCodeUrl` if the file name
+   changed.
+5. After the reader installs the update, the app drops the live runtime,
+   the listing cache, and `mangayomi.cache` for that extension. The next
+   call loads the new code. The reader does not need to restart the app.
+6. Guard new calls:
+
+```javascript
+if (typeof mangayomi !== "undefined" && mangayomi.has("episodes")) {
+  // use getEpisodes
+}
+```
+
+An older app has no `mangayomi` object. Check `typeof mangayomi !== "undefined"`
+before `mangayomi.has`.
+
+### Repository index
+
+The index URL is a JSON array. Each JavaScript extension is one object.
+The parser reads these fields:
+
+| Field | Required | Notes |
+| --- | --- | --- |
+| `id` | yes | Integer. Must stay stable across updates. |
+| `name` | yes | |
+| `baseUrl` | yes | |
+| `lang` | yes | |
+| `version` | yes | String, for example `"1.2.0"`. |
+| `sourceCodeUrl` | yes | Absolute URL of the `.js` file. `pkgPath` is not read. |
+| `sourceCodeLanguage` | yes | `1` for JavaScript. `0` is Dart, `2` Mihon, `3` LNReader, `4` Aidoku. A missing value is treated as Dart. |
+| `itemType` | yes | `0` manga, `1` anime, `2` novel. |
+| `iconUrl` | yes | |
+| `typeSource` | no | Set `"torrent"` for a torrent source. |
+| `isNsfw` | no | |
+| `hasCloudflare` | no | Stored on the source. |
+| `appMinVerReq` | no | |
+| `apiUrl` | no | |
+| `dateFormat` | no | |
+| `dateFormatLocale` | no | |
+| `notes` | no | |
+
+The `mangayomiSources` array inside the `.js` file is the extension's own
+metadata. The repository index is what the app downloads when it lists or
+updates the extension. Keep `version` the same in both places.
+
+## 12. Complete example
 
 ```javascript
 const mangayomiSources = [{
@@ -196,69 +811,252 @@ const mangayomiSources = [{
   lang: "it",
   baseUrl: "https://example.com",
   apiUrl: "",
-  iconUrl: "",
+  iconUrl: "https://example.com/icon.png",
   typeSource: "single",
   itemType: 1,
-  version: "1.0.0",
-  pkgPath: "example.js"
+  isNsfw: false,
+  version: "1.1.0",
+  sourceCodeUrl: "https://example.com/example.js",
+  sourceCodeLanguage: 1,
+  appMinVerReq: "0.9.98",
+  notes: ""
 }];
 
 class DefaultExtension extends MProvider {
   get supportsLatest() { return true; }
-  getHeaders(url) { return { Referer: this.source.baseUrl }; }
+
+  getHeaders(url) {
+    return { Referer: this.source.baseUrl };
+  }
+
+  getImageHeaders(url) {
+    return { Referer: this.source.baseUrl };
+  }
+
+  supportsLogin() { return true; }
+
+  getLoginFields() {
+    return [
+      { key: "username", label: "Username", type: "text" },
+      { key: "password", label: "Password", type: "password" }
+    ];
+  }
+
+  async login(fields) {
+    const client = new Client();
+    const response = await client.postJson(
+      this.source.baseUrl + "/login",
+      {},
+      { username: fields.username, password: fields.password }
+    );
+    if (response.statusCode !== 200) throw new Error("NOT_LOGGED_IN");
+    const data = JSON.parse(response.body);
+    return {
+      cookies: data.cookie,
+      headers: { Authorization: "Bearer " + data.token }
+    };
+  }
+
+  async logout() {}
+
+  getSourcePreferences() {
+    return [
+      {
+        key: "server",
+        listPreference: {
+          title: "Server",
+          summary: "Server usato per i video",
+          valueIndex: 0,
+          entries: ["Principale", "Mirror"],
+          entryValues: ["main", "mirror"]
+        }
+      },
+      {
+        key: "hd",
+        switchPreferenceCompat: { title: "HD", summary: "", value: true }
+      }
+    ];
+  }
+
+  onPreferenceChanged(key, value) {
+    console.log("Example preference " + key);
+  }
+
   getFilterList() {
-    return [{ type_name: "TextFilter", name: "Anno", state: "" }];
+    return [
+      {
+        type_name: "SelectFilter",
+        name: "Tipo",
+        state: 0,
+        values: [
+          { type_name: "SelectOption", name: "Serie", value: "tv" },
+          { type_name: "SelectOption", name: "Film", value: "movie" }
+        ]
+      },
+      {
+        type_name: "SelectFilter",
+        name: "Stato",
+        dependsOn: "Tipo",
+        showWhen: "0",
+        state: 0,
+        values: [
+          { type_name: "SelectOption", name: "In corso", value: "ongoing" }
+        ]
+      }
+    ];
   }
+
+  async getHomeSections() {
+    return [{
+      id: "top",
+      title: "In evidenza",
+      layout: "carousel",
+      items: [{ name: "Title", link: "/t/1", imageUrl: "", kind: "folder", videoCount: 2, imageCount: 0 }],
+      hasNextPage: false
+    }];
+  }
+
   async getPopular(page, filters) {
-    return { list: [{ name: "Title", link: "/t/1", imageUrl: "" }], hasNextPage: false };
+    console.log("Example popular " + page);
+    const client = new Client();
+    const response = await client.get(this.source.baseUrl + "/popular?page=" + page, this.getHeaders());
+    if (response.statusCode === 401) throw new Error("NOT_LOGGED_IN");
+    const doc = new Document(response.body);
+    const list = doc.select("a.item").map((node) => ({
+      name: node.text,
+      link: node.getHref,
+      imageUrl: node.selectFirst("img") ? node.selectFirst("img").getSrc : "",
+      kind: "folder",
+      videoCount: 1,
+      imageCount: 0
+    }));
+    return { list: list, hasNextPage: list.length > 0 };
   }
+
   async getLatestUpdates(page, filters) {
     return this.getPopular(page, filters);
   }
+
   async search(query, page, filters) {
-    return { list: [], hasNextPage: false };
-  }
-  async getDetail(url) {
-    return { name: "Title", link: url, episodes: [] };
-  }
-  async getEpisodes(url, page, cursor) {
+    // URL.searchParams is a snapshot. Changing it does not rewrite href.
+    const params = new URLSearchParams();
+    params.set("q", query);
+    params.set("page", String(page));
+    const response = await new Client().get(
+      this.source.baseUrl + "/search?" + params.toString(),
+      this.getHeaders()
+    );
+    const doc = new Document(response.body);
     return {
-      episodes: [{ id: "1", name: "Episode 1", url: url + "/1" }],
+      list: doc.select("a.item").map((node) => ({
+        name: node.text,
+        link: node.getHref,
+        imageUrl: ""
+      })),
+      hasNextPage: false
+    };
+  }
+
+  async getDetail(url) {
+    return {
+      name: "Title",
+      link: url,
+      imageUrl: "",
+      description: "",
+      author: "Studio",
+      genre: ["Azione"],
+      status: 0,
+      kind: "folder",
+      episodes: []
+    };
+  }
+
+  async getEpisodes(url, page, cursor) {
+    if (page > 1 && !cursor) {
+      return { episodes: [], hasNextPage: false };
+    }
+    return {
+      episodes: [
+        {
+          id: "folder-1",
+          name: "Stagione 1",
+          url: url + "/season/1",
+          kind: "folder",
+          videoCount: 1,
+          imageCount: 0
+        },
+        {
+          id: "ep-1",
+          name: "Episode 1",
+          url: url + "/1",
+          kind: "video",
+          mediaType: "video",
+          duration: "24 min",
+          resolution: "1080p",
+          downloadSize: "300 MB",
+          format: "mp4",
+          author: "Studio",
+          dateUpload: "1710000000000",
+          thumbnailUrl: "https://example.com/1.jpg"
+        }
+      ],
       hasNextPage: false,
+      cursor: "",
       partial: false
     };
   }
+
   async getVideoList(url) {
-    return [{ url: "https://example.com/v.mp4", originalUrl: url, quality: "720p" }];
+    const server = new SharedPreferences().get("server");
+    console.log("Example video " + server);
+    return [{
+      url: "https://example.com/v.mp4",
+      originalUrl: url,
+      quality: "1080p",
+      headers: { Referer: this.source.baseUrl },
+      subtitles: [{ file: "https://example.com/it.vtt", label: "Italiano" }],
+      audios: []
+    }];
+  }
+
+  async getRelated(url) {
+    return [{ name: "Other title", link: "/t/2", imageUrl: "" }];
+  }
+
+  async getCover(url) {
+    return null;
   }
 }
 ```
 
-## Network retry
+Torrent variant of `getVideoList`, only when the index sets
+`typeSource` to `torrent`:
 
-The app retries a timeout, HTTP 429, or HTTP 5xx up to three times. A
-successful first response is returned immediately. `Retry-After` is honored.
+```javascript
+async getVideoList(url) {
+  return [{
+    url: "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567",
+    originalUrl: url,
+    quality: "1080p"
+  }];
+}
+```
 
-## Torrent status
+## 13. iOS limits
 
-When playback resolved a magnet or torrent info hash, the player shows peers,
-speed, buffer percent, and the file count. Normal HTTP videos do not show it.
+- Background time is short. Do not assume a long load continues after the
+  app leaves the screen.
+- Picture-in-Picture is off.
+- Use the hidden web view only through `evaluateJavascriptViaWebview` or
+  `waitForWebView`. Do not depend on a visible web view.
+- Keep folder opens cheap. Return `videoCount` and `imageCount` on the
+  parent row. The app filters the returned list in memory and does not
+  walk subfolders to decide what to hide.
 
-## Nested folders
-
-A folder, album, or category row opens another page of the same kind. The app
-loads that page only when it is opened. Photo rows are removed from the page
-already returned.
-
-## Settings import and export
-
-Export writes the preference list as JSON. Import accepts that same JSON and
-asks before overwriting the current settings.
-
-## Diagnosis upload
+## 14. Diagnosis upload
 
 The app can send a redacted report to a private GitHub repository. The user
 enters the repository name and a token in Diagnosi. The default repository
-name is `adam72881/mangayomi-diagnostics`. The repository is not created by
-the app. The token needs permission to write contents of that private repo
-and is stored in the keychain.
+name is `adam72881/mangayomi-diagnostics`. The app does not create the
+repository. The token needs permission to write contents of that private
+repo and is stored in the keychain.
