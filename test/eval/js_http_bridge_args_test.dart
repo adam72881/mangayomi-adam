@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -198,10 +199,12 @@ void main() {
     'abort cancels a slow GET and the retry loop does not send it again',
     () async {
       var hits = 0;
+      final received = Completer<void>();
       final slow = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       addTearDown(() => slow.close(force: true));
       slow.listen((request) async {
         hits++;
+        if (!received.isCompleted) received.complete();
         await Future<void>.delayed(const Duration(seconds: 2));
         try {
           request.response.write('late');
@@ -219,12 +222,11 @@ void main() {
       final evaluated = await runtime.evaluateAsync('''
       (async () => {
         const controller = new AbortController();
+        globalThis.abortSlowFetch = () => controller.abort();
         const pending = fetch(${jsonEncode(slowUrl)}, {
           signal: controller.signal,
           timeout: 8000
         });
-        await new Promise((resolve) => setTimeout(resolve, 600));
-        controller.abort();
         try {
           await pending;
           return "completed";
@@ -233,10 +235,14 @@ void main() {
         }
       })()
     ''');
+      await received.future.timeout(const Duration(seconds: 5));
+      runtime.evaluate('abortSlowFetch()');
       final result = await runtime.handlePromise(evaluated);
       expect(result.stringResult, 'AbortError');
       await Future<void>.delayed(const Duration(milliseconds: 800));
       expect(hits, 1);
+      if (evaluated.rawResult is JSRef) (evaluated.rawResult as JSRef).free();
+      if (result.rawResult is JSRef) (result.rawResult as JSRef).free();
     },
   );
 

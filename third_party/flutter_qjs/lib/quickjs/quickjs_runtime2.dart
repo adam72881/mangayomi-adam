@@ -41,6 +41,10 @@ class QuickJsRuntime2 extends JavascriptRuntime {
   /// Message Port for event loop. Close it to stop dispatching event loop.
   ReceivePort port = ReceivePort();
 
+  /// Channel setter installed by [initChannelFunctions]. Freed before the
+  /// runtime closes, otherwise QuickJS reports it as a reference leak.
+  JSRef? _channelSetter;
+
   /// Handler function to manage js module.
   final _JsModuleHandler? moduleHandler;
 
@@ -137,6 +141,11 @@ class QuickJsRuntime2 extends JavascriptRuntime {
 
   /// Free Runtime and Context which can be recreate when evaluate again.
   close() {
+    final setter = _channelSetter;
+    _channelSetter = null;
+    setter?.free();
+    final promiseHelper = localContext.remove('makeQuerablePromise');
+    if (promiseHelper is JSRef) promiseHelper.free();
     final rt = _rt;
     final ctx = _ctx;
     _rt = null;
@@ -287,6 +296,7 @@ class QuickJsRuntime2 extends JavascriptRuntime {
     final setToGlobalObject = evaluate(
       "(key, val) => { this[key] = val; }",
     ).rawResult;
+    if (setToGlobalObject is JSRef) _channelSetter = setToGlobalObject;
     (setToGlobalObject as JSInvokable).invoke([
       'sendMessage',
       (String channelName, String message) {
