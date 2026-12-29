@@ -164,6 +164,7 @@ class _MainScreenState extends ConsumerState<MainScreen>
             builder: (context, ref, child) {
               final useFloatingNav = shouldUseFloatingNav(
                 enabled: ref.watch(floatingNavigationBarStateProvider),
+                platform: Theme.of(context).platform,
               );
               final prefersNavRail = context.prefersNavRail(
                 useFloatingNav: useFloatingNav,

@@ -362,6 +362,9 @@ class _UpdateTabState extends ConsumerState<UpdateTab>
                         item1.latest.compareTo(item2.latest),
                     order: GroupedListOrder.DESC,
                   ),
+                  SliverToBoxAdapter(
+                    child: SizedBox(height: pageBottomInsets(context).bottom),
+                  ),
                 ],
               );
             }

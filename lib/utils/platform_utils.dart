@@ -46,9 +46,16 @@ bool isWaylandSession(Map<String, String> environment) {
 bool get supportsFloatingNav =>
     (isApple || Platform.isAndroid || Platform.isLinux) && !isTv;
 
-/// Resolves the opt-in preference against platform and input support.
-bool shouldUseFloatingNav({required bool enabled}) =>
-    enabled && supportsFloatingNav;
+/// Resolves the navigation preference against platform and input support.
+///
+/// iOS uses the floating glass capsule by default. Other platforms keep the
+/// opt-in preference, and a TV never takes the capsule.
+bool shouldUseFloatingNav({required bool enabled, TargetPlatform? platform}) {
+  if (!supportsFloatingNav) return false;
+  final resolved = platform ?? defaultTargetPlatform;
+  if (resolved == TargetPlatform.iOS) return true;
+  return enabled;
+}
 
 /// Shares the shell's effective navigation mode with screens and overlays.
 ///

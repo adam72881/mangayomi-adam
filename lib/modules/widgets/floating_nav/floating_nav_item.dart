@@ -61,6 +61,7 @@ class FloatingNavItem extends StatelessWidget {
     required this.onTap,
     required this.light,
     this.label,
+    this.stackedLabel = false,
     this.labelStyle,
   });
 
@@ -75,6 +76,9 @@ class FloatingNavItem extends StatelessWidget {
 
   /// Shown beside the icon in the labelled layout; null keeps it icon-only.
   final String? label;
+
+  /// Places [label] under the icon instead of beside it.
+  final bool stackedLabel;
   final TextStyle? labelStyle;
   final VoidCallback onTap;
 
@@ -101,6 +105,24 @@ class FloatingNavItem extends StatelessWidget {
       ),
       child: label == null
           ? icon
+          : stackedLabel
+          ? Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                icon,
+                const SizedBox(height: 2),
+                Text(
+                  label!,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: (labelStyle ?? const TextStyle()).copyWith(
+                    color: resolvedColor,
+                    fontSize: 10,
+                    height: 1.1,
+                  ),
+                ),
+              ],
+            )
           : Row(
               mainAxisSize: MainAxisSize.min,
               children: [

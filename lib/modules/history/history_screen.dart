@@ -244,6 +244,9 @@ class _HistoryTabState extends ConsumerState<HistoryTab>
                     item1.date!.compareTo(item2.date!),
                 order: GroupedListOrder.DESC,
               ),
+              SliverToBoxAdapter(
+                child: SizedBox(height: pageBottomInsets(context).bottom),
+              ),
             ],
           );
         }

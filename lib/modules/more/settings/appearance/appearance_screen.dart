@@ -135,7 +135,8 @@ class AppearanceScreen extends ConsumerWidget {
           ShioriSettingsGroup(
             title: l10n.group_navigation,
             children: [
-              if (supportsFloatingNav)
+              if (supportsFloatingNav &&
+                  Theme.of(context).platform != TargetPlatform.iOS)
                 ShioriSwitchRow(
                   icon: Symbols.call_to_action_rounded,
                   title: l10n.floating_navigation_bar,

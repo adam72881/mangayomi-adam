@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:mangayomi/modules/main_view/widgets/mobile_bottom_navigation.dart';
 import 'package:mangayomi/modules/widgets/floating_nav_bar.dart';
+import 'package:mangayomi/utils/platform_utils.dart';
 
 void main() {
   late GoRouter router;
@@ -70,7 +71,7 @@ void main() {
   });
 
   testWidgets(
-    'iOS bar matches the v0.9.5 NavigationBar height and home inset',
+    'iOS glass capsule is compact, inset, and clears the home indicator',
     (tester) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
       addTearDown(() => debugDefaultTargetPlatformOverride = null);
@@ -86,19 +87,99 @@ void main() {
       addTearDown(tester.view.resetPadding);
       addTearDown(tester.view.resetViewPadding);
 
-      await tester.pumpWidget(app(useFloatingNav: false));
+      await tester.pumpWidget(app(useFloatingNav: true));
+      await tester.pumpAndSettle();
 
       final host = tester.getRect(find.byType(MainMobileBottomNavigation));
-      final bar = tester.widget<NavigationBar>(find.byType(NavigationBar));
+      final capsule = tester.getRect(
+        find.descendant(
+          of: find.byType(FloatingNavBar),
+          matching: find.byType(ClipRRect),
+        ),
+      );
       final label = tester.getRect(find.text('Browse'));
-      // v0.9.5 leaves height unset. Material's default content height is 80,
-      // and the bar's SafeArea adds the 34 pt home indicator once.
-      expect(bar.height, isNull);
-      expect(bar.labelBehavior, isNull);
-      expect(host.height, 114);
+      expect(find.byType(NavigationBar), findsNothing);
       expect(find.text('Browse'), findsOneWidget);
       expect(find.text('More'), findsOneWidget);
-      expect(label.bottom, lessThanOrEqualTo(host.bottom - 34));
+      expect(capsule.height, FloatingNavBar.iosCapsuleHeight);
+      expect(capsule.left, FloatingNavBar.iosMargin);
+      expect(393 - capsule.right, FloatingNavBar.iosMargin);
+      expect(capsule.bottom, lessThanOrEqualTo(host.bottom - 34));
+      expect(label.bottom, lessThanOrEqualTo(capsule.bottom));
+      expect(find.byType(BackdropFilter), findsOneWidget);
     },
   );
+
+  testWidgets('content scrolled to the end stays above the iOS capsule', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    tester.view.physicalSize = const Size(393, 852);
+    tester.view.devicePixelRatio = 1;
+    tester.view.padding = const FakeViewPadding(bottom: 34);
+    tester.view.viewPadding = const FakeViewPadding(bottom: 34);
+    addTearDown(tester.view.reset);
+
+    final controller = ScrollController();
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      ProviderScope(
+        child: Consumer(
+          builder: (context, ref, child) => MaterialApp(
+            home: FloatingNavigationScope(
+              enabled: true,
+              child: Scaffold(
+                extendBody: true,
+                bottomNavigationBar: MainMobileBottomNavigation(
+                  isLongPressed: false,
+                  location: '/browse',
+                  currentIndex: 0,
+                  dest: const ['/browse', '/more'],
+                  route: router,
+                  ref: ref,
+                  useFloatingNav: true,
+                  buildNavigationWidgetsMobile: (ref, dest, context) => const [
+                    NavigationDestination(
+                      icon: Icon(Icons.explore_outlined),
+                      label: 'Browse',
+                    ),
+                    NavigationDestination(
+                      icon: Icon(Icons.more_horiz),
+                      label: 'More',
+                    ),
+                  ],
+                  onDestinationSelected: (_) {},
+                ),
+                body: Builder(
+                  builder: (context) => ListView.builder(
+                    controller: controller,
+                    padding: pageBottomInsets(context),
+                    itemCount: 30,
+                    itemBuilder: (context, index) => SizedBox(
+                      key: ValueKey('row-$index'),
+                      height: 80,
+                      child: Text('Row $index'),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    controller.jumpTo(controller.position.maxScrollExtent);
+    await tester.pumpAndSettle();
+
+    final last = tester.getRect(find.byKey(const ValueKey('row-29')));
+    final capsule = tester.getRect(
+      find.descendant(
+        of: find.byType(FloatingNavBar),
+        matching: find.byType(ClipRRect),
+      ),
+    );
+    expect(last.bottom, lessThanOrEqualTo(capsule.top));
+  });
 }

@@ -21,6 +21,7 @@ class FloatingNavBar extends StatefulWidget {
     required this.currentIndex,
     required this.onSelected,
     this.showLabels = false,
+    this.stackedLabels = false,
     this.swipeTarget,
     this.swipeProgress = 0,
     this.shrink = 0,
@@ -55,6 +56,10 @@ class FloatingNavBar extends StatefulWidget {
   /// than span the screen. Used in landscape, where there is width to spare and
   /// height to save, and where a rail would otherwise take over.
   final bool showLabels;
+
+  /// Icon above its label, equal slots, and a compact capsule. Used on iOS,
+  /// where every tab keeps its name visible.
+  final bool stackedLabels;
 
   static const duration = ShioriMotion.standard;
   static const curve = Curves.easeOutCubic;
@@ -147,6 +152,11 @@ class FloatingNavBar extends StatefulWidget {
 
   /// The bar's own side margin.
   static const _margin = 20.0;
+
+  /// iOS capsule: side inset, height, and the gap above the home indicator.
+  static const iosMargin = 14.0;
+  static const iosCapsuleHeight = 62.0;
+  static const iosHomeGap = 8.0;
 
   /// How much the whole bar scales up while a drag is in flight. This is a
   /// zoom, not a stretch: the icons scale with it, so the bar keeps its
@@ -502,24 +512,27 @@ class _FloatingNavBarState extends State<FloatingNavBar> {
 
   @override
   Widget build(BuildContext context) {
-    final height = FloatingNavBar.heightFor(
-      widget.destinations.length,
-      viewportHeight: MediaQuery.sizeOf(context).height,
-    );
+    final height = widget.stackedLabels
+        ? FloatingNavBar.iosCapsuleHeight
+        : FloatingNavBar.heightFor(
+            widget.destinations.length,
+            viewportHeight: MediaQuery.sizeOf(context).height,
+          );
 
     // Sit closer to the bottom than a full safe-area inset would put us. The
     // bar is a floating capsule, not a docked bar, so it can overlap the home
-    // indicator's margin without crowding it.
+    // indicator's margin without crowding it. The iOS capsule stays fully
+    // above the home indicator.
     final safeBottom = MediaQuery.paddingOf(context).bottom;
-    final bottom = math.max(8.0, safeBottom - 12);
+    final bottom = widget.stackedLabels
+        ? safeBottom + FloatingNavBar.iosHomeGap
+        : math.max(8.0, safeBottom - 12);
+    final margin = widget.stackedLabels
+        ? FloatingNavBar.iosMargin
+        : FloatingNavBar._margin;
 
     return Padding(
-      padding: EdgeInsets.fromLTRB(
-        FloatingNavBar._margin,
-        0,
-        FloatingNavBar._margin,
-        bottom,
-      ),
+      padding: EdgeInsets.fromLTRB(margin, 0, margin, bottom),
       // Scaled rather than laid out smaller, and anchored to the bottom
       // centre: the capsule draws in towards its own middle and stays on the
       // same resting line instead of sliding down or drifting to one side.
@@ -558,7 +571,7 @@ class _FloatingNavBarState extends State<FloatingNavBar> {
         // Hugged to the row when labelled. IntrinsicWidth can do that only
         // because the bar holds no LayoutBuilder on this path: intrinsics cannot
         // be computed through one.
-        child: widget.showLabels
+        child: widget.showLabels && !widget.stackedLabels
             ? Align(
                 alignment: Alignment.bottomCenter,
                 heightFactor: 1,
@@ -584,10 +597,19 @@ class _FloatingNavBarState extends State<FloatingNavBar> {
         );
     final dragging = _dragX != null;
     final lifted = dragging || _tapped;
-    final barColor = light
+    final glass = widget.stackedLabels;
+    final barColor = glass
+        ? (light
+              ? scheme.surface.withValues(alpha: 0.72)
+              : scheme.surface.withValues(alpha: 0.55))
+        : light
         ? scheme.surfaceContainerHigh.withValues(alpha: 0.98)
         : scheme.surface.withValues(alpha: 0.62);
-    final pillColor = light
+    final pillColor = glass
+        ? (light
+              ? scheme.primary.withValues(alpha: 0.16)
+              : scheme.onSurface.withValues(alpha: 0.16))
+        : light
         ? (dragging
               ? Color.alphaBlend(
                   scheme.primary.withValues(alpha: 0.08),
@@ -642,7 +664,7 @@ class _FloatingNavBarState extends State<FloatingNavBar> {
                     // exact without measuring. Labelled ones are each as wide
                     // as their own content, which only the layout knows.
                     final width = fixedWidth ?? _barWidth;
-                    if (!widget.showLabels) {
+                    if (!widget.showLabels || widget.stackedLabels) {
                       const gap = FloatingNavBar._pillSlotInset;
                       _slotL = [
                         for (var i = 0; i < count; i++) width / count * i + gap,
@@ -747,34 +769,43 @@ class _FloatingNavBarState extends State<FloatingNavBar> {
                               // The same spacing at each end as between the
                               // items, whatever width they happen to be.
                               padding: EdgeInsets.symmetric(
-                                horizontal: widget.showLabels
+                                horizontal:
+                                    widget.showLabels && !widget.stackedLabels
                                     ? FloatingNavBar._itemSpacing
                                     : 0,
                               ),
                               child: Row(
                                 // Labelled items take their own width, evenly
                                 // spaced and centred; icon-only ones share the
-                                // bar equally.
-                                mainAxisSize: widget.showLabels
+                                // bar equally. Stacked iOS labels stay in equal
+                                // slots so every tab keeps its name.
+                                mainAxisSize:
+                                    widget.showLabels && !widget.stackedLabels
                                     ? MainAxisSize.min
                                     : MainAxisSize.max,
                                 mainAxisAlignment: MainAxisAlignment.center,
-                                spacing: widget.showLabels
+                                spacing:
+                                    widget.showLabels && !widget.stackedLabels
                                     ? FloatingNavBar._itemSpacing
                                     : 0,
                                 children: [
                                   for (var i = 0; i < count; i++)
                                     FloatingNavSized(
                                       key: _itemKeys[i],
-                                      expand: !widget.showLabels,
+                                      expand:
+                                          !widget.showLabels ||
+                                          widget.stackedLabels,
                                       child: FloatingNavItem(
                                         destination: widget.destinations[i],
                                         selected: i == resting,
-                                        iconSize:
-                                            height * FloatingNavBar._iconRatio,
+                                        iconSize: widget.stackedLabels
+                                            ? 22
+                                            : height *
+                                                  FloatingNavBar._iconRatio,
                                         label: widget.showLabels
                                             ? widget.destinations[i].label
                                             : null,
+                                        stackedLabel: widget.stackedLabels,
                                         labelStyle: labelStyle,
                                         light: light,
                                         // Only the icon-only layout nudges: there
@@ -782,7 +813,9 @@ class _FloatingNavBarState extends State<FloatingNavBar> {
                                         // and the icon follows it. Labelled slots
                                         // are measured from the items themselves,
                                         // so they already agree.
-                                        nudge: widget.showLabels
+                                        nudge:
+                                            widget.showLabels &&
+                                                !widget.stackedLabels
                                             ? 0
                                             : _restingCentre(slot, width, i) -
                                                   slot * (i + 0.5),
