@@ -76,6 +76,31 @@ await waitForWebView(url, headers, "video", 20);
 
 Tapping an author or a genre searches that text in the same source.
 
+## Optional advanced APIs
+
+```javascript
+async getHomeSections() {
+  return [{ id: "top", title: "In evidenza", layout: "carousel", items: [] }];
+}
+async getSection(id, page) {
+  return { id, title: id, layout: "grid", items: [], hasNextPage: false };
+}
+
+mangayomi.cache.set("key", "value", 60000);
+mangayomi.cache.get("key");
+mangayomi.has("cache"); // also apiVersion, appVersion, os
+
+getImageHeaders(url) { return { Referer: this.source.baseUrl }; }
+// A cover may be a data:image URL. The app stores the bytes with the library entry.
+
+onPreferenceChanged(key, value) {}
+async onPreferenceAction(key) {}
+refreshPreferences() { return this.getSourcePreferences(); }
+```
+
+`layout` may be `grid`, `list`, or `carousel`. A source that does not define
+`getHomeSections` keeps Popular and Latest.
+
 ## Covers, video links, and errors
 
 No new hook is required for these:

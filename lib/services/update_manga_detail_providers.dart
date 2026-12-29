@@ -10,6 +10,7 @@ import 'package:mangayomi/services/downloaded_chapter.dart';
 import 'package:mangayomi/eval/model/m_episode_page.dart';
 import 'package:mangayomi/providers/browse_state_provider.dart';
 import 'package:mangayomi/services/get_detail.dart';
+import 'package:mangayomi/services/data_image.dart';
 import 'package:mangayomi/services/episode_pages.dart';
 import 'package:mangayomi/services/isolate_service.dart';
 import 'package:mangayomi/utils/extensions/string_extensions.dart';
@@ -82,10 +83,14 @@ Future<dynamic> updateMangaDetail(
         [];
 
     final imgUrl = getManga.imageUrl.trimmedOrDefault(manga.imageUrl);
+    final dataCover = decodeDataImage(imgUrl);
     final now = DateTime.now().millisecondsSinceEpoch;
 
     manga
-      ..imageUrl = imgUrl == null
+      ..customCoverImage = dataCover ?? manga.customCoverImage
+      ..imageUrl = dataCover != null
+          ? manga.imageUrl
+          : imgUrl == null
           ? null
           : imgUrl.startsWith('http')
           ? imgUrl

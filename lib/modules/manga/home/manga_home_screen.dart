@@ -22,7 +22,9 @@ import 'package:mangayomi/modules/widgets/progress_center.dart';
 import 'package:mangayomi/providers/l10n_providers.dart';
 import 'package:mangayomi/services/get_filter_list.dart';
 import 'package:mangayomi/services/get_latest_updates.dart';
+import 'package:mangayomi/eval/model/m_home_section.dart';
 import 'package:mangayomi/services/get_popular.dart';
+import 'package:mangayomi/services/isolate_service.dart';
 import 'package:mangayomi/services/listing_filters.dart';
 import 'package:mangayomi/services/get_source_baseurl.dart';
 import 'package:mangayomi/services/missing_cover_fetcher.dart';
@@ -136,10 +138,26 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
     return mangaRes;
   }
 
+  List<MHomeSection> _homeSections = [];
+
+  Future<void> _loadHomeSections() async {
+    if (isLocal) return;
+    try {
+      final sections = await getIsolateService.get<List<MHomeSection>?>(
+        source: source,
+        serviceType: 'getHomeSections',
+        proxyServer: ref.read(androidProxyServerStateProvider),
+      );
+      if (!mounted || sections == null || sections.isEmpty) return;
+      setState(() => _homeSections = sections);
+    } catch (_) {}
+  }
+
   @override
   void initState() {
     super.initState();
     _openOnGenre();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _loadHomeSections());
     _scrollController.addListener(_onScroll);
     _mangaStreamSub = mangaRepository
         .watchBySourceAndLang(source.name, source.lang)
@@ -658,6 +676,40 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
       body: Column(
         children: [
           SourceCodeErrorBanner(source: source),
+          if (_homeSections.isNotEmpty)
+            SizedBox(
+              height: 168,
+              child: ListView(
+                scrollDirection: Axis.horizontal,
+                children: [
+                  for (final section in _homeSections)
+                    SizedBox(
+                      width: 220,
+                      child: Padding(
+                        padding: const EdgeInsets.all(ShioriSpace.s8),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(section.title),
+                            Expanded(
+                              child: ListView(
+                                children: [
+                                  for (final item in section.items.take(6))
+                                    Text(
+                                      item.name ?? '',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
           Expanded(
             child: _getManga!.isLoading
                 // Fetching a source page is the app's longest routine wait. Lay out

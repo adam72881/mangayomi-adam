@@ -4,6 +4,7 @@ import 'package:mangayomi/models/video.dart';
 
 import 'model/filter.dart';
 import 'model/m_episode_page.dart';
+import 'model/m_home_section.dart';
 import 'model/m_manga.dart';
 import 'model/m_pages.dart';
 import 'model/source_preference.dart';
@@ -36,6 +37,15 @@ abstract class ExtensionService {
 
   /// Optional page the in-app web view should open for [url].
   String getWebViewUrl(String url) => url;
+
+  /// Optional home rows. Null means the source uses Popular and Latest.
+  Future<List<MHomeSection>?> getHomeSections() async => null;
+
+  /// Optional page of one home row.
+  Future<MHomeSection?> getSection(String id, int page) async => null;
+
+  /// Optional headers for one image URL.
+  Map<String, String> getImageHeaders(String url) => const {};
 
   Future<MPages> search(String query, int page, List<dynamic> filters);
 

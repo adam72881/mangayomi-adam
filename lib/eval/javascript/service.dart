@@ -4,7 +4,9 @@ import 'dart:convert';
 import 'package:flutter_qjs/flutter_qjs.dart';
 import 'package:mangayomi/eval/javascript/dom_selector.dart';
 import 'package:mangayomi/eval/javascript/js_errors.dart';
+import 'package:mangayomi/eval/javascript/js_advanced_api.dart';
 import 'package:mangayomi/eval/javascript/js_polyfills.dart';
+import 'package:mangayomi/eval/model/m_home_section.dart';
 import 'package:mangayomi/services/diagnostics/diagnosis_log.dart';
 import 'package:mangayomi/eval/http_response_extensions.dart';
 import 'package:mangayomi/eval/javascript/extractors.dart';
@@ -41,6 +43,7 @@ class JsExtensionService implements ExtensionService {
     JsPreferences(runtime, source).init();
     // After Client and Document exist: fetch uses Client, DOMParser uses Document.
     installJsPolyfills(runtime);
+    installJsAdvancedApi(runtime, source);
     final sourceJson = jsonEncode(source.toMSource().toJson());
 
     runtime.evaluate('''
@@ -65,6 +68,28 @@ class MProvider {
     }
     getWebViewUrl(url) {
         return url;
+    }
+    async getHomeSections() {
+        throw new Error("getHomeSections not implemented");
+    }
+    async getSection(id, page) {
+        throw new Error("getSection not implemented");
+    }
+    getImageHeaders(url) {
+        return {};
+    }
+    async getThumbnail(url) {
+        return null;
+    }
+    async getCover(url) {
+        return null;
+    }
+    onPreferenceChanged(key, value) {
+    }
+    async onPreferenceAction(key) {
+    }
+    refreshPreferences() {
+        return this.getSourcePreferences();
     }
     async search(query, page, filters) {
         throw new Error("search not implemented");
@@ -192,6 +217,65 @@ var extention = new DefaultExtension();
       rethrow;
     }
     return null;
+  }
+
+  @override
+  Future<List<MHomeSection>?> getHomeSections() async {
+    _init();
+    final custom = runtime.evaluate(
+      'extention.getHomeSections !== MProvider.prototype.getHomeSections',
+    );
+    if (custom.stringResult != 'true') return null;
+    final raw = await _extensionCallAsync<dynamic>('getHomeSections()');
+    if (raw is! List) return const [];
+    return [
+      for (final item in raw)
+        if (item is Map) MHomeSection.fromJson(Map<String, dynamic>.from(item)),
+    ];
+  }
+
+  @override
+  Future<MHomeSection?> getSection(String id, int page) async {
+    _init();
+    final custom = runtime.evaluate(
+      'extention.getSection !== MProvider.prototype.getSection',
+    );
+    if (custom.stringResult != 'true') return null;
+    final raw = await _extensionCallAsync<dynamic>(
+      'getSection(${jsonEncode(id)},$page)',
+    );
+    if (raw is Map) {
+      return MHomeSection.fromJson(Map<String, dynamic>.from(raw));
+    }
+    return null;
+  }
+
+  @override
+  Map<String, String> getImageHeaders(String url) {
+    try {
+      return _extensionCall<Map>(
+        'getImageHeaders(${jsonEncode(url)})',
+        {},
+      ).toMapStringString!;
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  Future<void> notifyPreferenceChanged(String key, Object? value) async {
+    try {
+      await _extensionCallAsync<dynamic>(
+        'onPreferenceChanged(${jsonEncode(key)},${jsonEncode(value)})',
+      );
+    } catch (_) {}
+  }
+
+  Future<void> runPreferenceAction(String key) async {
+    try {
+      await _extensionCallAsync<dynamic>(
+        'onPreferenceAction(${jsonEncode(key)})',
+      );
+    } catch (_) {}
   }
 
   @override

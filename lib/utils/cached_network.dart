@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:extended_image/extended_image.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shiori/shiori.dart';
@@ -33,6 +35,14 @@ ImageProvider coverProvider(
   bool cache = true,
   Duration? cacheMaxAge,
 }) {
+  if (url.startsWith('data:image')) {
+    final comma = url.indexOf(',');
+    if (comma > 0) {
+      try {
+        return MemoryImage(base64Decode(url.substring(comma + 1)));
+      } catch (_) {}
+    }
+  }
   return ExtendedResizeImage(
     CustomExtendedNetworkImageProvider(
       url,

@@ -5,6 +5,7 @@ import 'package:mangayomi/eval/model/filter.dart';
 import 'package:mangayomi/eval/http_response_extensions.dart';
 import 'package:mangayomi/eval/model/m_manga.dart';
 import 'package:mangayomi/eval/model/m_episode_page.dart';
+import 'package:mangayomi/eval/model/m_home_section.dart';
 import 'package:mangayomi/eval/model/m_pages.dart';
 import 'package:mangayomi/eval/model/source_preference.dart';
 import 'package:mangayomi/models/page.dart';
@@ -121,6 +122,15 @@ class DartExtensionService implements ExtensionService {
 
   @override
   String getWebViewUrl(String url) => url;
+
+  @override
+  Future<List<MHomeSection>?> getHomeSections() async => null;
+
+  @override
+  Future<MHomeSection?> getSection(String id, int page) async => null;
+
+  @override
+  Map<String, String> getImageHeaders(String url) => const {};
 
   @override
   FilterList getFilterList() {

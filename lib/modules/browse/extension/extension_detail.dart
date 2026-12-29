@@ -205,13 +205,26 @@ class _ExtensionDetailState extends ConsumerState<ExtensionDetail> {
                 ),
               ],
             ),
-            if (sourcePreference?.isNotEmpty ?? false)
+                if (sourcePreference?.isNotEmpty ?? false)
               ShioriSettingsGroup(
                 title: l10n.extension_settings,
                 children: [
                   SourcePreferenceWidget(
                     sourcePreference: sourcePreference!,
                     source: source,
+                  ),
+                  ShioriSettingRow(
+                    icon: Symbols.refresh_rounded,
+                    title: 'Aggiorna preferenze',
+                    onTap: () {
+                      setState(() {
+                        sourcePreference = getSourcePreference(source: source)
+                            .map(
+                              (e) => getSourcePreferenceEntry(e.key!, source.id!),
+                            )
+                            .toList();
+                      });
+                    },
                   ),
                 ],
               ),

@@ -7,6 +7,7 @@ import 'package:mangayomi/repositories/source_preference_repository.dart';
 import 'package:mangayomi/repositories/source_repository.dart';
 import 'package:mangayomi/services/diagnostics/diagnosis_log.dart';
 import 'package:mangayomi/services/get_source_preference.dart';
+import 'package:mangayomi/services/isolate_service.dart';
 
 import 'package:mangayomi/eval/aidoku/aidoku_ext_dart.dart' as aidoku;
 
@@ -22,6 +23,8 @@ Future<void> setPreferenceSetting(
   );
   try {
     await sourcePreferenceRepository.save(sourcePreference, source, sourcePref);
+    // Optional hook. A source that does not define it returns immediately.
+    unawaited(_notifyPreferenceChanged(source, sourcePreference));
   } catch (error) {
     recordDiagnosis(
       kind: 'preference',
@@ -139,6 +142,22 @@ String getSourcePreferenceStringValue(
   }
 
   return sourcePreferenceStringValue.value ?? "";
+}
+
+Future<void> _notifyPreferenceChanged(
+  Source source,
+  SourcePreference preference,
+) async {
+  if (source.sourceCodeLanguage != SourceCodeLanguage.javascript) return;
+  try {
+    await getIsolateService.get<bool>(
+      source: source,
+      serviceType: 'onPreferenceChanged',
+      query: preference.key,
+      url: jsonEncode(getPreferenceValue(source.id!, preference.key!, source: source)),
+      proxyServer: '',
+    );
+  } catch (_) {}
 }
 
 Future<void> setSourcePreferenceStringValue(

@@ -4,6 +4,7 @@ import 'dart:isolate';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/date_symbol_data_local.dart';
+import 'package:mangayomi/eval/javascript/service.dart';
 import 'package:mangayomi/eval/lib.dart';
 import 'package:mangayomi/repositories/db.dart';
 import 'package:mangayomi/models/source.dart';
@@ -162,6 +163,20 @@ class GetIsolateService {
                         );
                       case 'getWebViewUrl':
                         return service.getWebViewUrl(url!);
+                      case 'getHomeSections':
+                        return await service.getHomeSections();
+                      case 'getSection':
+                        return await service.getSection(query ?? '', page ?? 1);
+                      case 'getImageHeaders':
+                        return service.getImageHeaders(url ?? '');
+                      case 'onPreferenceChanged':
+                        if (service is JsExtensionService) {
+                          await service.notifyPreferenceChanged(
+                            query ?? '',
+                            url,
+                          );
+                        }
+                        return true;
                       case 'search':
                         return await service.search(query!, page!, filterList!);
                       case 'getVideoList':
@@ -289,6 +304,17 @@ class GetIsolateService {
               return (await service.getEpisodes(url!, page ?? 1, query)) as T;
             case 'getWebViewUrl':
               return service.getWebViewUrl(url!) as T;
+            case 'getHomeSections':
+              return (await service.getHomeSections()) as T;
+            case 'getSection':
+              return (await service.getSection(query ?? '', page ?? 1)) as T;
+            case 'getImageHeaders':
+              return service.getImageHeaders(url ?? '') as T;
+            case 'onPreferenceChanged':
+              if (service is JsExtensionService) {
+                await service.notifyPreferenceChanged(query ?? '', url);
+              }
+              return true as T;
             case 'search':
               return (await service.search(query!, page!, filterList!)) as T;
             case 'getVideoList':
