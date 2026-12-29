@@ -23,6 +23,19 @@ class AidokuExtensionService implements ExtensionService {
   @override
   late Source source;
 
+  @override
+  bool supportsLogin() => false;
+
+  @override
+  List<Map<String, String>> loginFields() => const [];
+
+  @override
+  Future<Map<String, dynamic>> login(Map<String, String> fields) async =>
+      const {};
+
+  @override
+  Future<void> logout() async {}
+
   aidoku.Source? _aidokuSource;
   List<aidoku.Filter>? _cachedFilters;
   bool _isInitialized = false;

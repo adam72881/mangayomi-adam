@@ -9,6 +9,7 @@ import 'package:mangayomi/repositories/db.dart';
 import 'package:mangayomi/models/source.dart';
 import 'package:mangayomi/providers/storage_provider.dart';
 import 'package:mangayomi/services/http/m_client.dart';
+import 'package:mangayomi/services/source_login.dart';
 import 'package:mangayomi/utils/log/log.dart';
 
 class _IsolateData {
@@ -72,6 +73,7 @@ class _IsolateWorker {
 
 class GetIsolateService {
   bool _isRunning = false;
+  RootIsolateToken? _rootToken;
   final List<_IsolateWorker> _workers = [];
   final List<Completer<_IsolateWorker>> _pendingWorkers = [];
   static const int _poolSize = 4;
@@ -80,6 +82,7 @@ class GetIsolateService {
     if (!_isRunning) {
       try {
         final rootToken = RootIsolateToken.instance!;
+        _rootToken = rootToken;
         for (int i = 0; i < _poolSize; i++) {
           final worker = _IsolateWorker();
           await worker.start(rootToken);
@@ -153,6 +156,20 @@ class GetIsolateService {
                         return await service.getHtmlContent(query ?? '', url!);
                       case 'getHeaders':
                         return Future.value(service.getHeaders());
+                      case 'supportsLogin':
+                        return Future.value(service.supportsLogin());
+                      case 'loginFields':
+                        return Future.value(service.loginFields());
+                      case 'login':
+                        return await service.login(
+                          (message['fields'] as Map?)?.map(
+                                (key, value) => MapEntry('$key', '$value'),
+                              ) ??
+                              const <String, String>{},
+                        );
+                      case 'logout':
+                        await service.logout();
+                        return true;
                       default:
                         throw Exception('Unknown service type: $serviceType');
                     }
@@ -186,6 +203,26 @@ class GetIsolateService {
     return completer.future;
   }
 
+  Future<void> _restartWorker(_IsolateWorker worker) async {
+    final index = _workers.indexOf(worker);
+    try {
+      await worker.stop();
+    } catch (_) {}
+    final replacement = _IsolateWorker();
+    final token = _rootToken;
+    if (token != null) {
+      try {
+        await replacement.start(token);
+      } catch (_) {}
+    }
+    if (index >= 0) {
+      _workers[index] = replacement;
+    } else {
+      _workers.add(replacement);
+    }
+    _releaseWorker(replacement);
+  }
+
   void _releaseWorker(_IsolateWorker worker) {
     worker.isBusy = false;
     if (_pendingWorkers.isNotEmpty) {
@@ -206,88 +243,123 @@ class GetIsolateService {
     bool? autoUpdateExtensions,
     String? androidProxyServer,
     bool? useLogger,
+    Map<String, String>? fields,
   }) async {
-    if (source?.sourceCodeLanguage != SourceCodeLanguage.lnreader) {
-      return withExtensionService(source!, proxyServer ?? '', (service) async {
-        switch (serviceType) {
-          case 'getDetail':
-            return (await service.getDetail(url!)) as T;
-          case 'getPopular':
-            return (await service.getPopular(page!)) as T;
-          case 'getLatestUpdates':
-            return (await service.getLatestUpdates(page!)) as T;
-          case 'search':
-            return (await service.search(query!, page!, filterList!)) as T;
-          case 'getVideoList':
-            return (await service.getVideoList(url!)) as T;
-          case 'getPageList':
-            return (await service.getPageList(url!)) as T;
-          case 'getHtmlContent':
-            return (await service.getHtmlContent(query ?? '', url!)) as T;
-          case 'getHeaders':
-            return (service.getHeaders()) as T;
-          default:
-            throw Exception('Unknown service type: $serviceType');
+    final language = source?.sourceCodeLanguage;
+    final runsInIsolate =
+        language == SourceCodeLanguage.lnreader ||
+        language == SourceCodeLanguage.javascript;
+    Future<T> run() async {
+      if (!runsInIsolate) {
+        return withExtensionService(source!, proxyServer ?? '', (
+          service,
+        ) async {
+          switch (serviceType) {
+            case 'getDetail':
+              return (await service.getDetail(url!)) as T;
+            case 'getPopular':
+              return (await service.getPopular(page!)) as T;
+            case 'getLatestUpdates':
+              return (await service.getLatestUpdates(page!)) as T;
+            case 'search':
+              return (await service.search(query!, page!, filterList!)) as T;
+            case 'getVideoList':
+              return (await service.getVideoList(url!)) as T;
+            case 'getPageList':
+              return (await service.getPageList(url!)) as T;
+            case 'getHtmlContent':
+              return (await service.getHtmlContent(query ?? '', url!)) as T;
+            case 'getHeaders':
+              return (service.getHeaders()) as T;
+            case 'supportsLogin':
+              return service.supportsLogin() as T;
+            case 'loginFields':
+              return service.loginFields() as T;
+            case 'login':
+              return (await service.login(fields ?? const {})) as T;
+            case 'logout':
+              await service.logout();
+              return true as T;
+            default:
+              throw Exception('Unknown service type: $serviceType');
+          }
+        }).timeout(
+          const Duration(seconds: 40),
+          onTimeout: () =>
+              throw Exception('${source.name ?? 'This source'} timed out'),
+        );
+      }
+      if (!_isRunning) {
+        await start();
+      }
+
+      final worker = await _getAvailableWorker();
+      final responsePort = ReceivePort();
+      final completer = Completer<T>();
+      late final StreamSubscription sub;
+
+      final timer = Timer(const Duration(seconds: 40), () {
+        if (!completer.isCompleted) {
+          sub.cancel();
+          responsePort.close();
+          // A hung extension must not keep this worker, or the next source
+          // waits behind it and the app looks frozen.
+          unawaited(_restartWorker(worker));
+          completer.completeError('${source?.name ?? 'This source'} timed out');
         }
       });
-    }
-    if (!_isRunning) {
-      await start();
-    }
 
-    final worker = await _getAvailableWorker();
-    final responsePort = ReceivePort();
-    final completer = Completer<T>();
-    late final StreamSubscription sub;
-
-    final timer = Timer(const Duration(seconds: 40), () {
-      if (!completer.isCompleted) {
+      sub = responsePort.listen((response) {
+        timer.cancel();
         sub.cancel();
         responsePort.close();
         _releaseWorker(worker);
-        completer.completeError('Isolate response timeout');
-      }
-    });
-
-    sub = responsePort.listen((response) {
-      timer.cancel();
-      sub.cancel();
-      responsePort.close();
-      _releaseWorker(worker);
-      if (response is Map<String, dynamic>) {
-        if (response['success'] == true) {
-          completer.complete(response['data'] as T);
+        if (response is Map<String, dynamic>) {
+          if (response['success'] == true) {
+            completer.complete(response['data'] as T);
+          } else {
+            completer.completeError(response['error']);
+          }
         } else {
-          completer.completeError(response['error']);
+          completer.completeError('Invalid isolate response: $response');
         }
-      } else {
-        completer.completeError('Invalid isolate response: $response');
-      }
-    });
-
-    try {
-      worker.sendPort!.send({
-        'url': ?url,
-        'page': ?page,
-        'query': ?query,
-        'filterList': ?filterList,
-        'serviceType': ?serviceType,
-        'source': ?source,
-        'proxyServer': ?proxyServer,
-        'responsePort': responsePort.sendPort,
-        'useLogger': ?useLogger,
-        'cfPort': cfPort,
-        'webviewBridgeToken': webviewBridgeToken,
       });
-    } catch (e) {
-      timer.cancel();
-      sub.cancel();
-      responsePort.close();
-      _releaseWorker(worker);
-      completer.completeError(e);
+
+      try {
+        worker.sendPort!.send({
+          'url': ?url,
+          'page': ?page,
+          'query': ?query,
+          'filterList': ?filterList,
+          'serviceType': ?serviceType,
+          'source': ?source,
+          'proxyServer': ?proxyServer,
+          'responsePort': responsePort.sendPort,
+          'useLogger': ?useLogger,
+          'cfPort': cfPort,
+          'webviewBridgeToken': webviewBridgeToken,
+          'fields': ?fields,
+        });
+      } catch (e) {
+        timer.cancel();
+        sub.cancel();
+        responsePort.close();
+        _releaseWorker(worker);
+        completer.completeError(e);
+      }
+
+      return completer.future;
     }
 
-    return completer.future;
+    final sourceForLogin = source;
+    final canRelogin =
+        sourceForLogin != null &&
+        serviceType != 'login' &&
+        serviceType != 'logout' &&
+        serviceType != 'supportsLogin' &&
+        serviceType != 'loginFields';
+    if (!canRelogin) return run();
+    return retryAfterLogin(sourceForLogin, run);
   }
 
   Future<void> stop() async {

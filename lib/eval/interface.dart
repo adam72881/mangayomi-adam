@@ -7,7 +7,7 @@ import 'model/m_manga.dart';
 import 'model/m_pages.dart';
 import 'model/source_preference.dart';
 
-abstract interface class ExtensionService {
+abstract class ExtensionService {
   late Source source;
 
   ExtensionService(this.source);
@@ -38,4 +38,17 @@ abstract interface class ExtensionService {
   FilterList getFilterList();
 
   List<SourcePreference> getSourcePreferences();
+
+  /// Optional. Sources that do not implement login return false.
+  bool supportsLogin() => false;
+
+  /// Optional form fields for [login]. Empty when login is unsupported.
+  List<Map<String, String>> loginFields() => const [];
+
+  /// Optional. Performs the site login and returns cookies, headers, or tokens.
+  Future<Map<String, dynamic>> login(Map<String, String> fields) async =>
+      const {};
+
+  /// Optional. Clears extension-side login state.
+  Future<void> logout() async {}
 }

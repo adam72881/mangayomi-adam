@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mangayomi/providers/l10n_providers.dart';
 import 'package:mangayomi/utils/platform_utils.dart';
@@ -94,13 +95,16 @@ class ErrorState extends StatelessWidget {
               const SizedBox(height: ShioriSpace.s8),
               ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 520),
-                child: Text(
+                child: SelectableText(
                   detailText,
                   textAlign: TextAlign.center,
-                  maxLines: 4,
-                  overflow: TextOverflow.ellipsis,
                   style: tokens.text.meta.copyWith(color: c.fgMuted),
                 ),
+              ),
+              ShioriButton.quiet(
+                onPressed: () =>
+                    Clipboard.setData(ClipboardData(text: detailText)),
+                label: 'Copy details',
               ),
             ],
             if (onRetry != null || onSecondary != null) ...[

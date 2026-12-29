@@ -182,6 +182,19 @@ const extension = exports.default;
   }
 
   @override
+  bool supportsLogin() => false;
+
+  @override
+  List<Map<String, String>> loginFields() => const [];
+
+  @override
+  Future<Map<String, dynamic>> login(Map<String, String> fields) async =>
+      const {};
+
+  @override
+  Future<void> logout() async {}
+
+  @override
   void dispose() {
     if (!_isInitialized) return;
     _jsCheerio.dispose();

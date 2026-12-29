@@ -1,0 +1,59 @@
+# Extension hooks
+
+These hooks are optional. An extension that does not define them keeps working
+as before. JavaScript sources use the same `DefaultExtension` class.
+
+## Login
+
+A source can declare a native login form. The app does not open a web view for
+that login.
+
+```javascript
+supportsLogin() {
+  return true;
+}
+
+getLoginFields() {
+  return [
+    { key: "username", label: "Username or email", type: "text" },
+    { key: "password", label: "Password", type: "password" },
+    { key: "otp", label: "2FA code", type: "otp", optional: true },
+  ];
+}
+
+async login(fields) {
+  // fields is an object keyed by the field keys above.
+  // Perform the site login and return the session.
+  return {
+    cookies: "session=...",
+    headers: { Authorization: "Bearer ..." },
+    tokens: { "X-Api-Token": "..." },
+  };
+}
+
+async logout() {
+  // Optional. Clear any site session the extension keeps itself.
+}
+```
+
+`type` may be `text`, `email`, `password`, or `otp`. The app stores the entered
+fields and the returned session in platform secure storage, and attaches the
+session cookies and headers to that source's later requests.
+
+If a later call cannot continue because the session expired, throw an error
+whose message contains `NOT_LOGGED_IN`. The app logs in again with the stored
+fields and retries that call once.
+
+The source settings screen shows **Login** and **Logout** when
+`supportsLogin()` returns true. A source that does not declare this hook can
+still be opened in the web view, which is the previous login path.
+
+## Covers, video links, and errors
+
+No new hook is required for these:
+
+- A list item with an empty `imageUrl` gets its cover from the existing
+  `getDetail` call.
+- If a video URL fails to start, the app calls `getVideoList` once more.
+- `getVideoList` may return several servers or qualities. The player lists all
+  of them.

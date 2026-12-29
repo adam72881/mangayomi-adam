@@ -26,6 +26,7 @@ import 'package:mangayomi/services/remote_webview/remote_webview_host.dart';
 import 'package:mangayomi/utils/localized_message.dart';
 import 'package:mangayomi/utils/constant.dart';
 import 'package:mangayomi/utils/error_toast.dart';
+import 'package:mangayomi/services/source_login_store.dart';
 
 flutter_inappwebview.WebViewEnvironment? webViewEnvironment;
 String? customDns;
@@ -107,7 +108,11 @@ class MClient {
       client: httpClient(settings: clientSettings, reqcopyWith: reqcopyWith),
       retryPolicy: ResolveCloudFlareChallenge(showCloudFlareError),
       interceptors: [
-        MCookieManager(reqcopyWith, useDefaultUserAgent: useDefaultUserAgent),
+        MCookieManager(
+          reqcopyWith,
+          useDefaultUserAgent: useDefaultUserAgent,
+          sourceId: source?.id,
+        ),
         LoggerInterceptor(showCloudFlareError, sourceName: sourceName),
       ],
     );
@@ -219,10 +224,15 @@ class MClient {
 }
 
 class MCookieManager extends InterceptorContract {
-  MCookieManager(this.reqcopyWith, {this.useDefaultUserAgent = false});
+  MCookieManager(
+    this.reqcopyWith, {
+    this.useDefaultUserAgent = false,
+    this.sourceId,
+  });
 
   Map<String, dynamic>? reqcopyWith;
   final bool useDefaultUserAgent;
+  final int? sourceId;
 
   @override
   Future<BaseRequest> interceptRequest({required BaseRequest request}) async {
@@ -237,6 +247,15 @@ class MCookieManager extends InterceptorContract {
       userAgent: settings?.userAgent ?? defaultUserAgent,
       useDefaultUserAgent: useDefaultUserAgent,
     );
+    final id = sourceId;
+    if (id != null) {
+      final session =
+          sourceLoginStore.cachedSession(id) ??
+          await sourceLoginStore.readSession(id);
+      if (session != null) {
+        applyLoginSession(request, session);
+      }
+    }
     try {
       if (reqcopyWith != null) {
         if (reqcopyWith!["followRedirects"] != null) {
@@ -330,6 +349,39 @@ void applyStoredRequestHeaders(
   }
   if (cookieHeaders.isNotEmpty || useDefaultUserAgent) {
     applyDefaultUserAgent(request, userAgent);
+  }
+}
+
+/// Adds a saved login session without dropping headers the source already set.
+@visibleForTesting
+void applyLoginSession(BaseRequest request, SourceLoginSession session) {
+  session.headers.forEach((key, value) {
+    final exists = request.headers.keys.any(
+      (header) => header.toLowerCase() == key.toLowerCase(),
+    );
+    if (!exists && value.isNotEmpty) request.headers[key] = value;
+  });
+  final cookie = session.cookies.trim();
+  if (cookie.isEmpty) return;
+  final existing = request.headers[HttpHeaders.cookieHeader];
+  if (existing == null || existing.isEmpty) {
+    request.headers[HttpHeaders.cookieHeader] = cookie;
+    return;
+  }
+  final sent = existing
+      .split(';')
+      .map((pair) => pair.split('=').first.trim())
+      .toSet();
+  final extra = cookie
+      .split(';')
+      .map((pair) => pair.trim())
+      .where(
+        (pair) =>
+            pair.isNotEmpty && !sent.contains(pair.split('=').first.trim()),
+      );
+  if (extra.isNotEmpty) {
+    request.headers[HttpHeaders.cookieHeader] =
+        '$existing; ${extra.join('; ')}';
   }
 }
 
@@ -532,6 +584,7 @@ bool isCloudflare(BaseResponse response) {
 class ResolveCloudFlareChallenge extends RetryPolicy {
   bool showCloudFlareError;
   ResolveCloudFlareChallenge(this.showCloudFlareError);
+
   /// One clearance attempt and one retry. A second challenge after a cleared
   /// retry means the clearance did not take, and a second full browser load
   /// only delays the message the reader needs.

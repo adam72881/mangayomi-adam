@@ -79,6 +79,17 @@ class MProvider {
     getSourcePreferences() {
         throw new Error("getSourcePreferences not implemented");
     }
+    supportsLogin() {
+        return false;
+    }
+    getLoginFields() {
+        return [];
+    }
+    async login(fields) {
+        throw new Error("login not implemented");
+    }
+    async logout() {
+    }
 }
 async function jsonStringify(fn) {
     return JSON.stringify(await fn());
@@ -223,6 +234,47 @@ var extention = new DefaultExtension();
     }
 
     return FilterList(list);
+  }
+
+  @override
+  bool supportsLogin() {
+    try {
+      return _extensionCall<bool>('supportsLogin()', false);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  @override
+  List<Map<String, String>> loginFields() {
+    try {
+      final raw = _extensionCall<List>('getLoginFields()', const []);
+      return [
+        for (final field in raw)
+          if (field is Map)
+            field.map((key, value) => MapEntry('$key', '$value')),
+      ];
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  @override
+  Future<Map<String, dynamic>> login(Map<String, String> fields) async {
+    final result = await _extensionCallAsync<dynamic>(
+      'login(${jsonEncode(fields)})',
+    );
+    if (result is Map) {
+      return result.map((key, value) => MapEntry('$key', value));
+    }
+    return const {};
+  }
+
+  @override
+  Future<void> logout() async {
+    try {
+      await _extensionCallAsync<dynamic>('logout()');
+    } catch (_) {}
   }
 
   @override

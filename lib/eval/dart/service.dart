@@ -151,6 +151,20 @@ class DartExtensionService implements ExtensionService {
   }
 
   @override
+  @override
+  bool supportsLogin() => false;
+
+  @override
+  List<Map<String, String>> loginFields() => const [];
+
+  @override
+  Future<Map<String, dynamic>> login(Map<String, String> fields) async =>
+      const {};
+
+  @override
+  Future<void> logout() async {}
+
+  @override
   List<SourcePreference> getSourcePreferences() {
     try {
       final result = _interpreter!.invoke('getSourcePreferences', []);

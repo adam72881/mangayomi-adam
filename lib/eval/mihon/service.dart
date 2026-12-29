@@ -46,6 +46,19 @@ class MihonExtensionService implements ExtensionService {
   void dispose() {}
 
   @override
+  bool supportsLogin() => false;
+
+  @override
+  List<Map<String, String>> loginFields() => const [];
+
+  @override
+  Future<Map<String, dynamic>> login(Map<String, String> fields) async =>
+      const {};
+
+  @override
+  Future<void> logout() async {}
+
+  @override
   Map<String, String> getHeaders() {
     return source.headers != null && source.headers!.isNotEmpty
         ? (jsonDecode(source.headers!) as Map?)?.toMapStringString ?? {}

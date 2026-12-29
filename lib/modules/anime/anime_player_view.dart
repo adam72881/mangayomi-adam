@@ -47,6 +47,7 @@ import 'package:mangayomi/modules/widgets/progress_center.dart';
 import 'package:mangayomi/providers/l10n_providers.dart';
 import 'package:mangayomi/services/aniskip.dart';
 import 'package:mangayomi/services/get_video_list.dart';
+import 'package:mangayomi/services/source_error_message.dart';
 import 'package:mangayomi/services/torrent_server.dart';
 import 'package:mangayomi/utils/extensions/build_context_extensions.dart';
 import 'package:mangayomi/utils/language.dart';
@@ -730,7 +731,10 @@ class _AnimeStreamPageState extends riv.ConsumerState<AnimeStreamPage>
     _currentPositionSub = _player.stream.position.listen(
       _unifiedPositionHandler,
     );
-    _playerErrorSub = _player.stream.error.listen(reportPlaybackError);
+    _playerErrorSub = _player.stream.error.listen((error) {
+      reportPlaybackError(error);
+      unawaited(_recoverExpiredVideo(error));
+    });
     _tracksSub = _player.stream.tracks.listen((_) {
       syncActiveAudioTrackFromMpv();
       syncActiveSubtitleTrackFromMpv();
@@ -781,6 +785,65 @@ class _AnimeStreamPageState extends riv.ConsumerState<AnimeStreamPage>
       _setCurrentPosition(true);
     } else if (state == AppLifecycleState.resumed) {
       _watchStopwatch.start();
+    }
+  }
+
+  bool _videoRefreshAttempted = false;
+  bool _videoRecoveryRunning = false;
+
+  Future<void> _recoverExpiredVideo(String error) async {
+    if (_videoRecoveryRunning || !isExpiredVideoFailure(error)) return;
+    _videoRecoveryRunning = true;
+    try {
+      if (!_videoRefreshAttempted) {
+        _videoRefreshAttempted = true;
+        ref.invalidate(getVideoListProvider(episode: widget.episode));
+        final fresh = await ref.read(
+          getVideoListProvider(episode: widget.episode).future,
+        );
+        final videos = fresh.$1;
+        if (videos.isNotEmpty) {
+          final currentQuality = _video.value?.videoTrack?.title;
+          final match = videos.cast<vid.Video?>().firstWhere(
+            (video) => video?.quality == currentQuality,
+            orElse: () => videos.first,
+          )!;
+          final prefs = VideoPrefs(
+            videoTrack: VideoTrack(match.url, match.quality, match.quality),
+            headers: match.headers,
+            isLocal: false,
+          );
+          _video.value = prefs;
+          await _openMedia(prefs, _streamController.getCurrentPosition());
+          return;
+        }
+      }
+      if (!mounted || widget.videos.length < 2) return;
+      final choice = await showDialog<vid.Video>(
+        context: context,
+        builder: (context) => SimpleDialog(
+          title: const Text('This server failed. Choose another'),
+          children: [
+            for (final video in widget.videos)
+              SimpleDialogOption(
+                onPressed: () => Navigator.pop(context, video),
+                child: Text(video.quality),
+              ),
+          ],
+        ),
+      );
+      if (choice == null || !mounted) return;
+      final prefs = VideoPrefs(
+        videoTrack: VideoTrack(choice.url, choice.quality, choice.quality),
+        headers: choice.headers,
+        isLocal: false,
+      );
+      _video.value = prefs;
+      await _openMedia(prefs, _streamController.getCurrentPosition());
+    } catch (_) {
+      // The existing player error stays visible if the refresh also fails.
+    } finally {
+      _videoRecoveryRunning = false;
     }
   }
 

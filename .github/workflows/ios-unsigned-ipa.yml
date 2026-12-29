@@ -2,11 +2,6 @@ name: Unsigned iOS IPA
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - cursor/ios-torrent-sideload-f326
-  pull_request:
-    branches: [main]
 
 concurrency:
   group: ios-unsigned-ipa-${{ github.ref }}

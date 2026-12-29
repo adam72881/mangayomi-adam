@@ -24,7 +24,9 @@ import 'package:mangayomi/services/get_filter_list.dart';
 import 'package:mangayomi/services/get_latest_updates.dart';
 import 'package:mangayomi/services/get_popular.dart';
 import 'package:mangayomi/services/get_source_baseurl.dart';
+import 'package:mangayomi/services/missing_cover_fetcher.dart';
 import 'package:mangayomi/services/search.dart';
+import 'package:mangayomi/services/source_error_message.dart';
 import 'package:mangayomi/services/supports_latest.dart';
 import 'package:mangayomi/utils/extensions/build_context_extensions.dart';
 import 'package:mangayomi/modules/library/widgets/search_text_form_field.dart';
@@ -176,6 +178,28 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
   /// stop short of it and left the reader on a "Load more" button.
   static const _prefetchDistance = 600.0;
 
+  void _requestMissingCovers(List<MManga> items) {
+    for (final manga in items) {
+      final cover = missingCoverFetcher.coverFor(
+        widget.source,
+        manga,
+        onCover: (link, imageUrl) {
+          if (!mounted) return;
+          setState(() {
+            for (final item in _mangaList) {
+              if (item.link == link && (item.imageUrl ?? '').trim().isEmpty) {
+                item.imageUrl = imageUrl;
+              }
+            }
+          });
+        },
+      );
+      if (cover != null && (manga.imageUrl ?? '').trim().isEmpty) {
+        manga.imageUrl = cover;
+      }
+    }
+  }
+
   void _onScroll() {
     final position = _scrollController.position;
     if (position.pixels >= position.maxScrollExtent - _prefetchDistance) {
@@ -189,6 +213,7 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
             setState(() {
               _mangaList.addAll(value.list);
               _isLoading = false;
+              _requestMissingCovers(value.list);
             });
           }
         });
@@ -642,6 +667,7 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
                       }
                       if (_mangaList.isEmpty && data!.list.isNotEmpty) {
                         _mangaList.addAll(data.list);
+                        _requestMissingCovers(data.list);
                       }
                       Widget buildProgressIndicator() {
                         return !(data!.list.isNotEmpty &&
@@ -671,6 +697,7 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
                                             setState(() {
                                               _mangaList.addAll(value.list);
                                               _isLoading = false;
+                                              _requestMissingCovers(value.list);
                                             });
                                           }
                                         });
@@ -764,10 +791,17 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
                     // Retry with the provider this view reads, or open the
                     // source in the browser, the way past a Cloudflare check.
                     error: (error, stackTrace) => ErrorState(
+                      message: describeSourceError(
+                        error,
+                        sourceName: source.name,
+                      ).reason,
                       // The stack too in developer mode, to see where it broke.
                       detail: ref.watch(developerModeStateProvider)
                           ? '$error\n\n$stackTrace'
-                          : error.toString(),
+                          : describeSourceError(
+                              error,
+                              sourceName: source.name,
+                            ).detail,
                       onRetry: _retry,
                       secondaryLabel: l10n.webview,
                       secondaryIcon: Symbols.public_rounded,

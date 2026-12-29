@@ -18,6 +18,9 @@ import 'package:mangayomi/providers/l10n_providers.dart';
 import 'package:mangayomi/services/get_source_preference.dart';
 import 'package:mangayomi/modules/more/settings/browse/providers/browse_state_provider.dart';
 import 'package:mangayomi/services/http/m_client.dart';
+import 'package:mangayomi/services/source_error_message.dart';
+import 'package:mangayomi/services/source_login.dart';
+import 'package:mangayomi/services/source_login_store.dart';
 import 'package:mangayomi/utils/language.dart';
 import 'package:mangayomi/utils/platform_utils.dart';
 import 'package:mangayomi/services/external_browser.dart';
@@ -47,6 +50,44 @@ class _ExtensionDetailState extends ConsumerState<ExtensionDetail> {
       return null;
     }
   }();
+  bool _supportsLogin = false;
+  bool _loggedIn = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadLoginState();
+  }
+
+  Future<void> _loadLoginState() async {
+    final supports = await sourceSupportsLogin(source);
+    final session = source.id == null
+        ? null
+        : await sourceLoginStore.readSession(source.id!);
+    if (!mounted) return;
+    setState(() {
+      _supportsLogin = supports;
+      _loggedIn = session != null;
+    });
+  }
+
+  Future<void> _login() async {
+    final fields = await sourceLoginFields(source);
+    if (!mounted) return;
+    final values = await showDialog<Map<String, String>>(
+      context: context,
+      builder: (context) => _LoginDialog(fields: fields),
+    );
+    if (values == null) return;
+    try {
+      await loginSource(source, values);
+      if (mounted) setState(() => _loggedIn = true);
+      botToast('Logged in');
+    } catch (error) {
+      botToast(describeSourceError(error, sourceName: source.name).reason);
+    }
+  }
+
   Future<void> _launchInBrowser(Uri url) async {
     if (!await ExternalBrowser.open(url.toString())) {
       throw 'Could not launch $url';
@@ -122,6 +163,21 @@ class _ExtensionDetailState extends ConsumerState<ExtensionDetail> {
                       }
                     },
                   ),
+                if (_supportsLogin)
+                  ShioriSettingRow(
+                    icon: Symbols.login_rounded,
+                    title: _loggedIn ? 'Log in again' : 'Login',
+                    onTap: _login,
+                  ),
+                if (_supportsLogin && _loggedIn)
+                  ShioriSettingRow(
+                    icon: Symbols.logout_rounded,
+                    title: 'Logout',
+                    onTap: () async {
+                      await logoutSource(source);
+                      if (mounted) setState(() => _loggedIn = false);
+                    },
+                  ),
                 ShioriSettingRow(
                   icon: Symbols.cookie_rounded,
                   title: l10n.delete_all_cookies,
@@ -163,6 +219,74 @@ class _ExtensionDetailState extends ConsumerState<ExtensionDetail> {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _LoginDialog extends StatefulWidget {
+  const _LoginDialog({required this.fields});
+
+  final List<SourceLoginField> fields;
+
+  @override
+  State<_LoginDialog> createState() => _LoginDialogState();
+}
+
+class _LoginDialogState extends State<_LoginDialog> {
+  late final Map<String, TextEditingController> _controllers = {
+    for (final field in widget.fields) field.key: TextEditingController(),
+  };
+
+  @override
+  void dispose() {
+    for (final controller in _controllers.values) {
+      controller.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Login'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final field in widget.fields)
+              TextField(
+                controller: _controllers[field.key],
+                obscureText: field.type == 'password',
+                keyboardType: field.type == 'email'
+                    ? TextInputType.emailAddress
+                    : TextInputType.text,
+                decoration: InputDecoration(
+                  labelText: field.optional
+                      ? '${field.label} (optional)'
+                      : field.label,
+                ),
+              ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        TextButton(
+          onPressed: () {
+            final values = <String, String>{};
+            for (final field in widget.fields) {
+              final value = _controllers[field.key]!.text.trim();
+              if (value.isEmpty && !field.optional) return;
+              if (value.isNotEmpty) values[field.key] = value;
+            }
+            Navigator.pop(context, values);
+          },
+          child: const Text('Login'),
+        ),
+      ],
     );
   }
 }
