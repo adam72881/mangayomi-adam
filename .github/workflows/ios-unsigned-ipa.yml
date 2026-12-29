@@ -113,6 +113,8 @@ jobs:
       # Push to main, a v* tag, or a manual run builds the IPA. Publishing
       # fails if the releases token is missing or rejected. A version is
       # skipped only when the same version and build are already listed.
+      # An existing apps.json is updated in place: the new build is prepended
+      # to versions and earlier releases stay in the file.
       - name: Publish IPA and SideStore source
         env:
           RELEASES_REPO_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN }}
@@ -142,19 +144,7 @@ jobs:
           fi
           git clone "https://x-access-token:${RELEASES_REPO_TOKEN}@github.com/adam72881/mangayomi-adam-releases.git" /tmp/releases
           if [ -f /tmp/releases/apps.json ]; then
-            ALREADY=$(python3 -c '
-          import json, sys
-          data = json.load(open(sys.argv[1]))
-          version, build = sys.argv[2], sys.argv[3]
-          for app in data.get("apps", []):
-              if app.get("bundleIdentifier") != "com.kodjodevf.mangayomi":
-                  continue
-              for item in app.get("versions") or []:
-                  if str(item.get("version", "")) == version and str(item.get("buildVersion", "")) == build:
-                      print("yes")
-                      raise SystemExit
-          print("no")
-          ' /tmp/releases/apps.json "$VERSION" "$BUILD")
+            ALREADY=$(python3 .github/scripts/update_sidestore_apps.py already /tmp/releases/apps.json "$VERSION" "$BUILD")
             if [ "$ALREADY" = "yes" ]; then
               echo "Version ${VERSION} build ${BUILD} is already in apps.json; skipping publish."
               exit 0
@@ -178,55 +168,8 @@ jobs:
           ICON_SRC="ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-1024x1024@1x.png"
           test -f "$ICON_SRC"
           cp "$ICON_SRC" /tmp/releases/icon.png
-          python3 -c '
-          import json, os, sys
-          path, version, build, date, size, url = sys.argv[1:]
-          icon = "https://raw.githubusercontent.com/adam72881/mangayomi-adam-releases/main/icon.png"
-          if os.path.exists(path):
-              data = json.load(open(path))
-          else:
-              data = {
-                  "name": "Mangayomi",
-                  "identifier": "com.kodjodevf.mangayomi.adam",
-                  "apps": [],
-              }
-          apps = data.setdefault("apps", [])
-          app = None
-          for item in apps:
-              if item.get("bundleIdentifier") == "com.kodjodevf.mangayomi":
-                  app = item
-                  break
-          if app is None:
-              app = {
-                  "name": "Mangayomi",
-                  "bundleIdentifier": "com.kodjodevf.mangayomi",
-                  "developerName": "Mangayomi",
-                  "localizedDescription": "Lettore manga e anime.",
-              }
-              apps.append(app)
-          versions = [
-              item for item in (app.get("versions") or [])
-              if not (str(item.get("version", "")) == version and str(item.get("buildVersion", "")) == build)
-          ]
-          versions.insert(0, {
-              "version": version,
-              "buildVersion": build,
-              "date": date,
-              "localizedDescription": "Versione %s, build %s." % (version, build),
-              "downloadURL": url,
-              "size": int(size),
-          })
-          app["iconURL"] = icon
-          app["version"] = version
-          app["buildVersion"] = build
-          app["versionDate"] = date
-          app["versionDescription"] = "Versione %s, build %s." % (version, build)
-          app["downloadURL"] = url
-          app["size"] = int(size)
-          app["versions"] = versions
-          json.dump(data, open(path, "w"), indent=2)
-          open(path, "a").write("\n")
-          ' /tmp/releases/apps.json "$VERSION" "$BUILD" "$DATE" "$SIZE" "$DOWNLOAD"
+          python3 .github/scripts/update_sidestore_apps.py publish \
+            /tmp/releases/apps.json "$VERSION" "$BUILD" "$DATE" "$SIZE" "$DOWNLOAD"
           cd /tmp/releases
           git config user.name "mangayomi-adam"
           git config user.email "mangayomi-adam@users.noreply.github.com"
