@@ -6,6 +6,9 @@ import 'package:mangayomi/modules/library/widgets/continue_reader_button.dart';
 import 'package:mangayomi/modules/manga/detail/providers/state_providers.dart';
 import 'package:mangayomi/modules/library/widgets/library_entry_utils.dart';
 import 'package:mangayomi/modules/widgets/listview_widget.dart';
+import 'package:mangayomi/services/cover_refresh.dart';
+import 'package:mangayomi/services/http/custom_extended_image_provider.dart';
+import 'package:mangayomi/utils/cached_network.dart';
 import 'package:shiori/shiori.dart';
 
 class LibraryListViewWidget extends StatelessWidget {
@@ -59,12 +62,7 @@ class LibraryListViewWidget extends StatelessWidget {
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
-                    Image(
-                      image: resolveCoverImage(entry, ref),
-                      fit: BoxFit.cover,
-                      gaplessPlayback: true,
-                      errorBuilder: (_, _, _) => const SizedBox.shrink(),
-                    ),
+                    _LibraryListCover(entry: entry),
                     if (selected)
                       ColoredBox(
                         color: c.accent.withValues(alpha: Alphas.secondary),
@@ -102,6 +100,73 @@ class LibraryListViewWidget extends StatelessWidget {
             );
           },
         );
+      },
+    );
+  }
+}
+
+class _LibraryListCover extends ConsumerStatefulWidget {
+  const _LibraryListCover({required this.entry});
+
+  final Manga entry;
+
+  @override
+  ConsumerState<_LibraryListCover> createState() => _LibraryListCoverState();
+}
+
+class _LibraryListCoverState extends ConsumerState<_LibraryListCover> {
+  String? _replacement;
+
+  @override
+  void didUpdateWidget(_LibraryListCover oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.entry.id != widget.entry.id ||
+        oldWidget.entry.imageUrl != widget.entry.imageUrl) {
+      _replacement = null;
+    }
+  }
+
+  void _onError(Object error, StackTrace? stack) {
+    final source = libraryCoverSource(widget.entry);
+    final link = widget.entry.link?.trim() ?? '';
+    final failed = libraryCoverUrl(widget.entry) ?? '';
+    if (source == null || link.isEmpty || failed.isEmpty) return;
+    final status = lastImageStatus[failed];
+    if (!coverFailureLooksExpired(error, statusCode: status) &&
+        status != null &&
+        status != 403 &&
+        status != 404 &&
+        status != 410) {
+      return;
+    }
+    coverRefresh
+        .refreshOnce(source: source, entryLink: link, failedUrl: failed)
+        .then((next) {
+          if (!mounted || next == null || next.isEmpty) return;
+          setState(() => _replacement = next);
+        });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final entry = widget.entry;
+    final replacement = _replacement;
+    final image = replacement == null
+        ? resolveCoverImage(entry, ref)
+        : coverProvider(
+            replacement,
+            headers: libraryCoverHeaders(entry, ref),
+            sourceId: entry.sourceId,
+            sourceName: entry.source,
+            sourceLang: entry.lang,
+          );
+    return Image(
+      image: image,
+      fit: BoxFit.cover,
+      gaplessPlayback: true,
+      errorBuilder: (_, error, stack) {
+        _onError(error, stack);
+        return const SizedBox.shrink();
       },
     );
   }

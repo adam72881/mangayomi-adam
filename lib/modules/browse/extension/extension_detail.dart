@@ -8,6 +8,7 @@ import 'package:go_router/go_router.dart';
 import 'package:mangayomi/eval/javascript/service.dart';
 import 'package:mangayomi/eval/lib.dart';
 import 'package:mangayomi/eval/model/m_bridge.dart';
+import 'package:mangayomi/services/sensitive_preferences.dart';
 import 'package:mangayomi/services/source_preference_visibility.dart';
 import 'package:mangayomi/eval/model/source_preference.dart';
 import 'package:mangayomi/repositories/source_repository.dart';
@@ -25,6 +26,8 @@ import 'package:mangayomi/modules/more/settings/browse/providers/browse_state_pr
 import 'package:mangayomi/services/http/m_client.dart';
 import 'package:mangayomi/services/source_error_message.dart';
 import 'package:mangayomi/services/source_login.dart';
+import 'package:mangayomi/modules/browse/extension/user_verification_prompt.dart';
+import 'package:mangayomi/services/user_verification.dart';
 import 'package:mangayomi/services/source_login_store.dart';
 import 'package:mangayomi/utils/language.dart';
 import 'package:mangayomi/utils/platform_utils.dart';
@@ -59,6 +62,22 @@ class _ExtensionDetailState extends ConsumerState<ExtensionDetail> {
   bool _supportsLogin = false;
   bool _loggedIn = false;
 
+  List<SourcePreference>? _storedPreferences() {
+    try {
+      if (source.sourceCodeLanguage == SourceCodeLanguage.mihon &&
+          source.preferenceList != null) {
+        return (jsonDecode(source.preferenceList!) as List)
+            .map((e) => SourcePreference.fromJson(e))
+            .toList();
+      }
+      return getSourcePreference(source: source)
+          .map((e) => getSourcePreferenceEntry(e.key!, source.id!))
+          .toList();
+    } catch (_) {
+      return sourcePreference;
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -88,8 +107,24 @@ class _ExtensionDetailState extends ConsumerState<ExtensionDetail> {
     try {
       await loginSource(source, values);
       if (mounted) setState(() => _loggedIn = true);
-      botToast('Logged in');
+      botToast('Accesso effettuato');
     } catch (error) {
+      if (needsUserVerification(error)) {
+        final verified = await promptUserVerification(source, error);
+        if (verified) {
+          try {
+            await loginSource(source, values);
+            if (mounted) setState(() => _loggedIn = true);
+            botToast('Accesso effettuato');
+            return;
+          } catch (retryError) {
+            botToast(
+              describeSourceError(retryError, sourceName: source.name).reason,
+            );
+            return;
+          }
+        }
+      }
       botToast(describeSourceError(error, sourceName: source.name).reason);
     }
   }
@@ -107,7 +142,8 @@ class _ExtensionDetailState extends ConsumerState<ExtensionDetail> {
     final confirmed = await showShioriConfirm(
       context,
       title: 'Sovrascrivere le impostazioni?',
-      message: 'Le impostazioni attuali di questa estensione verranno sostituite.',
+      message:
+          'Le impostazioni attuali di questa estensione verranno sostituite.',
       confirmLabel: 'Sovrascrivi',
     );
     if (!confirmed || !mounted) return;
@@ -121,10 +157,11 @@ class _ExtensionDetailState extends ConsumerState<ExtensionDetail> {
               ..sourceId = source.id,
       ];
       for (final preference in imported) {
+        if (!importMayWritePreference(preference)) continue;
         await setPreferenceSetting(preference, source);
       }
       if (!mounted) return;
-      setState(() => sourcePreference = imported);
+      setState(() => sourcePreference = _storedPreferences());
     } catch (_) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -215,9 +252,8 @@ class _ExtensionDetailState extends ConsumerState<ExtensionDetail> {
                   onTap: () {
                     Navigator.of(context).push(
                       MaterialPageRoute<void>(
-                        builder: (_) => ExtensionLogScreen(
-                          sourceName: source.name ?? '',
-                        ),
+                        builder: (_) =>
+                            ExtensionLogScreen(sourceName: source.name ?? ''),
                       ),
                     );
                   },
@@ -225,13 +261,13 @@ class _ExtensionDetailState extends ConsumerState<ExtensionDetail> {
                 if (_supportsLogin)
                   ShioriSettingRow(
                     icon: Symbols.login_rounded,
-                    title: _loggedIn ? 'Log in again' : 'Login',
+                    title: _loggedIn ? 'Accedi di nuovo' : 'Accedi',
                     onTap: _login,
                   ),
                 if (_supportsLogin && _loggedIn)
                   ShioriSettingRow(
                     icon: Symbols.logout_rounded,
-                    title: 'Logout',
+                    title: 'Esci',
                     onTap: () async {
                       await logoutSource(source);
                       if (mounted) setState(() => _loggedIn = false);
@@ -264,7 +300,7 @@ class _ExtensionDetailState extends ConsumerState<ExtensionDetail> {
                 ),
               ],
             ),
-                if (sourcePreference?.isNotEmpty ?? false)
+            if (sourcePreference?.isNotEmpty ?? false)
               ShioriSettingsGroup(
                 title: l10n.extension_settings,
                 children: [
@@ -281,9 +317,19 @@ class _ExtensionDetailState extends ConsumerState<ExtensionDetail> {
                     icon: Symbols.upload_rounded,
                     title: 'Esporta impostazioni',
                     onTap: () async {
-                      final payload = jsonEncode([
-                        for (final pref in sourcePreference!) pref.toJson(),
-                      ]);
+                      final declared = getSourcePreference(source: source);
+                      final stored = [
+                        for (final pref in declared)
+                          if (pref.key != null)
+                            getSourcePreferenceEntry(pref.key!, source.id!),
+                      ];
+                      final payload = jsonEncode(
+                        exportablePreferences(
+                          declared.isEmpty
+                              ? sourcePreference!
+                              : preferencesForExport(declared, stored),
+                        ),
+                      );
                       await SharePlus.instance.share(
                         ShareParams(text: payload, subject: source.name),
                       );
@@ -344,7 +390,7 @@ class _LoginDialogState extends State<_LoginDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Login'),
+      title: const Text('Accedi'),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -358,7 +404,7 @@ class _LoginDialogState extends State<_LoginDialog> {
                     : TextInputType.text,
                 decoration: InputDecoration(
                   labelText: field.optional
-                      ? '${field.label} (optional)'
+                      ? '${field.label} (facoltativo)'
                       : field.label,
                 ),
               ),
@@ -368,7 +414,7 @@ class _LoginDialogState extends State<_LoginDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('Cancel'),
+          child: const Text('Annulla'),
         ),
         TextButton(
           onPressed: () {
@@ -380,7 +426,7 @@ class _LoginDialogState extends State<_LoginDialog> {
             }
             Navigator.pop(context, values);
           },
-          child: const Text('Login'),
+          child: const Text('Accedi'),
         ),
       ],
     );

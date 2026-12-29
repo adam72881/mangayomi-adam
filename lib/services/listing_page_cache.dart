@@ -27,6 +27,8 @@ class ListingPageCache {
   }
 
   void clear() => _pages.clear();
+
+  int get length => _pages.length;
 }
 
 final listingPageCache = ListingPageCache();

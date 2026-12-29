@@ -1,6 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:mangayomi/models/source.dart';
 import 'package:mangayomi/modules/widgets/tv_pill.dart';
+import 'package:mangayomi/services/cover_refresh.dart';
+import 'package:mangayomi/services/http/custom_extended_image_provider.dart';
+import 'package:mangayomi/utils/cached_network.dart';
 import 'package:mangayomi/utils/platform_utils.dart';
 import 'package:shiori/shiori.dart';
 
@@ -22,6 +26,11 @@ class CoverViewWidget extends StatefulWidget {
   final ValueChanged<bool>? onFocusChange;
   // 0..1 watch/read progress; when > 0 draws a thin bar along the cover bottom.
   final double progress;
+  final ImageErrorListener? onImageError;
+  final String? coverUrl;
+  final Source? coverSource;
+  final String? coverEntryLink;
+  final Map<String, String>? coverHeaders;
   // Flies the cover to its detail page; see coverHeroTag. Only one cover per
   // series on a screen may carry a tag.
   final Object? heroTag;
@@ -38,6 +47,11 @@ class CoverViewWidget extends StatefulWidget {
     this.autofocus = false,
     this.onFocusChange,
     this.progress = 0,
+    this.onImageError,
+    this.coverUrl,
+    this.coverSource,
+    this.coverEntryLink,
+    this.coverHeaders,
     this.heroTag,
   });
 
@@ -60,6 +74,44 @@ class _CoverViewWidgetState extends State<CoverViewWidget> {
   // input on phones/tablets never shows a ring. Gives d-pad/remote users on
   // Android TV — and keyboard users anywhere — a clearly visible focus target.
   bool _focused = false;
+  String? _replacementCover;
+
+  ImageProvider? get _image {
+    if (widget.image != null) return widget.image;
+    final url = _replacementCover ?? widget.coverUrl;
+    if (url == null || url.isEmpty) return null;
+    return coverProvider(
+      url,
+      headers: widget.coverHeaders,
+      cacheMaxAge: const Duration(days: 7),
+      sourceId: widget.coverSource?.id,
+      sourceName: widget.coverSource?.name,
+      sourceLang: widget.coverSource?.lang,
+    );
+  }
+
+  void _onCoverError(Object error, StackTrace? stack) {
+    widget.onImageError?.call(error, stack);
+    final source = widget.coverSource;
+    final link = widget.coverEntryLink?.trim() ?? '';
+    final failed = widget.coverUrl ?? '';
+    if (source == null || link.isEmpty || failed.isEmpty) return;
+    final status = lastImageStatus[failed];
+    if (!coverFailureLooksExpired(error, statusCode: status) &&
+        status != 403 &&
+        status != 404 &&
+        status != 410) {
+      // A failed cover with no status is still retried once: the loader
+      // reports a generic failure after 403, 404, or an expired URL.
+      if (status != null) return;
+    }
+    coverRefresh
+        .refreshOnce(source: source, entryLink: link, failedUrl: failed)
+        .then((next) {
+          if (!mounted || next == null || next.isEmpty) return;
+          setState(() => _replacementCover = next);
+        });
+  }
 
   @override
   void initState() {
@@ -68,6 +120,16 @@ class _CoverViewWidgetState extends State<CoverViewWidget> {
     // user switches to touch input while a card is focused (it must never show
     // for touch), not only when focus is lost.
     FocusManager.instance.addHighlightModeListener(_onHighlightModeChanged);
+  }
+
+  @override
+  void didUpdateWidget(CoverViewWidget oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.coverUrl != widget.coverUrl ||
+        oldWidget.coverEntryLink != widget.coverEntryLink ||
+        oldWidget.image != widget.image) {
+      _replacementCover = null;
+    }
   }
 
   @override
@@ -162,7 +224,7 @@ class _CoverViewWidgetState extends State<CoverViewWidget> {
               child: _hero(
                 Material(
                   borderRadius: BorderRadius.circular(ShioriShape.cover),
-                  color: widget.image == null ? Colors.transparent : c.ink2,
+                  color: _image == null ? Colors.transparent : c.ink2,
                   clipBehavior: Clip.antiAlias,
                   child: InkWell(
                     autofocus: widget.autofocus,
@@ -170,7 +232,7 @@ class _CoverViewWidgetState extends State<CoverViewWidget> {
                     onLongPress: widget.onLongPress,
                     onSecondaryTap: widget.onSecondaryTap,
                     onFocusChange: _onFocusChange,
-                    child: widget.image == null
+                    child: _image == null
                         ? Stack(
                             children: [
                               widget.isComfortableGrid
@@ -181,7 +243,8 @@ class _CoverViewWidgetState extends State<CoverViewWidget> {
                           )
                         : Ink.image(
                             fit: BoxFit.cover,
-                            image: widget.image!,
+                            image: _image!,
+                            onImageError: _onCoverError,
                             child: Stack(
                               children: [
                                 ?selection,

@@ -7,6 +7,8 @@ class Video {
   Map<String, String>? headers;
   List<Track>? subtitles;
   List<Track>? audios;
+  bool? isTorrent;
+  String? type;
 
   Video(
     this.url,
@@ -15,6 +17,8 @@ class Video {
     this.headers,
     this.subtitles,
     this.audios,
+    this.isTorrent,
+    this.type,
   });
   factory Video.fromJson(Map<String, dynamic> json) {
     return Video(
@@ -28,6 +32,8 @@ class Video {
       audios: json['audios'] != null
           ? (json['audios'] as List).map((e) => Track.fromJson(e)).toList()
           : [],
+      isTorrent: json['isTorrent'] is bool ? json['isTorrent'] as bool : null,
+      type: json['type']?.toString(),
     );
   }
   Map<String, dynamic> toJson() => {
@@ -37,6 +43,8 @@ class Video {
     'headers': headers,
     'subtitles': subtitles?.map((e) => e.toJson()).toList(),
     'audios': audios?.map((e) => e.toJson()).toList(),
+    if (isTorrent != null) 'isTorrent': isTorrent,
+    if (type != null) 'type': type,
   };
 }
 

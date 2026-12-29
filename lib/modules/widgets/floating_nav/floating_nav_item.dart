@@ -61,6 +61,7 @@ class FloatingNavItem extends StatelessWidget {
     required this.onTap,
     required this.light,
     this.label,
+    this.stackedLabel = false,
     this.labelStyle,
   });
 
@@ -75,6 +76,9 @@ class FloatingNavItem extends StatelessWidget {
 
   /// Shown beside the icon in the labelled layout; null keeps it icon-only.
   final String? label;
+
+  /// Places [label] under the icon instead of beside it.
+  final bool stackedLabel;
   final TextStyle? labelStyle;
   final VoidCallback onTap;
 
@@ -86,7 +90,9 @@ class FloatingNavItem extends StatelessWidget {
         : destination.icon;
     // Each selected icon uses the foreground paired with its pill. Unselected
     // icons stay neutral and remain readable while the pill crosses them.
-    final color = light
+    final color = stackedLabel
+        ? (selected ? scheme.primary : scheme.onSurface)
+        : light
         ? (selected ? scheme.onPrimaryContainer : scheme.onSurfaceVariant)
         : (selected ? scheme.onSecondaryContainer : scheme.onSurface);
     Widget themedItem(double size, Color resolvedColor) => IconTheme(
@@ -101,6 +107,25 @@ class FloatingNavItem extends StatelessWidget {
       ),
       child: label == null
           ? icon
+          : stackedLabel
+          ? Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                icon,
+                const SizedBox(height: 1),
+                Text(
+                  label!,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: (labelStyle ?? const TextStyle()).copyWith(
+                    color: resolvedColor,
+                    fontSize: FloatingNavBar.iosLabelSize,
+                    fontWeight: FontWeight.w600,
+                    height: 1.05,
+                  ),
+                ),
+              ],
+            )
           : Row(
               mainAxisSize: MainAxisSize.min,
               children: [

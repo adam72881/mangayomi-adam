@@ -1,6 +1,7 @@
 import 'package:mangayomi/models/source.dart';
 import 'package:mangayomi/services/isolate_service.dart';
 import 'package:mangayomi/services/source_error_message.dart';
+import 'package:mangayomi/services/login_otp.dart';
 import 'package:mangayomi/services/source_login_store.dart';
 
 Future<bool> sourceSupportsLogin(Source source) async {
@@ -34,10 +35,20 @@ Future<void> loginSource(Source source, Map<String, String> fields) async {
     serviceType: 'login',
     fields: fields,
   );
-  await sourceLoginStore.saveCredentials(id, fields);
+  final declared = await sourceLoginFields(source);
+  await sourceLoginStore.saveCredentials(
+    id,
+    credentialsWithoutOtp(fields, declared),
+  );
+  final session = SourceLoginSession.fromLoginResult(result);
   await sourceLoginStore.saveSession(
     id,
-    SourceLoginSession.fromLoginResult(result),
+    SourceLoginSession(
+      cookies: session.cookies,
+      headers: session.headers,
+      allowedLoginDomains: session.allowedLoginDomains,
+      sourceBaseUrl: source.baseUrl,
+    ),
   );
 }
 
@@ -55,6 +66,8 @@ Future<bool> reloginSource(Source source) async {
   if (id == null) return false;
   final fields = await sourceLoginStore.readCredentials(id);
   if (fields == null || fields.isEmpty) return false;
+  final declared = await sourceLoginFields(source);
+  if (loginNeedsFreshOtp(declared)) return false;
   await loginSource(source, fields);
   return true;
 }

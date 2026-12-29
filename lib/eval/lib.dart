@@ -1,6 +1,7 @@
 import 'package:mangayomi/eval/interface.dart';
 import 'package:mangayomi/models/source.dart';
 import 'package:mangayomi/services/extension_cache.dart';
+import 'package:mangayomi/services/image_headers.dart';
 import 'package:mangayomi/services/listing_page_cache.dart';
 
 import 'dart/service.dart';
@@ -61,6 +62,7 @@ void reloadExtensionRuntime(int? sourceId) {
   }
   listingPageCache.clearSource(sourceId);
   extensionCache.clear(sourceId);
+  clearImageHeaderCache(sourceId);
 }
 
 Future<T> withExtensionService<T>(

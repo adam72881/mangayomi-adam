@@ -50,10 +50,15 @@ class DiagnosisLog {
 
   void clear() => _events.clear();
 
+  /// Header lines filled by the diagnosis screen before export.
+  String header = '';
+
   /// Full report with secrets removed.
   String exportReport() {
     final body = _events.map((event) => event.format()).join('\n\n');
-    return redactDiagnosis(body.isEmpty ? 'No diagnosis events.' : body);
+    final text = body.isEmpty ? 'No diagnosis events.' : body;
+    final report = header.trim().isEmpty ? text : '${header.trim()}\n\n$text';
+    return redactDiagnosis(report);
   }
 }
 

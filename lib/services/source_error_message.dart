@@ -14,11 +14,29 @@ SourceErrorMessage describeSourceError(Object error, {String? sourceName}) {
       ? 'This source'
       : sourceName!.trim();
 
+  if (_isProgrammingError(lower)) {
+    return SourceErrorMessage(
+      reason: '$subject: errore interno dell\'app.',
+      detail: detail,
+    );
+  }
+  if (lower.contains('needs_user_verification')) {
+    return SourceErrorMessage(
+      reason: '$subject: verifica richiesta dal sito',
+      detail: detail,
+    );
+  }
+  if (lower.contains('login_failed')) {
+    return SourceErrorMessage(
+      reason: '$subject: credenziali non valide.',
+      detail: detail,
+    );
+  }
   if (lower.contains('not_logged_in') ||
       lower.contains('login expired') ||
       lower.contains('not logged in')) {
     return SourceErrorMessage(
-      reason: '$subject needs you to log in again.',
+      reason: '$subject: sessione scaduta. Accedi di nuovo.',
       detail: detail,
     );
   }
@@ -49,6 +67,14 @@ SourceErrorMessage describeSourceError(Object error, {String? sourceName}) {
   return SourceErrorMessage(reason: '$subject failed.', detail: detail);
 }
 
+bool _isProgrammingError(String lower) {
+  return lower.contains('is not a subtype of type') ||
+      lower.contains('typeerror') ||
+      lower.contains('casterror') ||
+      lower.contains('nosuchmethoderror') ||
+      (lower.contains('type ') && lower.contains(' is not a subtype'));
+}
+
 bool isExpiredVideoFailure(String error) {
   final lower = error.toLowerCase();
   return lower.contains('403') ||
@@ -60,5 +86,6 @@ bool isExpiredVideoFailure(String error) {
 
 bool isNotLoggedInError(Object error) {
   final lower = error.toString().toLowerCase();
+  if (lower.contains('login_failed')) return false;
   return lower.contains('not_logged_in') || lower.contains('not logged in');
 }

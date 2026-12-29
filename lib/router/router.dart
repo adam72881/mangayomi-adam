@@ -376,9 +376,15 @@ class RouterNotifier extends ChangeNotifier {
       name: "migrate/tracker",
       builder: (data) => MigrationScreen(manga: data.$1, trackSearch: data.$2),
     ),
-    _genericRoute<(String, ItemType)>(
+    _genericRoute<(String, ItemType, int?, String?, String?)>(
       name: "related",
-      builder: (data) => RelatedScreen(name: data.$1, itemType: data.$2),
+      builder: (data) => RelatedScreen(
+        name: data.$1,
+        itemType: data.$2,
+        sourceId: data.$3,
+        sourceName: data.$4,
+        sourceLang: data.$5,
+      ),
     ),
     _genericRoute<(MediaLookupContext, AlgorithmWeights)>(
       name: "recommendations",

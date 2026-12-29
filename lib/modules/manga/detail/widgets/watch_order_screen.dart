@@ -602,7 +602,12 @@ class _WatchOrderScreenState extends State<WatchOrderScreen> {
             ? Border.all(color: context.shiori.color.accentInk, width: 3)
             : null,
         image: DecorationImage(
-          image: CustomExtendedNetworkImageProvider(toImgUrl(imageUrl ?? "")),
+          image: CustomExtendedNetworkImageProvider(
+            toImgUrl(imageUrl ?? ""),
+            sourceId: widget.media.sourceId,
+            sourceName: widget.media.sourceName,
+            sourceLang: widget.media.sourceLang,
+          ),
           fit: BoxFit.cover,
         ),
       ),
@@ -709,6 +714,9 @@ class _WatchOrderScreenState extends State<WatchOrderScreen> {
   }) {
     final imageProvider = CustomExtendedNetworkImageProvider(
       toImgUrl(imageUrl ?? ""),
+      sourceId: widget.media.sourceId,
+      sourceName: widget.media.sourceName,
+      sourceLang: widget.media.sourceLang,
     );
     return Padding(
       padding: const EdgeInsets.all(ShioriSpace.s4),

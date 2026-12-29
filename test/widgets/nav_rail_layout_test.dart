@@ -65,8 +65,18 @@ void main() {
 
     test('the floating bar remains opt-in on a supported platform', () {
       debugIsTvOverride = false;
-      expect(shouldUseFloatingNav(enabled: false), isFalse);
-      expect(shouldUseFloatingNav(enabled: true), isTrue);
+      expect(
+        shouldUseFloatingNav(enabled: false, platform: TargetPlatform.android),
+        isFalse,
+      );
+      expect(
+        shouldUseFloatingNav(enabled: true, platform: TargetPlatform.android),
+        isTrue,
+      );
+      expect(
+        shouldUseFloatingNav(enabled: false, platform: TargetPlatform.iOS),
+        isTrue,
+      );
     });
 
     test('the preference cannot enable the floating bar on a TV', () {

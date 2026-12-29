@@ -16,6 +16,8 @@ final class MediaLookupContext {
     required this.itemType,
     this.sourceLink,
     this.sourceName,
+    this.sourceId,
+    this.sourceLang,
     this.year,
     this.kind = MediaKind.unknown,
     this.catalog = DiscoveryCatalog.anilist,
@@ -56,6 +58,8 @@ final class MediaLookupContext {
       itemType: manga.itemType,
       sourceLink: sourceLink,
       sourceName: sourceName,
+      sourceId: manga.sourceId,
+      sourceLang: manga.lang,
       year: year ?? titleAndYear.year ?? _linkYear(sourceLink),
       kind:
           kind ??
@@ -78,6 +82,8 @@ final class MediaLookupContext {
   final ItemType itemType;
   final String? sourceLink;
   final String? sourceName;
+  final int? sourceId;
+  final String? sourceLang;
   final int? year;
   final MediaKind kind;
   final DiscoveryCatalog catalog;

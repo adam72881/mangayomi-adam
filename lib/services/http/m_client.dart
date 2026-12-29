@@ -27,6 +27,7 @@ import 'package:mangayomi/utils/localized_message.dart';
 import 'package:mangayomi/utils/constant.dart';
 import 'package:mangayomi/utils/error_toast.dart';
 import 'package:mangayomi/services/diagnostics/diagnosis_log.dart';
+import 'package:mangayomi/services/login_domains.dart';
 import 'package:mangayomi/services/source_login_store.dart';
 
 flutter_inappwebview.WebViewEnvironment? webViewEnvironment;
@@ -39,6 +40,7 @@ class MClient {
   static Client httpClient({
     Map<String, dynamic>? reqcopyWith,
     rhttp.ClientSettings? settings,
+    bool dedicated = false,
   }) {
     if (!(reqcopyWith?["useDartHttpClient"] ?? false)) {
       try {
@@ -59,11 +61,17 @@ class MClient {
             verifyCertificates: reqcopyWith?["verifyCertificates"] ?? false,
           ),
         );
+        // A cancelled request closes its own client. The shared pool must
+        // stay open for every other request.
+        if (dedicated) {
+          return rhttp.RhttpCompatibleClient.createSync(settings: settings);
+        }
         return rhttpPool.putIfAbsent(settings, () {
           return rhttp.RhttpCompatibleClient.createSync(settings: settings);
         });
       } catch (_) {}
     }
+    if (dedicated) return IOClient(HttpClient());
     return defaultClient;
   }
 
@@ -73,6 +81,7 @@ class MClient {
     rhttp.ClientSettings? settings,
     bool showCloudFlareError = true,
     bool useDefaultUserAgent = false,
+    bool dedicated = false,
   }) {
     final appSettings = settingsRepository.currentOrNull;
     final useDoH = appSettings?.doHEnabled ?? false;
@@ -106,13 +115,18 @@ class MClient {
 
     final sourceName = source?.name;
     return InterceptedClient.build(
-      client: httpClient(settings: clientSettings, reqcopyWith: reqcopyWith),
+      client: httpClient(
+        settings: clientSettings,
+        reqcopyWith: reqcopyWith,
+        dedicated: dedicated,
+      ),
       retryPolicy: ResolveCloudFlareChallenge(showCloudFlareError),
       interceptors: [
         MCookieManager(
           reqcopyWith,
           useDefaultUserAgent: useDefaultUserAgent,
           sourceId: source?.id,
+          sourceBaseUrl: source?.baseUrl,
         ),
         LoggerInterceptor(showCloudFlareError, sourceName: sourceName),
       ],
@@ -229,11 +243,13 @@ class MCookieManager extends InterceptorContract {
     this.reqcopyWith, {
     this.useDefaultUserAgent = false,
     this.sourceId,
+    this.sourceBaseUrl,
   });
 
   Map<String, dynamic>? reqcopyWith;
   final bool useDefaultUserAgent;
   final int? sourceId;
+  final String? sourceBaseUrl;
 
   @override
   Future<BaseRequest> interceptRequest({required BaseRequest request}) async {
@@ -253,7 +269,12 @@ class MCookieManager extends InterceptorContract {
       final session =
           sourceLoginStore.cachedSession(id) ??
           await sourceLoginStore.readSession(id);
-      if (session != null) {
+      if (session != null &&
+          loginSessionAllowedForHost(
+            request.url.host,
+            sourceBaseUrl: session.sourceBaseUrl ?? sourceBaseUrl,
+            allowedLoginDomains: session.allowedLoginDomains,
+          )) {
         applyLoginSession(request, session);
       }
     }

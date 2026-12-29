@@ -5,6 +5,7 @@ import 'package:flutter_qjs/flutter_qjs.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mangayomi/eval/javascript/js_api_self_test.dart';
 import 'package:mangayomi/eval/javascript/js_polyfills.dart';
+import 'package:mangayomi/services/diagnosis_header.dart';
 import 'package:mangayomi/services/diagnosis_upload.dart';
 import 'package:mangayomi/services/diagnostics/diagnosis_log.dart';
 import 'package:share_plus/share_plus.dart';
@@ -20,6 +21,17 @@ class DiagnosisScreen extends StatefulWidget {
 
 class _DiagnosisScreenState extends State<DiagnosisScreen> {
   String? _selfTest;
+
+  @override
+  void initState() {
+    super.initState();
+    _fillHeader();
+  }
+
+  Future<void> _fillHeader() async {
+    diagnosisLog.header = await diagnosisReportHeader();
+    if (mounted) setState(() {});
+  }
 
   Future<void> _copy() async {
     await Clipboard.setData(ClipboardData(text: diagnosisLog.exportReport()));

@@ -144,7 +144,12 @@ class _RecommendationScreenState extends State<RecommendationScreen> {
               ClipRRect(
                 borderRadius: BorderRadius.circular(ShioriShape.cover),
                 child: Image(
-                  image: coverProvider(toImgUrl(coverUrl)),
+                  image: coverProvider(
+                    toImgUrl(coverUrl),
+                    sourceId: widget.media.sourceId,
+                    sourceName: widget.media.sourceName,
+                    sourceLang: widget.media.sourceLang,
+                  ),
                   width: _coverWidth,
                   height: _coverHeight,
                   fit: BoxFit.cover,

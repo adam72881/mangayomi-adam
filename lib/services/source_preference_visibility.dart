@@ -80,6 +80,22 @@ List<SourcePreference> mergePreferenceValues(
   return fresh;
 }
 
+/// Saved values, with the declared sensitive flag copied by key.
+List<SourcePreference> preferencesForExport(
+  List<SourcePreference> declared,
+  List<SourcePreference> stored,
+) {
+  final merged = mergePreferenceValues(declared, stored);
+  final byKey = {for (final pref in declared) pref.key: pref};
+  for (final pref in merged) {
+    final declaredPref = byKey[pref.key];
+    if (declaredPref?.sensitive != null) {
+      pref.sensitive = declaredPref!.sensitive;
+    }
+  }
+  return merged;
+}
+
 /// Reads one preference value without throwing when the key is a button.
 Object? preferenceValueOrNull(SourcePreference preference) {
   try {

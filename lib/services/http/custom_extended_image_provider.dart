@@ -14,6 +14,7 @@ import 'package:mangayomi/providers/storage_provider.dart';
 import 'package:mangayomi/repositories/settings_repository.dart';
 import 'package:mangayomi/services/diagnostics/diagnosis_log.dart';
 import 'package:mangayomi/services/http/m_client.dart';
+import 'package:mangayomi/services/image_headers.dart';
 import 'package:mangayomi/utils/avif.dart';
 import 'package:path/path.dart';
 import 'package:extended_image_library/src/network/extended_network_image_provider.dart'
@@ -22,6 +23,9 @@ import 'package:extended_image_library/src/network/extended_network_image_provid
 // NOTE: encoded image bytes are intentionally NOT cached in memory here.
 // The on-disk cache plus Flutter's decoded imageCache already cover repeat
 // loads; an extra encoded-bytes layer only added ~50MB of resident memory.
+
+/// Last HTTP status for a cover URL that did not return 200.
+final lastImageStatus = <String, int>{};
 
 /// Cache metadata for LRU eviction
 class _CacheMetadata {
@@ -206,6 +210,9 @@ class CustomExtendedNetworkImageProvider
     this.imageCacheFolderName,
     this.cacheMaxAge = const Duration(days: 30),
     this.showCloudFlareError = false,
+    this.sourceId,
+    this.sourceName,
+    this.sourceLang,
   });
 
   /// The name of [ImageCache], you can define custom [ImageCache] to store this provider.
@@ -266,6 +273,11 @@ class CustomExtendedNetworkImageProvider
   final Duration? cacheMaxAge;
 
   final bool showCloudFlareError;
+
+  /// When set, image headers are requested for this exact URL.
+  final int? sourceId;
+  final String? sourceName;
+  final String? sourceLang;
 
   final String? imageCacheFolderName;
 
@@ -534,6 +546,9 @@ class CustomExtendedNetworkImageProvider
       final StreamedResponse? response = await _tryGetResponse(resolved);
 
       if (response == null || response.statusCode != HttpStatus.ok) {
+        if (response != null) {
+          lastImageStatus[key.url] = response.statusCode;
+        }
         return null;
       }
 
@@ -577,8 +592,17 @@ class CustomExtendedNetworkImageProvider
 
   Future<StreamedResponse> _getResponse(Uri resolved) async {
     // Optimize headers for better caching and compression
+    final imageHeaders = sourceId == null
+        ? const <String, String>{}
+        : imageHeadersForUrl(
+            sourceId: sourceId,
+            sourceName: sourceName,
+            lang: sourceLang,
+            url: resolved.toString(),
+          );
     final optimizedHeaders = {
       ...?headers,
+      ...imageHeaders,
       'Accept-Encoding': 'gzip, deflate, br',
       'Accept': 'image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8',
       'Connection': 'keep-alive',

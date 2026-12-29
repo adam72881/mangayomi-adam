@@ -53,23 +53,25 @@ class MangaImageCardWidget extends ConsumerWidget {
       image: hasData && libraryManga!.customCoverImage != null
           ? MemoryImage(libraryManga!.customCoverImage as Uint8List)
                 as ImageProvider
-          : coverProvider(
-              toImgUrl(
-                hasData
-                    ? libraryManga!.customCoverFromTracker ??
-                          libraryManga!.imageUrl ??
-                          ""
-                    : getMangaDetail!.imageUrl ?? "",
-              ),
-              headers: ref.watch(
-                headersProvider(
-                  source: source.name!,
-                  lang: source.lang!,
-                  sourceId: source.id,
-                ),
-              ),
-              cacheMaxAge: const Duration(days: 7),
+          : null,
+      coverUrl: hasData && libraryManga!.customCoverImage != null
+          ? null
+          : toImgUrl(
+              hasData
+                  ? libraryManga!.customCoverFromTracker ??
+                        libraryManga!.imageUrl ??
+                        ""
+                  : getMangaDetail!.imageUrl ?? "",
             ),
+      coverSource: source,
+      coverEntryLink: hasData ? libraryManga!.link : getMangaDetail!.link,
+      coverHeaders: ref.watch(
+        headersProvider(
+          source: source.name!,
+          lang: source.lang!,
+          sourceId: source.id,
+        ),
+      ),
       onTap: () => _toMangaRdD(ref, context, false),
       onLongPress: () => _toMangaRdD(ref, context, true),
       onSecondaryTap: () => _toMangaRdD(ref, context, true),
@@ -141,6 +143,9 @@ class MangaImageCardListTileWidget extends ConsumerWidget {
                 sourceId: source.id,
               ),
             ),
+            sourceId: source.id,
+            sourceName: source.name,
+            sourceLang: source.lang,
           );
     return Padding(
       padding: const EdgeInsets.all(ShioriSpace.s8),

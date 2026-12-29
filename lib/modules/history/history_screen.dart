@@ -244,6 +244,9 @@ class _HistoryTabState extends ConsumerState<HistoryTab>
                     item1.date!.compareTo(item2.date!),
                 order: GroupedListOrder.DESC,
               ),
+              SliverToBoxAdapter(
+                child: SizedBox(height: pageBottomInsets(context).bottom),
+              ),
             ],
           );
         }
@@ -316,6 +319,9 @@ class _HistoryTabState extends ConsumerState<HistoryTab>
               width: width,
               height: _thumbHeight,
               fit: BoxFit.cover,
+              sourceId: manga.sourceId,
+              sourceName: manga.source,
+              sourceLang: manga.lang,
             ),
     );
   }

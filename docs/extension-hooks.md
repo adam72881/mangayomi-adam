@@ -2,7 +2,7 @@
 
 This file is the contract for a JavaScript extension on Mangayomi **0.9.98**
 (API version **4**). Every statement below was checked against the app code
-on this branch. Build number **0.9.98+134**.
+on this branch. Build number **0.9.98+135**.
 
 An extension written for upstream Mangayomi 0.9.97 still runs. Extra
 arguments are ignored by an older function signature. The class name must be
@@ -49,7 +49,7 @@ names exists.
 | `TextDecoder` | `decode(input)` reads a `Uint8Array` or array-like as UTF-8. There is no encoding argument and no `fatal` option. |
 | `URL(url, base)` | Sets `href`, `protocol`, `host`, `hostname`, `pathname`, `search`, `hash`, `origin`, and `searchParams`. A relative `url` needs `base`. `toString()` returns `href`. Changing `searchParams` later does not rewrite `href`. |
 | `URLSearchParams(init)` | Accepts a query string, with or without `?`, or a plain object. Methods: `get`, `set`, `append`, `delete`, `has`, `toString`. |
-| `AbortController` | `signal.aborted` and `signal.onabort` work. `fetch` does not read the signal, so abort does not cancel the request. |
+| `AbortController` | `signal.aborted` and `signal.onabort` work. `fetch` reads the signal and cancels the request. |
 | `fetch(url, options)` | See the limits below. |
 | `DOMParser` | `parseFromString(html)` returns `new Document(html)`. The MIME type argument is ignored. |
 | `Promise.allSettled` | Added when QuickJS does not already provide it. |
@@ -77,15 +77,19 @@ await response.text();
 await response.json();
 ```
 
-- `GET` calls `Client.get`. `HEAD` calls `Client.head`. Any other method
-  calls `Client.post`, including `PUT`, `PATCH`, and `DELETE`.
+- `GET` calls `Client.get`. `HEAD` calls `Client.head`. `PUT`, `PATCH`, and
+  `DELETE` call the matching `Client` method. Any other method calls
+  `Client.post`.
 - There is no `arrayBuffer`, `blob`, `redirect`, or `credentials` option.
 - `options.timeout` is milliseconds. The default is 30000. The value is
   clamped between 1000 and 120000.
-- `options.signal` from `AbortController` rejects the `fetch` promise with
-  `AbortError` when `abort()` is called. The underlying request still ends
-  at its timeout.
-- The body is passed through as `options.body`. Send a string.
+- `options.signal` from `AbortController` cancels the underlying request and
+  rejects the `fetch` promise with `AbortError`. A cancelled request is not
+  retried. `requestId` is sent only when a signal is present.
+- `options.retry` is passed through to the client.
+- The body is passed through as `options.body`. A string is sent as-is. A map
+  is JSON, or form-encoded when the content type is
+  `application/x-www-form-urlencoded`.
 
 ### `Document` and `Element`
 
@@ -134,18 +138,18 @@ const client = new Client();
 ```
 
 `reqcopyWith` may set `followRedirects`, `maxRedirects`, `contentLength`,
-and `persistentConnection`. There is no per-call timeout option.
+and `persistentConnection`. Each call also takes `timeoutMs`.
 
 ### Methods
 
 | Call | Result |
 | --- | --- |
-| `await client.get(url, headers, timeoutMs)` | Response object |
-| `await client.head(url, headers, timeoutMs)` | Response object |
-| `await client.post(url, headers, body, timeoutMs)` | Response object |
-| `await client.put(url, headers, body, timeoutMs)` | Response object |
-| `await client.delete(url, headers, body, timeoutMs)` | Response object |
-| `await client.patch(url, headers, body, timeoutMs)` | Response object |
+| `await client.get(url, headers, timeoutMs, options)` | Response object |
+| `await client.head(url, headers, timeoutMs, options)` | Response object |
+| `await client.post(url, headers, body, timeoutMs, options)` | Response object |
+| `await client.put(url, headers, body, timeoutMs, options)` | Response object |
+| `await client.delete(url, headers, body, timeoutMs, options)` | Response object |
+| `await client.patch(url, headers, body, timeoutMs, options)` | Response object |
 | `await client.postJson(url, headers, body, timeoutMs)` | Sets `Content-Type: application/json`. A string body is sent unchanged. Any other body is `JSON.stringify`ed once. |
 | `await client.postForm(url, headers, body, timeoutMs)` | Sets `Content-Type: application/x-www-form-urlencoded`. A string is sent unchanged. An object becomes `URLSearchParams`. |
 | `await client.postRaw(url, headers, body, timeoutMs)` | `post` with the headers you pass. |
@@ -153,6 +157,9 @@ and `persistentConnection`. There is no per-call timeout option.
 
 `timeoutMs` is optional. Omitted, it is 30000. Values below 1000 become
 1000. Values above 120000 become 120000.
+
+`options` is optional. `{ retry: true }` lets `PUT`, `PATCH`, and `DELETE`
+retry. `{ retry: false }` stops `GET` and `HEAD` from retrying.
 
 There is no `client.bytes` and no `client.raw`. Use `getBytes` and `postRaw`.
 
@@ -178,7 +185,9 @@ The default is **30 seconds**.
 For `get`, `head`, `post`, `put`, `delete`, and `patch`:
 
 - A response is retried only after a thrown error or timeout, HTTP **429**,
-  or HTTP **5xx**.
+  or HTTP **5xx**. A cancelled request is not retried.
+- `GET` and `HEAD` retry unless `retry` is false. `POST`, `PUT`, `PATCH`, and
+  `DELETE` retry only when `retry` is true.
 - At most **3** attempts. A successful first response returns immediately.
 - After a 429, the client waits for `Retry-After` as whole seconds, clamped
   between 1 and 30. A missing or non-numeric header waits 1 second.
@@ -590,11 +599,17 @@ When it runs:
 
 How the session is reused:
 
-- Later `Client` requests for that source add session headers that the
-  request does not already have, and merge session cookies into the
-  `Cookie` header when the cookie name is not already present.
-- `getHeaders` is still called for source headers. Image requests also call
-  `getImageHeaders("")`. The URL argument is the empty string on that path.
+- Later `Client` requests add session headers and cookies only when the
+  request host is the source host, a subdomain of it, or a host listed in
+  `allowedLoginDomains` on the `login` result. CDN, image, and translation
+  hosts do not receive the session unless the extension declares them.
+- `getHeaders` is still called for source headers. Each image request calls
+  `getImageHeaders(url)` with the real image URL.
+- A login field with `type: "otp"` is never stored. Automatic re-login does
+  not run when the source declares an OTP field. The reader enters a new code.
+- `LOGIN_FAILED` means the credentials were rejected. `NOT_LOGGED_IN` means
+  the session expired. `NEEDS_USER_VERIFICATION` optionally followed by an
+  `https` URL opens **Verifica richiesta dal sito** for that check only.
 
 When a source call throws an error whose text contains `NOT_LOGGED_IN` or
 `not logged in`, the app calls `login` once with the stored fields and
@@ -638,6 +653,7 @@ redacts known secret patterns, and a log line can still be copied.
 ```javascript
 mangayomi.apiVersion; // 4
 mangayomi.appVersion; // "0.9.98"
+mangayomi.build;      // 135
 mangayomi.os;         // Platform.operatingSystem, for example "ios"
 mangayomi.features;   // array of the flags below
 mangayomi.has("episodes");
@@ -718,8 +734,11 @@ for a real failure.
 
 ## 9. Filters
 
-Opening the filter sheet calls `getFilterList({ filters: currentFilters })`.
-If that call fails, the page uses `getFilterList()` with no argument.
+The first browse load awaits `getFilterList({ filters: currentFilters })`.
+Opening Popular, Latest, or Filter does the same. Changing a parent filter
+calls it again after a short delay so dependent options can change.
+If that call fails, the page keeps the filters already shown.
+Saved selections match an option `value`, then its `name`, then the old index.
 
 ```javascript
 getFilterList() {
@@ -772,7 +791,8 @@ getWebViewUrl(url) { return url; }
 ```
 
 - `getHeaders` is called with the source `baseUrl`.
-- `getImageHeaders` is called with `""` when image headers are collected.
+- `getImageHeaders(url)` is called with the real image URL for covers,
+  thumbnails, episode thumbnails, and reader pages.
 - `getCover` is called when a cover is missing. The return value may be an
   `https` URL, a `data:image` URL, or raw Base64 of an image.
 - If an episode row has no `thumbnailUrl`, the row calls `getThumbnail(url)`
@@ -1086,8 +1106,11 @@ class DefaultExtension extends MProvider {
 }
 ```
 
-Torrent variant of `getVideoList`, only when the index sets
-`typeSource` to `torrent`:
+A video is opened as a torrent when its URL starts with `magnet:`, ends
+with `.torrent`, or the video sets `isTorrent: true` or `type: "torrent"`.
+Other videos from the same extension stay HTTP. A source whose index sets
+`typeSource` to `torrent` still treats unmarked URLs as torrents, so older
+torrent extensions keep working:
 
 ```javascript
 async getVideoList(url) {
@@ -1117,3 +1140,36 @@ enters the repository name and a token in Diagnosi. The default repository
 name is `adam72881/mangayomi-diagnostics`. The app does not create the
 repository. The token needs permission to write contents of that private
 repo and is stored in the keychain.
+
+The report starts with app version, build number, API version, OS version,
+and the name, id, and version of extensions that appear in the events.
+
+## 15. API status
+
+None of these rows has been tested on an iPhone.
+
+| API | UI-wired | Runtime only | Unit-tested | iPhone |
+| --- | --- | --- | --- | --- |
+| Listing cache key from full filter state | yes | | yes | no |
+| `getImageHeaders(url)` | yes | | yes, helper | no |
+| Login session limited to source domains | yes | | yes | no |
+| OTP not stored | yes | | yes | no |
+| Sensitive settings export | yes | | yes | no |
+| `AbortController` cancels the request | yes | | yes, cancel registry | no |
+| Cover cache clear uses `cacheimagecover` | yes | | yes | no |
+| Settings export uses saved values | yes | | yes | no |
+| Saved episode cursor survives reopen | yes | | yes | no |
+| Retry off for POST unless `retry: true` | yes | | yes | no |
+| Diagnosis header with versions | yes | | yes, redaction | no |
+| Episode page progress | yes | | no | no |
+| Saved episode cursor and page retry | yes | | yes, store | no |
+| Per-video torrent or HTTP | yes | | yes | no |
+| Async `getFilterList` and dependent reload | yes | | yes, saved values | no |
+| `mangayomi.build` | | yes | no | no |
+| Cover refresh through `getCover` | yes | | yes, helper | no |
+| `NEEDS_USER_VERIFICATION` prompt | yes | | yes, error text | no |
+
+`mangayomi.has(name)` means the runtime lists that flag. It is not, by
+itself, proof that a screen calls the hook. The flags in this build match
+hooks the UI calls, except `webview`, which is the hidden Cloudflare and
+script web view.

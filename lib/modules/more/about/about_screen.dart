@@ -52,7 +52,7 @@ class AboutScreen extends ConsumerWidget {
                         height: 88,
                       ),
                       Text(
-                        l10n.beta_version(data.version),
+                        '${l10n.beta_version(data.version)} (${data.buildNumber})',
                         style: context.shiori.caption,
                       ),
                     ],
@@ -121,7 +121,7 @@ class AboutScreen extends ConsumerWidget {
                     IconButton(
                       tooltip: 'GitHub',
                       onPressed: () => _launchInBrowser(
-                        Uri.parse('https://github.com/kodjodevf/mangayomi'),
+                        Uri.parse('https://github.com/adam72881/mangayomi-adam'),
                       ),
                       icon: const FaIcon(FontAwesomeIcons.github),
                     ),

@@ -29,6 +29,8 @@ class DetailAppBar extends ConsumerWidget implements PreferredSizeWidget {
   onDownload;
   final VoidCallback onShowFilterMenu;
   final Future<void> Function(int value) onOverflowAction;
+  final bool coverView;
+  final VoidCallback onToggleCoverView;
 
   const DetailAppBar({
     super.key,
@@ -40,6 +42,8 @@ class DetailAppBar extends ConsumerWidget implements PreferredSizeWidget {
     required this.onDownload,
     required this.onShowFilterMenu,
     required this.onOverflowAction,
+    required this.coverView,
+    required this.onToggleCoverView,
   });
 
   @override
@@ -163,6 +167,16 @@ class DetailAppBar extends ConsumerWidget implements PreferredSizeWidget {
                 ),
               ],
               IconButton(
+                tooltip: coverView ? 'Elenco' : 'Copertine',
+                splashRadius: 20,
+                onPressed: onToggleCoverView,
+                icon: Icon(
+                  coverView
+                      ? Symbols.view_agenda_rounded
+                      : Symbols.image_rounded,
+                ),
+              ),
+              IconButton(
                 tooltip: context.l10n.filter,
                 splashRadius: 20,
                 onPressed: onShowFilterMenu,
@@ -179,6 +193,7 @@ class DetailAppBar extends ConsumerWidget implements PreferredSizeWidget {
                 Builder(
                   builder: (context) {
                     final entries = <(String, int)>[
+                      ('Casuale', 7),
                       if (!isLocalArchive) (l10n.refresh, 0),
                       if (manga.favorite! && checkCategoryList)
                         (l10n.set_categories, 1),
@@ -211,6 +226,11 @@ class DetailAppBar extends ConsumerWidget implements PreferredSizeWidget {
                 ShioriMenuButton(
                   tooltip: MaterialLocalizations.of(context).moreButtonTooltip,
                   items: [
+                    ShioriMenuItem(
+                      label: 'Casuale',
+                      icon: Symbols.shuffle_rounded,
+                      onSelected: () => onOverflowAction(7),
+                    ),
                     if (!isLocalArchive)
                       ShioriMenuItem(
                         label: l10n.refresh,

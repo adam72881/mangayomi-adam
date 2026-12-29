@@ -61,23 +61,41 @@ Future<dynamic> updateMangaDetail(
     // A source that paginates episodes returns the first page here. Later
     // pages are appended by the detail screen. Sources without the hook keep
     // the chapter list from getDetail.
-    final firstEpisodePage = await getIsolateService.get<MEpisodePage?>(
-      url: manga.link!,
-      page: 1,
-      source: source,
-      serviceType: 'getEpisodes',
-      proxyServer: ref.read(androidProxyServerStateProvider),
-    );
+    MEpisodePage? firstEpisodePage;
+    try {
+      firstEpisodePage = await getIsolateService.get<MEpisodePage?>(
+        url: manga.link!,
+        page: 1,
+        source: source,
+        serviceType: 'getEpisodes',
+        proxyServer: ref.read(androidProxyServerStateProvider),
+      );
+    } catch (_) {
+      // A source without a working getEpisodes keeps the list from getDetail.
+      firstEpisodePage = null;
+    }
     if (firstEpisodePage != null) {
       getManga.chapters = firstEpisodePage.episodes;
-      episodePageCursors[mangaId] = (
-        page: 1,
-        cursor: firstEpisodePage.cursor,
-        hasNext: firstEpisodePage.hasNextPage,
-        partial: firstEpisodePage.partial,
-        pagesDone: firstEpisodePage.pagesDone,
-        pagesTotal: firstEpisodePage.pagesTotal,
-      );
+      await restoreEpisodePage(mangaId);
+      final saved = episodePageCursors[mangaId];
+      // Opening the entry fetches page 1 again. A cursor already past that
+      // page stays, otherwise the next scroll would start over. A manual
+      // refresh of a finished list adopts page 1 again so new pages can load.
+      if (episodeCursorShouldAdoptFirstPage(
+        isInit: isInit,
+        savedPage: saved?.page,
+        savedHasNext: saved?.hasNext,
+      )) {
+        await rememberEpisodePage(mangaId, (
+          page: 1,
+          cursor: firstEpisodePage.cursor,
+          hasNext: firstEpisodePage.hasNextPage,
+          partial: firstEpisodePage.partial,
+          pagesDone: firstEpisodePage.pagesDone,
+          pagesTotal: firstEpisodePage.pagesTotal,
+          failed: false,
+        ));
+      }
     }
 
     final genre =
@@ -252,12 +270,17 @@ Future<dynamic> updateMangaDetail(
           continue;
         }
 
+        final matched = matchStoredEpisode(
+          originalChapters,
+          extensionId: chap.id,
+          url: url,
+        );
+        // A duplicate removed above still matches by URL. Follow it to the
+        // chapter that was kept, otherwise the deleted row is written back.
         final existing =
-            matchStoredEpisode(
-              originalChapters,
-              extensionId: chap.id,
-              url: url,
-            ) ??
+            (matched == null
+                ? null
+                : consolidated.canonicalById[matched.id] ?? matched) ??
             existingByUrl[key] ??
             (compositeKey != null ? existingByComposite[compositeKey] : null);
 

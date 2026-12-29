@@ -607,6 +607,9 @@ class _MangaGlobalImageCardState extends ConsumerState<MangaGlobalImageCard>
                                       sourceId: widget.source.id,
                                     ),
                                   ),
+                                  sourceId: widget.source.id,
+                                  sourceName: widget.source.name,
+                                  sourceLang: widget.source.lang,
                                   imageUrl: toImgUrl(
                                     hasData
                                         ? matched.customCoverFromTracker ??

@@ -38,7 +38,9 @@ import 'package:mangayomi/modules/more/settings/appearance/providers/theme_mode_
 import 'package:mangayomi/l10n/generated/app_localizations.dart';
 import 'package:mangayomi/l10n/l10n_delegates.dart';
 import 'package:mangayomi/utils/legacy_material.dart';
+import 'package:mangayomi/services/isolate_service.dart';
 import 'package:mangayomi/services/library_updater.dart';
+import 'package:mangayomi/modules/browse/extension/user_verification_prompt.dart';
 import 'package:mangayomi/services/sync_server.dart';
 import 'package:mangayomi/services/http/m_client.dart';
 import 'package:mangayomi/services/m_extension_server.dart';
@@ -81,6 +83,7 @@ import 'package:mangayomi/utils/startup_error_hint.dart';
 export 'package:mangayomi/services/discord_rpc.dart' show discordRpc;
 
 void main(List<String> args) async {
+  userVerificationHandler = promptUserVerification;
   // Zone-level catch-all for anything that slips through both layers
   runZonedGuarded(
     () async {

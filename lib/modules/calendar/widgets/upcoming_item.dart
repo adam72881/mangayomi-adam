@@ -57,6 +57,9 @@ class UpcomingItem extends ConsumerWidget {
           sourceId: manga.sourceId,
         ),
       ),
+      sourceId: manga.sourceId,
+      sourceName: manga.source,
+      sourceLang: manga.lang,
     );
   }
 }

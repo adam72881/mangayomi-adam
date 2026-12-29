@@ -46,9 +46,16 @@ bool isWaylandSession(Map<String, String> environment) {
 bool get supportsFloatingNav =>
     (isApple || Platform.isAndroid || Platform.isLinux) && !isTv;
 
-/// Resolves the opt-in preference against platform and input support.
-bool shouldUseFloatingNav({required bool enabled}) =>
-    enabled && supportsFloatingNav;
+/// Resolves the navigation preference against platform and input support.
+///
+/// iOS uses the floating glass capsule by default. Other platforms keep the
+/// opt-in preference, and a TV never takes the capsule.
+bool shouldUseFloatingNav({required bool enabled, TargetPlatform? platform}) {
+  if (!supportsFloatingNav) return false;
+  final resolved = platform ?? defaultTargetPlatform;
+  if (resolved == TargetPlatform.iOS) return true;
+  return enabled;
+}
 
 /// Shares the shell's effective navigation mode with screens and overlays.
 ///
@@ -155,11 +162,18 @@ EdgeInsets tvOverscanHorizontalInsets(BuildContext context) =>
 ///
 /// Where a Scaffold's bottom bar already took that room, the padding here is
 /// zero and so is this.
-EdgeInsets pageBottomInsets(BuildContext context) => EdgeInsets.only(
-  bottom:
-      MediaQuery.paddingOf(context).bottom +
-      (FloatingNavigationScope.enabledOf(context) ? 8 : 0),
-);
+/// iOS glass capsule: 62 pt tall, 22 pt above the screen bottom, plus 8 pt.
+const iosFloatingNavContentPadding = 62.0 + 22.0 + 8.0;
+
+EdgeInsets pageBottomInsets(BuildContext context) {
+  final floating = FloatingNavigationScope.enabledOf(context);
+  if (floating && defaultTargetPlatform == TargetPlatform.iOS) {
+    return const EdgeInsets.only(bottom: iosFloatingNavContentPadding);
+  }
+  return EdgeInsets.only(
+    bottom: MediaQuery.paddingOf(context).bottom + (floating ? 8 : 0),
+  );
+}
 
 /// The padding of a page's scroll view: [tvPageInsets] at the sides, and
 /// [pageBottomInsets] below the last row.

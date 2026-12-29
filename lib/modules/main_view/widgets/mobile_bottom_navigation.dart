@@ -42,6 +42,7 @@ class MainMobileBottomNavigation extends StatelessWidget {
     }
 
     if (useFloatingNav) {
+      final ios = Theme.of(context).platform == TargetPlatform.iOS;
       return SizedBox(
         width: context.width(1),
         height: height,
@@ -53,36 +54,43 @@ class MainMobileBottomNavigation extends StatelessWidget {
           ).cast<NavigationDestination>(),
           currentIndex: currentIndex,
           onSelected: (newIndex) => onDestinationSelected(dest[newIndex]),
-          showLabels: context.isLandscape,
+          // iOS keeps the label under every icon. Other platforms keep the
+          // existing capsule: icons in portrait, labels beside them in landscape.
+          showLabels: ios || context.isLandscape,
+          stackedLabels: ios,
           shrink: shrink,
           onWake: onWake,
         ),
       );
     }
 
-    return SizedBox(
-      width: context.width(1),
-      height: height,
-      child: NavigationBarTheme(
-        data: NavigationBarThemeData(
-          labelTextStyle: const WidgetStatePropertyAll(
-            TextStyle(overflow: TextOverflow.ellipsis),
-          ),
-          indicatorShape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(ShioriShape.sheet),
-          ),
-        ),
-        child: NavigationBar(
-          animationDuration: ShioriMotion.exitSlow,
-          selectedIndex: currentIndex,
-          labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-          destinations: buildNavigationWidgetsMobile(ref, dest, context),
-          onDestinationSelected: (newIndex) {
-            onDestinationSelected(dest[newIndex]);
-          },
+    final bar = NavigationBarTheme(
+      data: NavigationBarThemeData(
+        labelTextStyle: WidgetStateProperty.resolveWith((states) {
+          final themed = Theme.of(context).navigationBarTheme.labelTextStyle
+              ?.resolve(states);
+          final base =
+              themed ??
+              Theme.of(context).textTheme.labelMedium ??
+              const TextStyle();
+          return base.copyWith(overflow: TextOverflow.ellipsis);
+        }),
+        indicatorShape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(ShioriShape.sheet),
         ),
       ),
+      child: NavigationBar(
+        animationDuration: ShioriMotion.exitSlow,
+        selectedIndex: currentIndex,
+        labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+        destinations: buildNavigationWidgetsMobile(ref, dest, context),
+        onDestinationSelected: (newIndex) {
+          onDestinationSelected(dest[newIndex]);
+        },
+      ),
     );
+
+    return SizedBox(width: context.width(1), height: height, child: bar);
   }
 
   static double? _getBottomNavigationHeight(

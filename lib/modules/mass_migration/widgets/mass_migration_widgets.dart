@@ -76,6 +76,9 @@ class MassMigrationCover extends ConsumerWidget {
       child: cachedNetworkImage(
         headers: headers,
         imageUrl: imageUrl,
+        sourceId: source?.id,
+        sourceName: source?.name,
+        sourceLang: source?.lang,
         width: width,
         height: height,
         fit: BoxFit.cover,

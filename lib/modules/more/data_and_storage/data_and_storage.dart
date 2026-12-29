@@ -17,7 +17,10 @@ import 'package:mangayomi/modules/more/data_and_storage/widgets/source_managemen
 import 'package:mangayomi/modules/more/data_and_storage/widgets/unified_restore.dart';
 import 'package:mangayomi/modules/more/settings/downloads/providers/downloads_state_provider.dart';
 import 'package:mangayomi/providers/l10n_providers.dart';
+import 'package:mangayomi/eval/model/m_bridge.dart';
 import 'package:mangayomi/services/backup_password_storage.dart';
+import 'package:mangayomi/services/listing_page_cache.dart';
+import 'package:mangayomi/utils/extensions/others.dart';
 import 'package:mangayomi/utils/platform_utils.dart';
 
 class DataAndStorage extends ConsumerWidget {
@@ -202,6 +205,7 @@ class DataAndStorage extends ConsumerWidget {
                     .read(totalChapterCacheSizeStateProvider.notifier)
                     .clearCache(),
               ),
+              const _CoverAndListingCacheRows(),
               ShioriSwitchRow(
                 title: l10n.clear_chapter_or_episode_cache_on_app_launch,
                 value: clearChapterCacheOnAppLaunch,
@@ -247,6 +251,64 @@ class DataAndStorage extends ConsumerWidget {
     if (result != null) {
       ref.read(downloadLocationStateProvider.notifier).set(result);
     }
+  }
+}
+
+/// Cover and listing cache rows. Sizes are read when this screen opens.
+class _CoverAndListingCacheRows extends ConsumerStatefulWidget {
+  const _CoverAndListingCacheRows();
+
+  @override
+  ConsumerState<_CoverAndListingCacheRows> createState() =>
+      _CoverAndListingCacheRowsState();
+}
+
+class _CoverAndListingCacheRowsState
+    extends ConsumerState<_CoverAndListingCacheRows> {
+  String _coverSize = '…';
+
+  @override
+  void initState() {
+    super.initState();
+    _loadCoverSize();
+  }
+
+  Future<void> _loadCoverSize() async {
+    final bytes = await ref
+        .read(totalChapterCacheSizeStateProvider.notifier)
+        .coverCacheBytes();
+    if (!mounted) return;
+    setState(() => _coverSize = bytes.formattedFileSize());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        ShioriSettingRow(
+          icon: Symbols.image_rounded,
+          title: 'Cancella cache copertine',
+          subtitle: _coverSize,
+          onTap: () async {
+            await ref
+                .read(totalChapterCacheSizeStateProvider.notifier)
+                .clearCoverCache();
+            await _loadCoverSize();
+            botToast('Cache copertine cancellata');
+          },
+        ),
+        ShioriSettingRow(
+          icon: Symbols.view_list_rounded,
+          title: 'Cancella cache elenchi',
+          subtitle: '${listingPageCache.length} pagine in memoria',
+          onTap: () {
+            listingPageCache.clear();
+            setState(() {});
+            botToast('Cache elenchi cancellata');
+          },
+        ),
+      ],
+    );
   }
 }
 

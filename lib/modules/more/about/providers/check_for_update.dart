@@ -35,6 +35,7 @@ class UpdateAsset {
 /// A release newer than the running version.
 class UpdateInfo {
   final String version;
+  final String build;
   final String notes;
   final String pageUrl;
   final List<UpdateAsset> assets;
@@ -42,6 +43,7 @@ class UpdateInfo {
 
   const UpdateInfo({
     required this.version,
+    this.build = '',
     required this.notes,
     required this.pageUrl,
     this.assets = const [],
@@ -96,7 +98,12 @@ Future<UpdateInfo?> _getUpdateIfAvailable() async {
   if (latest == null) {
     return null;
   }
-  if (compareVersions(info.version, latest.version) >= 0) {
+  if (!releaseIsNewer(
+    remoteVersion: latest.version,
+    remoteBuild: latest.build,
+    localVersion: info.version,
+    localBuild: info.buildNumber,
+  )) {
     return null;
   }
   if (!_hasPlatformAssets(latest.assets)) {
@@ -142,6 +149,20 @@ bool _hasPlatformAssets(List<UpdateAsset> assets) {
     );
   }
   return true;
+}
+
+/// True when the release is a newer version, or the same version with a higher build.
+bool releaseIsNewer({
+  required String remoteVersion,
+  required String remoteBuild,
+  required String localVersion,
+  required String localBuild,
+}) {
+  final compared = compareVersions(remoteVersion, localVersion);
+  if (compared != 0) return compared > 0;
+  final remote = int.tryParse(remoteBuild.trim()) ?? 0;
+  final local = int.tryParse(localBuild.trim()) ?? 0;
+  return remote > local;
 }
 
 /// Performs an update check unconditionally, ignoring the auto-update setting.
@@ -190,8 +211,11 @@ Future<UpdateInfo?> _fetchLatestRelease() async {
     final size = (latest['size'] as num?)?.toInt() ??
         (app['size'] as num?)?.toInt() ??
         0;
+    final build =
+        '${latest['buildVersion'] ?? app['buildVersion'] ?? ''}'.trim();
     return UpdateInfo(
       version: cleanVersion,
+      build: build,
       notes: notes,
       pageUrl: download.isEmpty
           ? 'https://github.com/adam72881/mangayomi-adam-releases'

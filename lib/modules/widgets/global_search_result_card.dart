@@ -138,6 +138,9 @@ class _GlobalSearchResultCardState extends ConsumerState<GlobalSearchResultCard>
                                       sourceId: widget.source.id,
                                     ),
                                   ),
+                                  sourceId: widget.source.id,
+                                  sourceName: widget.source.name,
+                                  sourceLang: widget.source.lang,
                                   imageUrl: toImgUrl(
                                     hasData
                                         ? snapshot

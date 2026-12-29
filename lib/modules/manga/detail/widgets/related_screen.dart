@@ -24,10 +24,20 @@ const double _coverHeight = 144;
 /// adaptation found from a manga leads somewhere it can be watched rather than
 /// to a database entry.
 class RelatedScreen extends StatefulWidget {
-  const RelatedScreen({super.key, required this.name, required this.itemType});
+  const RelatedScreen({
+    super.key,
+    required this.name,
+    required this.itemType,
+    this.sourceId,
+    this.sourceName,
+    this.sourceLang,
+  });
 
   final String name;
   final ItemType itemType;
+  final int? sourceId;
+  final String? sourceName;
+  final String? sourceLang;
 
   @override
   State<RelatedScreen> createState() => _RelatedScreenState();
@@ -143,7 +153,12 @@ class _RelatedScreenState extends State<RelatedScreen> {
                   // toImgUrl stands a blank in for an entry with no poster, so
                   // a missing cover leaves a gap of the right shape instead of
                   // collapsing the row.
-                  image: coverProvider(toImgUrl(related.coverImage ?? "")),
+                  image: coverProvider(
+                    toImgUrl(related.coverImage ?? ""),
+                    sourceId: widget.sourceId,
+                    sourceName: widget.sourceName,
+                    sourceLang: widget.sourceLang,
+                  ),
                   width: _coverWidth,
                   height: _coverHeight,
                   fit: BoxFit.cover,
