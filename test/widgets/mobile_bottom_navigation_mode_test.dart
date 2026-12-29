@@ -101,10 +101,12 @@ void main() {
     expect(find.byType(NavigationBar), findsNothing);
     expect(find.text('Browse'), findsOneWidget);
     expect(find.text('More'), findsOneWidget);
-    expect(capsule.height, FloatingNavBar.iosCapsuleHeight);
-    expect(capsule.left, closeTo(FloatingNavBar.iosMargin, 0.5));
-    expect(393 - capsule.right, closeTo(FloatingNavBar.iosMargin, 0.5));
-    expect(host.bottom - capsule.bottom, FloatingNavBar.iosBottomGap);
+    expect(capsule.height, 62);
+    expect(capsule.left, 22);
+    expect(393 - capsule.right, 22);
+    // 22 pt above the physical bottom. The 34 pt home inset is not added again.
+    expect(852 - capsule.bottom, 22);
+    expect(host.bottom - capsule.bottom, 22);
     expect(label.bottom, lessThanOrEqualTo(capsule.bottom));
     expect(find.byType(BackdropFilter), findsOneWidget);
     final icon = tester.widget<IconTheme>(
@@ -115,9 +117,9 @@ void main() {
           )
           .first,
     );
-    expect(icon.data.size, FloatingNavBar.iosIconSize);
+    expect(icon.data.size, 27);
     final labelStyle = tester.widget<Text>(find.text('Browse')).style;
-    expect(labelStyle?.fontSize, FloatingNavBar.iosLabelSize);
+    expect(labelStyle?.fontSize, 12.5);
     expect(labelStyle?.fontWeight, FontWeight.w600);
     final pill = tester.getRect(
       find.descendant(
@@ -125,12 +127,9 @@ void main() {
         matching: find.byType(AnimatedContainer),
       ),
     );
-    expect(pill.width, FloatingNavBar.iosPillWidth);
-    expect(pill.top - capsule.top, closeTo(FloatingNavBar.iosPillInset, 0.5));
-    expect(
-      capsule.bottom - pill.bottom,
-      closeTo(FloatingNavBar.iosPillInset, 0.5),
-    );
+    expect(pill.width, 75);
+    expect(pill.top - capsule.top, closeTo(5, 0.5));
+    expect(capsule.bottom - pill.bottom, closeTo(5, 0.5));
   });
 
   testWidgets('content scrolled to the end stays above the iOS capsule', (
@@ -204,11 +203,8 @@ void main() {
       ),
     );
     expect(last.bottom, lessThanOrEqualTo(capsule.top));
-    expect(
-      FloatingNavBar.iosContentPadding,
-      FloatingNavBar.iosCapsuleHeight +
-          FloatingNavBar.iosBottomGap +
-          FloatingNavBar.iosContentGap,
-    );
+    expect(FloatingNavBar.iosContentPadding, 62 + 22 + 8);
+    final list = tester.widget<ListView>(find.byType(ListView));
+    expect(list.padding, const EdgeInsets.only(bottom: 62 + 22 + 8));
   });
 }

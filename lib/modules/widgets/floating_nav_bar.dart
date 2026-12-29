@@ -154,8 +154,8 @@ class FloatingNavBar extends StatefulWidget {
   static const _margin = 20.0;
 
   /// iOS capsule, measured on an iPhone 14 Pro.
-  static const iosMargin = 21.5;
-  static const iosCapsuleHeight = 61.0;
+  static const iosMargin = 22.0;
+  static const iosCapsuleHeight = 62.0;
   static const iosBottomGap = 22.0;
   static const iosIconSize = 27.0;
   static const iosLabelSize = 12.5;
