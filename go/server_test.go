@@ -111,6 +111,22 @@ func TestParseRequestBodyRejectsOversizedPayload(t *testing.T) {
 	}
 }
 
+func TestWithDefaultTrackersAddsTrackersOnlyWhenMissing(t *testing.T) {
+	bare := "magnet:?xt=urn:btih:33ea86f8489f38cacff82a44c298fa17c844c82b"
+	got := withDefaultTrackers(bare)
+	if !strings.Contains(got, "tr=") {
+		t.Fatalf("expected default trackers on a magnet with none, got %q", got)
+	}
+	if !strings.Contains(got, "nyaa.tracker.wf") {
+		t.Fatalf("expected the Nyaa tracker to be added, got %q", got)
+	}
+
+	withTracker := bare + "&tr=" + "udp%3A%2F%2Ftracker.example%3A80"
+	if got := withDefaultTrackers(withTracker); got != withTracker {
+		t.Fatalf("expected an existing tracker list to be left unchanged, got %q", got)
+	}
+}
+
 func TestIsAllowedOriginOnlyAcceptsLocalOrigins(t *testing.T) {
 	if !isAllowedOrigin("http://localhost:3000") {
 		t.Fatal("expected localhost origin to be allowed")

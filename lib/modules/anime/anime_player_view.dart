@@ -32,6 +32,7 @@ import 'package:mangayomi/modules/anime/widgets/tv_player_settings_panel.dart';
 import 'package:mangayomi/modules/main_view/providers/tv_mode_provider.dart';
 import 'package:mangayomi/modules/anime/widgets/desktop.dart';
 import 'package:mangayomi/modules/anime/widgets/mobile.dart';
+import 'package:mangayomi/modules/anime/widgets/player_overlay_surface.dart';
 import 'package:mangayomi/modules/anime/widgets/subtitle_view.dart';
 import 'package:mangayomi/router/push_router.dart';
 import 'package:mangayomi/modules/more/settings/player/providers/player_audio_state_provider.dart';
@@ -39,15 +40,16 @@ import 'package:mangayomi/modules/more/settings/player/providers/player_decoder_
 import 'package:mangayomi/modules/more/settings/player/providers/player_state_provider.dart';
 import 'package:mangayomi/repositories/settings_repository.dart';
 import 'package:mangayomi/modules/widgets/error_state.dart';
-import 'package:go_router/go_router.dart';
 import 'package:mangayomi/modules/reader_common/widgets/chapter_bar_title.dart';
-import 'package:mangayomi/modules/reader_common/widgets/reader_app_bar.dart'
-    show buildWebViewData;
 import 'package:mangayomi/modules/widgets/progress_center.dart';
 import 'package:mangayomi/providers/l10n_providers.dart';
 import 'package:mangayomi/services/aniskip.dart';
 import 'package:mangayomi/services/get_video_list.dart';
+import 'package:mangayomi/services/diagnostics/diagnosis_log.dart';
+import 'package:mangayomi/services/source_error_message.dart';
+import 'package:mangayomi/services/playback_error.dart';
 import 'package:mangayomi/services/torrent_server.dart';
+import 'package:mangayomi/services/torrent_status.dart';
 import 'package:mangayomi/utils/extensions/build_context_extensions.dart';
 import 'package:mangayomi/utils/language.dart';
 import 'package:mangayomi/utils/platform_utils.dart';
@@ -122,12 +124,7 @@ class _AnimePlayerViewState extends riv.ConsumerState<AnimePlayerView> {
 
   /// The source's own page for the episode, where a viewer can see why it
   /// gives no video; local files have none.
-  VoidCallback? get _openWebView {
-    if (episode.manga.value?.isLocalArchive ?? true) return null;
-    final data = buildWebViewData(episode);
-    if (data == null) return null;
-    return () => context.push("/mangawebview", extra: data);
-  }
+  VoidCallback? get _openWebView => null;
 
   @override
   Widget build(BuildContext context) {
@@ -730,7 +727,30 @@ class _AnimeStreamPageState extends riv.ConsumerState<AnimeStreamPage>
     _currentPositionSub = _player.stream.position.listen(
       _unifiedPositionHandler,
     );
-    _playerErrorSub = _player.stream.error.listen(reportPlaybackError);
+    _playerErrorSub = _player.stream.error.listen((error) {
+      reportPlaybackError(error);
+      recordDiagnosis(kind: 'player', message: error);
+      final classified = describePlaybackError(error);
+      if (mounted) {
+        setState(() => _playbackFailure = '${classified.reason}\n${classified.detail}');
+      }
+      unawaited(_recoverExpiredVideo(error));
+    });
+    _playbackWatchdog = Timer(const Duration(seconds: 25), () {
+      if (!mounted) return;
+      final duration = _player.state.duration;
+      if (duration <= Duration.zero && _playbackFailure == null) {
+        final classified = describePlaybackError('timeout');
+        setState(
+          () => _playbackFailure = '${classified.reason}\n${classified.detail}',
+        );
+      }
+    });
+    if (widget.isTorrent && widget.infoHashList.isNotEmpty) {
+      _torrentStatusTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+        unawaited(_refreshTorrentStatus());
+      });
+    }
     _tracksSub = _player.stream.tracks.listen((_) {
       syncActiveAudioTrackFromMpv();
       syncActiveSubtitleTrackFromMpv();
@@ -781,6 +801,70 @@ class _AnimeStreamPageState extends riv.ConsumerState<AnimeStreamPage>
       _setCurrentPosition(true);
     } else if (state == AppLifecycleState.resumed) {
       _watchStopwatch.start();
+    }
+  }
+
+  bool _videoRefreshAttempted = false;
+  bool _videoRecoveryRunning = false;
+  String? _playbackFailure;
+  Timer? _playbackWatchdog;
+  Timer? _torrentStatusTimer;
+  TorrentStatus? _torrentStatus;
+  int _torrentBytesAtLastSample = 0;
+  DateTime? _torrentSampleAt;
+  int _torrentBytesPerSecond = 0;
+
+  Future<void> _refreshTorrentStatus() async {
+    final hash = widget.infoHashList.first;
+    final status = await MTorrentServer().status(hash);
+    if (!mounted || status == null) return;
+    final now = DateTime.now();
+    final previousAt = _torrentSampleAt;
+    if (previousAt != null) {
+      final seconds = now.difference(previousAt).inMilliseconds / 1000;
+      if (seconds > 0) {
+        _torrentBytesPerSecond =
+            ((status.bytesDownloaded - _torrentBytesAtLastSample) / seconds)
+                .round();
+      }
+    }
+    _torrentBytesAtLastSample = status.bytesDownloaded;
+    _torrentSampleAt = now;
+    setState(() => _torrentStatus = status);
+  }
+
+  Future<void> _recoverExpiredVideo(String error) async {
+    if (_videoRecoveryRunning || !isExpiredVideoFailure(error)) return;
+    _videoRecoveryRunning = true;
+    try {
+      if (!_videoRefreshAttempted) {
+        _videoRefreshAttempted = true;
+        ref.invalidate(getVideoListProvider(episode: widget.episode));
+        final fresh = await ref.read(
+          getVideoListProvider(episode: widget.episode).future,
+        );
+        final videos = fresh.$1;
+        if (videos.isNotEmpty) {
+          final currentQuality = _video.value?.videoTrack?.title;
+          final match = videos.cast<vid.Video?>().firstWhere(
+            (video) => video?.quality == currentQuality,
+            orElse: () => videos.first,
+          )!;
+          final prefs = VideoPrefs(
+            videoTrack: VideoTrack(match.url, match.quality, match.quality),
+            headers: match.headers,
+            isLocal: false,
+          );
+          _video.value = prefs;
+          await _openMedia(prefs, _streamController.getCurrentPosition());
+        }
+      }
+      // Other servers stay in the existing quality picker. This recovery only
+      // refreshes an expired URL.
+    } catch (_) {
+      // The existing player error stays visible if the refresh also fails.
+    } finally {
+      _videoRecoveryRunning = false;
     }
   }
 
@@ -850,6 +934,8 @@ class _AnimeStreamPageState extends riv.ConsumerState<AnimeStreamPage>
 
   @override
   void dispose() {
+    _playbackWatchdog?.cancel();
+    _torrentStatusTimer?.cancel();
     _revealControls.dispose();
     _tvVideoFocus.dispose();
     _tvPanelFocus.dispose();
@@ -1023,7 +1109,9 @@ class _AnimeStreamPageState extends riv.ConsumerState<AnimeStreamPage>
       children: [
         if (_videoTextureVisible)
           Video(
-            pip: const PipConfig(autoEnter: true),
+            // iOS never enters Picture-in-Picture. Other platforms keep the
+            // existing automatic PiP behavior.
+            pip: Platform.isIOS ? null : const PipConfig(autoEnter: true),
             subtitleViewConfiguration: SubtitleViewConfiguration(
               visible: false,
               style: subtileTextStyle(ref),
@@ -1160,6 +1248,35 @@ class _AnimeStreamPageState extends riv.ConsumerState<AnimeStreamPage>
           ),
         // "Next episode in 12 s" over the last seconds, when the player is set
         // to roll on: say so, and let the viewer stay.
+        if (_playbackFailure != null)
+          Positioned.fill(
+            child: ColoredBox(
+              color: Colors.black54,
+              child: ErrorState(
+                message: _playbackFailure!.split('\n').first,
+                detail: _playbackFailure,
+                onRetry: () {
+                  setState(() => _playbackFailure = null);
+                  _openMedia(_video.value!, _streamController.getCurrentPosition());
+                },
+              ),
+            ),
+          ),
+        if (widget.isTorrent &&
+            _torrentStatus != null &&
+            widget.infoHashList.isNotEmpty)
+          Positioned(
+            left: insets.left + ShioriSpace.s12,
+            top: insets.top + ShioriSpace.s48,
+            child: PlayerOverlaySurface(
+              child: Text(
+                'Peer ${_torrentStatus!.activePeers}/${_torrentStatus!.peers}'
+                ' · ${(_torrentBytesPerSecond / 1024).toStringAsFixed(0)} KB/s'
+                ' · buffer ${_torrentStatus!.bufferPercent}%'
+                '${_torrentStatus!.files.isEmpty ? '' : ' · ${_torrentStatus!.files.length} file'}',
+              ),
+            ),
+          ),
         if (hasNextEpisode)
           Positioned(
             right: insets.right + ShioriSpace.s16,

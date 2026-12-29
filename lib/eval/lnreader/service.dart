@@ -1,11 +1,14 @@
 import 'dart:convert';
 
 import 'package:flutter_qjs/flutter_qjs.dart';
+import 'package:mangayomi/eval/javascript/js_polyfills.dart';
 import 'package:mangayomi/eval/lnreader/http.dart';
 import 'package:mangayomi/eval/lnreader/m_plugin.dart';
 import 'package:mangayomi/eval/model/filter.dart';
 import 'package:mangayomi/eval/model/m_chapter.dart';
 import 'package:mangayomi/eval/model/m_manga.dart';
+import 'package:mangayomi/eval/model/m_episode_page.dart';
+import 'package:mangayomi/eval/model/m_home_section.dart';
 import 'package:mangayomi/eval/model/m_pages.dart';
 import 'package:mangayomi/eval/model/source_preference.dart';
 import 'package:mangayomi/models/manga.dart';
@@ -26,6 +29,7 @@ JavascriptRuntime getJavascriptRuntime({
   JavascriptRuntime runtime;
   runtime = QuickJsRuntime2(stackSize: 1024 * 1024 * 4);
   runtime.enableHandlePromises();
+  installJsPolyfills(runtime);
   return runtime;
 }
 
@@ -45,7 +49,7 @@ class LNReaderExtensionService implements ExtensionService {
 module={},exports=Function("return this")(),Object.defineProperties(module,{namespace:{set:function(a){exports=a}},exports:{set:function(a){for(var b in a)a.hasOwnProperty(b)&&(exports[b]=a[b])},get:function(){return exports}}});
 ''');
     JsPolyfills(runtime).init();
-    JsHttpClient(runtime).init();
+    JsHttpClient(runtime, source: source.toMSource()).init();
     JsLibs(runtime).init();
     JsHtmlParser(runtime).init();
     _jsCheerio = JsCheerio(runtime)..init();
@@ -182,6 +186,19 @@ const extension = exports.default;
   }
 
   @override
+  bool supportsLogin() => false;
+
+  @override
+  List<Map<String, String>> loginFields() => const [];
+
+  @override
+  Future<Map<String, dynamic>> login(Map<String, String> fields) async =>
+      const {};
+
+  @override
+  Future<void> logout() async {}
+
+  @override
   void dispose() {
     if (!_isInitialized) return;
     _jsCheerio.dispose();
@@ -214,7 +231,10 @@ const extension = exports.default;
   }
 
   @override
-  Future<MPages> getPopular(int page) async {
+  Future<MPages> getPopular(
+    int page, {
+    List<dynamic> filters = const [],
+  }) async {
     final items =
         ((await _extensionCallAsync(
               'popularNovels($page, {showLatestNovels: false, filters: extension.filters})',
@@ -234,7 +254,10 @@ const extension = exports.default;
   }
 
   @override
-  Future<MPages> getLatestUpdates(int page) async {
+  Future<MPages> getLatestUpdates(
+    int page, {
+    List<dynamic> filters = const [],
+  }) async {
     final items =
         ((await _extensionCallAsync(
               'popularNovels($page, {showLatestNovels: true, filters: extension.filters})',
@@ -366,6 +389,29 @@ const extension = exports.default;
   Future<String> cleanHtmlContent(String html) async {
     return html;
   }
+
+  @override
+  Future<MEpisodePage?> getEpisodes(String url, int page, String? cursor) async =>
+      null;
+
+  @override
+  String getWebViewUrl(String url) => url;
+
+  @override
+  Future<List<MHomeSection>?> getHomeSections() async => null;
+
+  @override
+  Future<MHomeSection?> getSection(
+    String id,
+    int page, {
+    List<dynamic> filters = const [],
+  }) async => null;
+
+  @override
+  Future<List<MManga>> getRelated(String url) async => const [];
+
+  @override
+  Map<String, String> getImageHeaders(String url) => const {};
 
   @override
   FilterList getFilterList() {

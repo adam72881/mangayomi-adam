@@ -47,6 +47,7 @@ import 'package:mangayomi/src/rust/frb_generated.dart';
 import 'package:mangayomi/utils/discord_rpc.dart';
 import 'package:mangayomi/services/crash_native.dart';
 import 'package:mangayomi/services/crash_report.dart';
+import 'package:mangayomi/services/preinstall_extension_repo.dart';
 import 'package:mangayomi/utils/log/logger.dart';
 import 'package:mangayomi/utils/client_id.dart';
 import 'package:mangayomi/utils/platform_utils.dart';
@@ -257,6 +258,7 @@ Future<void> _postLaunchInit(StorageProvider storage) async {
   // launch rather than gating on a version check - once caught up it's just
   // six empty indexed lookups, so there's no real cost to checking again.
   unawaited(backfillMissingClientIds());
+  unawaited(preinstallOwnerExtensionRepo());
   unawaited(MDownloader.initializeIsolatePool(poolSize: 6));
   unawaited(_deleteLegacyHiveCache());
   if (isDesktop && !kDebugMode) {

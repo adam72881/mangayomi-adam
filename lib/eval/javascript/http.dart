@@ -4,12 +4,14 @@ import 'dart:io';
 import 'package:flutter_qjs/flutter_qjs.dart';
 import 'package:http_interceptor/http_interceptor.dart';
 import 'package:mangayomi/eval/http_response_extensions.dart';
+import 'package:mangayomi/eval/model/m_source.dart';
 import 'package:mangayomi/services/http/m_client.dart';
 import 'package:http/http.dart' as http;
 
 class JsHttpClient {
   late JavascriptRuntime runtime;
-  JsHttpClient(this.runtime);
+  final MSource? source;
+  JsHttpClient(this.runtime, {this.source});
 
   void init() {
     // MClient.init reads the settings row and builds a new interceptor stack;
@@ -23,6 +25,7 @@ class JsHttpClient {
         // Linux source catalogue requests otherwise carry no browser identity.
         // Keep other platforms unchanged and preserve any explicit source UA.
         () => MClient.init(
+          source: source,
           reqcopyWith: map,
           useDefaultUserAgent: Platform.isLinux,
         ),
@@ -46,6 +49,31 @@ class JsHttpClient {
     });
     runtime.onMessage('http_patch', (dynamic args) async {
       return await _toHttpResponse(client(args[1]), "PATCH", args);
+    });
+    runtime.onMessage('http_get_bytes', (dynamic args) async {
+      final url = args[2] as String;
+      final host = Uri.tryParse(url)?.host ?? '';
+      await _enterHost(host);
+      try {
+        final httpClient = client(args[1]);
+        final headers = (args[3] as Map?)?.toMapStringString;
+        var response = await httpClient
+            .get(Uri.parse(url), headers: headers)
+            .timeout(const Duration(seconds: 30));
+        if (response.statusCode == 429) {
+          await _waitRetryAfter(response.headers['retry-after']);
+          response = await httpClient
+              .get(Uri.parse(url), headers: headers)
+              .timeout(const Duration(seconds: 30));
+        }
+        return jsonEncode({
+          'statusCode': response.statusCode,
+          'headers': response.headers,
+          'bodyBytes': base64Encode(response.bodyBytes),
+        });
+      } finally {
+        _leaveHost(host);
+      }
     });
     runtime.evaluate('''
 class Client {
@@ -100,12 +128,85 @@ class Client {
         );
         return JSON.parse(result);
     }
+    async postJson(url, headers, body) {
+        headers = Object.assign({"Content-Type": "application/json"}, headers || {});
+        const payload = typeof body === "string" ? body : JSON.stringify(body);
+        return this.post(url, headers, payload);
+    }
+    async postForm(url, headers, body) {
+        headers = Object.assign({"Content-Type": "application/x-www-form-urlencoded"}, headers || {});
+        const payload = typeof body === "string" ? body : new URLSearchParams(body).toString();
+        return this.post(url, headers, payload);
+    }
+    async postRaw(url, headers, body) {
+        return this.post(url, headers || {}, body);
+    }
+    async getBytes(url, headers) {
+        const result = await sendMessage(
+            "http_get_bytes",
+            JSON.stringify([null, this.reqcopyWith, url, headers || {}])
+        );
+        return JSON.parse(result);
+    }
 }
 ''');
   }
 }
 
+final _hostSlots = <String, int>{};
+const _hostLimit = 4;
+
+final _hostLastRequest = <String, DateTime>{};
+
+/// Minimum gap between requests to one host. The first request is not delayed.
+const defaultHostGap = Duration(milliseconds: 200);
+
+Future<void> _enterHost(String host) async {
+  while ((_hostSlots[host] ?? 0) >= _hostLimit) {
+    await Future<void>.delayed(const Duration(milliseconds: 40));
+  }
+  _hostSlots[host] = (_hostSlots[host] ?? 0) + 1;
+  final last = _hostLastRequest[host];
+  if (last != null) {
+    final wait = defaultHostGap - DateTime.now().difference(last);
+    if (wait > Duration.zero) await Future<void>.delayed(wait);
+  }
+  _hostLastRequest[host] = DateTime.now();
+}
+
+void _leaveHost(String host) {
+  final next = (_hostSlots[host] ?? 1) - 1;
+  if (next <= 0) {
+    _hostSlots.remove(host);
+  } else {
+    _hostSlots[host] = next;
+  }
+}
+
+Future<void> _waitRetryAfter(String? header) async {
+  final wait = int.tryParse(header ?? '') ?? 1;
+  await Future<void>.delayed(Duration(seconds: wait.clamp(1, 30)));
+}
+
 Future<String> _toHttpResponse(Client client, String method, List args) async {
+  final url = args[2] as String;
+  final host = Uri.tryParse(url)?.host ?? '';
+  await _enterHost(host);
+  try {
+    return await _sendHttp(client, method, args);
+  } finally {
+    _leaveHost(host);
+  }
+}
+
+bool _isJsonBody(Map<String, String>? headers) {
+  final type = headers?[HttpHeaders.contentTypeHeader] ??
+      headers?['Content-Type'] ??
+      headers?['content-type'];
+  return type?.contains('application/json') ?? false;
+}
+
+Future<String> _sendHttp(Client client, String method, List args) async {
   final url = args[2] as String;
   final headers = (args[3] as Map?)?.toMapStringString;
   final body = args.length >= 5
@@ -115,35 +216,53 @@ Future<String> _toHttpResponse(Client client, String method, List args) async {
             ? args[4] as String
             : (args[4] as Map?)?.toMapStringDynamic
       : null;
-  var request = http.Request(method, Uri.parse(url));
-  request.headers.addAll(headers ?? {});
-  if ((request.headers[HttpHeaders.contentTypeHeader]?.contains(
-        "application/json",
-      )) ??
-      false) {
-    request.body = json.encode(body);
-    request.headers.addAll(headers ?? {});
-    http.StreamedResponse response = await client.send(request);
-    final res = Response(
-      "",
-      response.statusCode,
-      request: response.request,
-      headers: response.headers,
-      isRedirect: response.isRedirect,
-      persistentConnection: response.persistentConnection,
-      reasonPhrase: response.reasonPhrase,
-    );
-    Map<String, dynamic> resMap = res.toJson();
-    resMap["body"] = await response.stream.bytesToString();
-    return jsonEncode(resMap);
+
+  Future<http.Response> sendOnce() async {
+    if (_isJsonBody(headers) && method != 'GET' && method != 'HEAD') {
+      // A Request body can be sent only once, so each attempt builds a new one.
+      final request = http.Request(method, Uri.parse(url));
+      request.headers.addAll(headers ?? {});
+      // A source that already serialized the body must not be encoded again.
+      request.body = body is String ? body : json.encode(body);
+      final streamed = await client
+          .send(request)
+          .timeout(const Duration(seconds: 30));
+      return http.Response.fromStream(streamed);
+    }
+    final future = switch (method) {
+      "HEAD" => client.head(Uri.parse(url), headers: headers),
+      "GET" => client.get(Uri.parse(url), headers: headers),
+      "POST" => client.post(Uri.parse(url), headers: headers, body: body),
+      "PUT" => client.put(Uri.parse(url), headers: headers, body: body),
+      "DELETE" => client.delete(Uri.parse(url), headers: headers, body: body),
+      _ => client.patch(Uri.parse(url), headers: headers, body: body),
+    };
+    return future.timeout(const Duration(seconds: 30));
   }
-  final future = switch (method) {
-    "HEAD" => client.head(Uri.parse(url), headers: headers),
-    "GET" => client.get(Uri.parse(url), headers: headers),
-    "POST" => client.post(Uri.parse(url), headers: headers, body: body),
-    "PUT" => client.put(Uri.parse(url), headers: headers, body: body),
-    "DELETE" => client.delete(Uri.parse(url), headers: headers, body: body),
-    _ => client.patch(Uri.parse(url), headers: headers, body: body),
-  };
-  return jsonEncode((await future).toJson());
+
+  http.Response? response;
+  Object? lastError;
+  for (var attempt = 1; attempt <= 3; attempt++) {
+    try {
+      response = await sendOnce();
+      lastError = null;
+    } catch (error) {
+      lastError = error;
+      response = null;
+    }
+    // A successful first response is returned immediately. Retries happen
+    // only after a timeout, a 429, or a 5xx.
+    final status = response?.statusCode ?? 0;
+    final retryable = lastError != null || status == 429 || status >= 500;
+    if (!retryable || attempt == 3) break;
+    if (status == 429) {
+      await _waitRetryAfter(response?.headers['retry-after']);
+    } else {
+      await Future<void>.delayed(Duration(milliseconds: 200 * attempt));
+    }
+  }
+  if (response == null) {
+    throw lastError ?? StateError('HTTP request failed');
+  }
+  return jsonEncode(response.toJson());
 }

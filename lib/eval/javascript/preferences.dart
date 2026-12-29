@@ -14,8 +14,9 @@ class JsPreferences {
     runtime.onMessage('getString', (dynamic args) {
       return getSourcePreferenceStringValue(source!.id!, args[0], args[1]);
     });
-    runtime.onMessage('setString', (dynamic args) {
-      return setSourcePreferenceStringValue(source!.id!, args[0], args[1]);
+    runtime.onMessage('setString', (dynamic args) async {
+      await setSourcePreferenceStringValue(source!.id!, args[0], args[1]);
+      return null;
     });
 
     runtime.evaluate('''

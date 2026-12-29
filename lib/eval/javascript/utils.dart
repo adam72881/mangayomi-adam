@@ -13,6 +13,7 @@ import 'package:js_packer/js_packer.dart';
 import 'package:mangayomi/eval/http_response_extensions.dart';
 import 'package:mangayomi/eval/model/m_bridge.dart';
 import 'package:mangayomi/providers/storage_provider.dart';
+import 'package:mangayomi/services/diagnostics/diagnosis_log.dart';
 import 'package:mangayomi/services/http/m_client.dart';
 import 'package:mangayomi/services/http/hls_proxy.dart';
 import 'package:mangayomi/utils/cryptoaes/js_unpacker.dart';
@@ -65,6 +66,7 @@ class JsUtils {
               'headers': (args[1]! as Map).toMapStringString!,
               'scripts': (args[2]! as List).map((e) => e.toString()).toList(),
               "time": args.length > 3 ? args[3] ?? 30 : 30,
+              if (args.length > 4) "waitForSelector": args[4],
             }),
           )
           .then((res) {
@@ -72,6 +74,14 @@ class JsUtils {
               final data = jsonDecode(res.body) as Map<String, dynamic>;
               return data['result']?.toString() ?? '';
             }
+            recordDiagnosis(
+              kind: 'webview',
+              message: 'WebView script failed with HTTP ${res.statusCode}',
+            );
+            return '';
+          })
+          .catchError((error) {
+            recordDiagnosis(kind: 'webview', message: error.toString());
             return '';
           });
     });
@@ -158,6 +168,18 @@ async function evaluateJavascriptViaWebview(url, headers, scripts, time = 30) {
     return await sendMessage(
         "evaluateJavascriptViaWebview",
         JSON.stringify([url, headers, scripts, time])
+    );
+}
+async function waitForWebView(url, headers, selector, time = 30) {
+    return await sendMessage(
+        "evaluateJavascriptViaWebview",
+        JSON.stringify([
+            url,
+            headers || {},
+            ["window.flutter_inappwebview.callHandler('setResponse', document.documentElement.outerHTML)"],
+            time,
+            selector || ""
+        ])
     );
 }
 async function createHlsProxyUrl(url, headers = {}) {

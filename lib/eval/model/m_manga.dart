@@ -21,6 +21,12 @@ class MManga {
 
   List<MChapter>? chapters;
 
+  String? kind;
+
+  int? videoCount;
+
+  int? imageCount;
+
   MManga({
     this.author,
     this.artist,
@@ -31,6 +37,9 @@ class MManga {
     this.status = Status.unknown,
     this.description,
     this.chapters,
+    this.kind,
+    this.videoCount,
+    this.imageCount,
   });
 
   factory MManga.fromJson(Map<String, dynamic> json) {
@@ -50,6 +59,9 @@ class MManga {
         _ => Status.unknown,
       },
       genre: (json['genre'] as List?)?.map((e) => e.toString()).toList() ?? [],
+      kind: json['kind']?.toString(),
+      videoCount: (json['videoCount'] as num?)?.toInt(),
+      imageCount: (json['imageCount'] as num?)?.toInt(),
       chapters: json['chapters'] != null
           ? (json['chapters'] as List).map((e) => MChapter.fromJson(e)).toList()
           : json['episodes'] != null

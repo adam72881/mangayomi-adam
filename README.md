@@ -1,3 +1,5 @@
+Extension login hooks, cover filling, and video recovery are documented in [`docs/extension-hooks.md`](docs/extension-hooks.md).
+
 > **Private personal copy.** This repository is a private personal copy of Mangayomi by Moustapha Kodjo Amadou, licensed under Apache-2.0. The application source is unmodified at version 0.9.97 (git tag `v0.9.97`, commit `da696dd9af62038d90d91f93d47dfb25d17e449b`). The original repository `https://github.com/kodjodevf/mangayomi` is no longer available. Source used: the upstream mirror `https://github.com/mangayomi-forked/mangayomi-lastwords` at tag `v0.9.97`, cross-checked against the same commit and tree (`c8de7055d7bf3259dc3eda08a4c97a9ba96b6720`) in independent copies, including tag `v0.9.97` on `https://github.com/EZJasonBoy/mangayomi`. This note is the only addition; the original README follows.
 
 <p align="center">

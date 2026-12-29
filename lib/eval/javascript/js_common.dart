@@ -1,11 +1,13 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_qjs/flutter_qjs.dart';
+import 'package:mangayomi/services/diagnostics/diagnosis_log.dart';
 import 'package:mangayomi/utils/log/log.dart';
 
 /// What every extension runtime gets, Mangayomi and LNReader alike: console
 /// output routed to the app log, and the Kotlin-style substring helpers.
 void registerJsCommon(JavascriptRuntime runtime) {
   runtime.onMessage('log', (dynamic args) {
+    recordDiagnosis(kind: 'console', message: '${args[0]}');
     if (kDebugMode || useLogger) {
       // ignore: avoid_print
       print("LoggerLevel.warning:${args[0]}");

@@ -26,6 +26,8 @@ import 'package:mangayomi/services/remote_webview/remote_webview_host.dart';
 import 'package:mangayomi/utils/localized_message.dart';
 import 'package:mangayomi/utils/constant.dart';
 import 'package:mangayomi/utils/error_toast.dart';
+import 'package:mangayomi/services/diagnostics/diagnosis_log.dart';
+import 'package:mangayomi/services/source_login_store.dart';
 
 flutter_inappwebview.WebViewEnvironment? webViewEnvironment;
 String? customDns;
@@ -102,12 +104,17 @@ class MClient {
               ClientSettings(dnsSettings: dnsSettings)
         : settings;
 
+    final sourceName = source?.name;
     return InterceptedClient.build(
       client: httpClient(settings: clientSettings, reqcopyWith: reqcopyWith),
       retryPolicy: ResolveCloudFlareChallenge(showCloudFlareError),
       interceptors: [
-        MCookieManager(reqcopyWith, useDefaultUserAgent: useDefaultUserAgent),
-        LoggerInterceptor(showCloudFlareError),
+        MCookieManager(
+          reqcopyWith,
+          useDefaultUserAgent: useDefaultUserAgent,
+          sourceId: source?.id,
+        ),
+        LoggerInterceptor(showCloudFlareError, sourceName: sourceName),
       ],
     );
   }
@@ -218,10 +225,15 @@ class MClient {
 }
 
 class MCookieManager extends InterceptorContract {
-  MCookieManager(this.reqcopyWith, {this.useDefaultUserAgent = false});
+  MCookieManager(
+    this.reqcopyWith, {
+    this.useDefaultUserAgent = false,
+    this.sourceId,
+  });
 
   Map<String, dynamic>? reqcopyWith;
   final bool useDefaultUserAgent;
+  final int? sourceId;
 
   @override
   Future<BaseRequest> interceptRequest({required BaseRequest request}) async {
@@ -236,6 +248,15 @@ class MCookieManager extends InterceptorContract {
       userAgent: settings?.userAgent ?? defaultUserAgent,
       useDefaultUserAgent: useDefaultUserAgent,
     );
+    final id = sourceId;
+    if (id != null) {
+      final session =
+          sourceLoginStore.cachedSession(id) ??
+          await sourceLoginStore.readSession(id);
+      if (session != null) {
+        applyLoginSession(request, session);
+      }
+    }
     try {
       if (reqcopyWith != null) {
         if (reqcopyWith!["followRedirects"] != null) {
@@ -301,12 +322,67 @@ void applyStoredRequestHeaders(
   required String? userAgent,
   required bool useDefaultUserAgent,
 }) {
-  if (cookieHeaders.isNotEmpty &&
-      request.headers[HttpHeaders.cookieHeader] == null) {
-    request.headers.addAll(cookieHeaders);
+  if (cookieHeaders.isNotEmpty) {
+    final stored = cookieHeaders[HttpHeaders.cookieHeader];
+    final existing = request.headers[HttpHeaders.cookieHeader];
+    if (existing == null) {
+      request.headers.addAll(cookieHeaders);
+    } else if (stored != null) {
+      // A source that sends its own cookie header must still receive the
+      // clearance cookie a browser solve saved, or every request to that host
+      // pays for another solve that the site has already answered.
+      final sent = existing
+          .split(';')
+          .map((pair) => pair.split('=').first.trim())
+          .toSet();
+      final extra = stored
+          .split(';')
+          .map((pair) => pair.trim())
+          .where(
+            (pair) =>
+                pair.isNotEmpty && !sent.contains(pair.split('=').first.trim()),
+          );
+      if (extra.isNotEmpty) {
+        request.headers[HttpHeaders.cookieHeader] =
+            '$existing; ${extra.join('; ')}';
+      }
+    }
   }
   if (cookieHeaders.isNotEmpty || useDefaultUserAgent) {
     applyDefaultUserAgent(request, userAgent);
+  }
+}
+
+/// Adds a saved login session without dropping headers the source already set.
+@visibleForTesting
+void applyLoginSession(BaseRequest request, SourceLoginSession session) {
+  session.headers.forEach((key, value) {
+    final exists = request.headers.keys.any(
+      (header) => header.toLowerCase() == key.toLowerCase(),
+    );
+    if (!exists && value.isNotEmpty) request.headers[key] = value;
+  });
+  final cookie = session.cookies.trim();
+  if (cookie.isEmpty) return;
+  final existing = request.headers[HttpHeaders.cookieHeader];
+  if (existing == null || existing.isEmpty) {
+    request.headers[HttpHeaders.cookieHeader] = cookie;
+    return;
+  }
+  final sent = existing
+      .split(';')
+      .map((pair) => pair.split('=').first.trim())
+      .toSet();
+  final extra = cookie
+      .split(';')
+      .map((pair) => pair.trim())
+      .where(
+        (pair) =>
+            pair.isNotEmpty && !sent.contains(pair.split('=').first.trim()),
+      );
+  if (extra.isNotEmpty) {
+    request.headers[HttpHeaders.cookieHeader] =
+        '$existing; ${extra.join('; ')}';
   }
 }
 
@@ -339,8 +415,9 @@ String redactHeadersInText(String text) =>
     text.replaceAllMapped(_redactedHeaderInText, (m) => '${m[1]}: <redacted>');
 
 class LoggerInterceptor extends InterceptorContract {
-  LoggerInterceptor(this.showCloudFlareError);
+  LoggerInterceptor(this.showCloudFlareError, {this.sourceName});
   bool showCloudFlareError;
+  final String? sourceName;
   @override
   Future<BaseRequest> interceptRequest({required BaseRequest request}) async {
     final head = "----- Request -----\n${request.toString()}\nheaders: ";
@@ -360,6 +437,12 @@ class LoggerInterceptor extends InterceptorContract {
   Future<BaseResponse> interceptResponse({
     required BaseResponse response,
   }) async {
+    recordDiagnosis(
+      kind: 'http',
+      sourceName: sourceName,
+      message:
+          '${response.request?.method ?? ''} ${response.request?.url ?? ''} -> ${response.statusCode}',
+    );
     if (showCloudFlareError) {
       final cloudflare = isCloudflare(response);
       final content =
@@ -375,7 +458,12 @@ class LoggerInterceptor extends InterceptorContract {
         if (scope is CloudflareAlertScope) {
           scope._record(response);
         } else {
-          _showCloudflareAlert(response);
+          _showCloudflareAlert(response, sourceName: sourceName);
+          // Nothing above this request can tell whether the challenge broke a
+          // usable result, and handing the challenge page back lets a source
+          // parse it into an empty list that the reader shows as "no results"
+          // with no cause. Fail the request with the reason instead.
+          throw _cloudflareErrorMessage(response, sourceName: sourceName);
         }
       }
     }
@@ -428,47 +516,87 @@ class CloudflareAlertScope {
   }
 }
 
-void _showCloudflareAlert(BaseResponse response) {
+void _showCloudflareAlert(BaseResponse response, {String? sourceName}) {
   // The in-app resolver is disabled on Linux, and cookies cannot be read back
   // from a webview there either, so the offer to solve it manually in one is
   // an offer nobody on Linux can take. A proxy is the only thing that gets
   // past this, so say that instead.
   final noResolverAvailable =
       Platform.isLinux && CfProxyStore.url.trim().isEmpty;
+  final subject = _cloudflareSubject(response, sourceName);
   try {
     botToast(
       noResolverAvailable
-          ? "Cloudflare check. Add bypass URL: Settings > General."
-          : "Cloudflare verification required (HTTP ${response.statusCode})",
+          ? "$subject needs a Cloudflare browser check. Add bypass URL: Settings > General."
+          : "$subject: Cloudflare verification required (HTTP ${response.statusCode})",
       // The button opens the webview resolver, which does nothing on Linux.
       hasCloudFlare: !noResolverAvailable,
       url: response.request?.url.toString(),
       maxLines: noResolverAvailable ? 6 : 2,
     );
-  } catch (e) {
-    throw noResolverAvailable
-        ? "Blocked by Cloudflare.\n\n\nThe in-app resolver is not available on Linux. Set a FlareSolverr or Byparr URL in Settings > General.\n\n\nstatusCode: ${response.statusCode}"
-        : "Failed to bypass Cloudflare.\n\n\nYou can try to bypass it manually in the webview \n\n\nstatusCode: ${response.statusCode}";
+  } catch (_) {
+    throw _cloudflareErrorMessage(response, sourceName: sourceName);
   }
 }
 
+/// The source's name when the caller knows it, else the challenged host, so
+/// the message never describes a challenge without saying which site raised it.
+String _cloudflareSubject(BaseResponse response, String? sourceName) {
+  final name = sourceName?.trim() ?? '';
+  if (name.isNotEmpty) return name;
+  final host = response.request?.url.host ?? '';
+  return host.isNotEmpty ? host : 'This source';
+}
+
+/// Explains a challenge that no clearance path could solve. A reader that
+/// shows this instead of an empty page says why the source returned nothing.
+String _cloudflareErrorMessage(BaseResponse response, {String? sourceName}) {
+  final subject = _cloudflareSubject(response, sourceName);
+  if (Platform.isLinux && CfProxyStore.url.trim().isEmpty) {
+    return "$subject needs a Cloudflare browser check, and this desktop app "
+        "cannot complete one. Set a FlareSolverr or Byparr URL in "
+        "Settings > General, then reload.";
+  }
+  return "$subject did not pass the Cloudflare browser check "
+      "(HTTP ${response.statusCode}). Use \"Resolve challenge\" in the "
+      "notification, or set a bypass URL in Settings > General.";
+}
+
+/// The markers Cloudflare's managed-challenge page always carries. A challenge
+/// replayed from a cache can arrive without the `cf-mitigated` header, so the
+/// page itself is the remaining signal.
+final _cloudflareInterstitial = RegExp(
+  r'_cf_chl_opt|challenge-platform/scripts|cf-browser-verification|just a moment',
+  caseSensitive: false,
+);
+
 bool isCloudflare(BaseResponse response) {
-  // `server: cloudflare` only means Cloudflare proxied the response. The
-  // origin can still return its own ordinary 403 or 503. Cloudflare documents
-  // `cf-mitigated: challenge` as the authoritative Challenge Page signal.
+  // Only a 403/503 challenge counts. `server: cloudflare` only means Cloudflare
+  // proxied the response, and a site can answer its own 403 or 503, neither of
+  // which a browser could solve.
+  if (response.statusCode != 403 && response.statusCode != 503) return false;
   for (final entry in response.headers.entries) {
     if (entry.key.trim().toLowerCase() == 'cf-mitigated') {
-      return entry.value.trim().toLowerCase() == 'challenge';
+      // Cloudflare documents `cf-mitigated: challenge` as the authoritative
+      // Challenge Page signal. Repeated headers arrive folded into one
+      // comma-separated value.
+      final values = entry.value.toLowerCase().split(',').map((v) => v.trim());
+      return values.contains('challenge');
     }
   }
-  return false;
+  final body = response is http.Response ? response.body : '';
+  return _cloudflareInterstitial.hasMatch(body);
 }
 
 class ResolveCloudFlareChallenge extends RetryPolicy {
   bool showCloudFlareError;
   ResolveCloudFlareChallenge(this.showCloudFlareError);
+
+  /// One clearance attempt and one retry. A second challenge after a cleared
+  /// retry means the clearance did not take, and a second full browser load
+  /// only delays the message the reader needs.
   @override
-  int get maxRetryAttempts => 2;
+  int get maxRetryAttempts => 1;
   @override
   Future<bool> shouldAttemptRetryOnResponse(BaseResponse response) async {
     if (!showCloudFlareError) return false;
@@ -735,6 +863,7 @@ Future<void> _evaluateJavascriptViaWebview(HttpRequest request) async {
             .toList() ??
         [];
     final time = data['time'] as int? ?? 30;
+    final waitForSelector = data['waitForSelector'] as String?;
 
     int t = 0;
     bool timeOut = false;
@@ -758,6 +887,17 @@ Future<void> _evaluateJavascriptViaWebview(HttpRequest request) async {
           headers: headers,
         ),
         onLoadStop: (controller, url) async {
+          if (waitForSelector != null && waitForSelector.isNotEmpty) {
+            final deadline = DateTime.now().add(Duration(seconds: time));
+            while (DateTime.now().isBefore(deadline)) {
+              final found = await controller.platform.evaluateJavascript(
+                source:
+                    'document.querySelector(${jsonEncode(waitForSelector)}) != null',
+              );
+              if (found == true || found == 'true') break;
+              await Future.delayed(const Duration(milliseconds: 200));
+            }
+          }
           for (var script in scripts) {
             await controller.platform.evaluateJavascript(source: script);
           }

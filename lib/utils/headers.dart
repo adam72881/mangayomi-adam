@@ -52,6 +52,7 @@ Map<String, String> headers(
       final service = getExtensionService(mSource, androidProxyServer);
       try {
         headers.addAll(service.getHeaders());
+        headers.addAll(service.getImageHeaders(''));
       } finally {
         service.dispose();
       }

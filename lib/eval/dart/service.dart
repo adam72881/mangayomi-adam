@@ -4,6 +4,8 @@ import 'package:mangayomi/eval/dart/bridge/registrer.dart';
 import 'package:mangayomi/eval/model/filter.dart';
 import 'package:mangayomi/eval/http_response_extensions.dart';
 import 'package:mangayomi/eval/model/m_manga.dart';
+import 'package:mangayomi/eval/model/m_episode_page.dart';
+import 'package:mangayomi/eval/model/m_home_section.dart';
 import 'package:mangayomi/eval/model/m_pages.dart';
 import 'package:mangayomi/eval/model/source_preference.dart';
 import 'package:mangayomi/models/page.dart';
@@ -67,11 +69,17 @@ class DartExtensionService implements ExtensionService {
   }
 
   @override
-  Future<MPages> getPopular(int page) async =>
+  Future<MPages> getPopular(
+    int page, {
+    List<dynamic> filters = const [],
+  }) async =>
       await _interpreter!.invoke('getPopular', [page]) as MPages;
 
   @override
-  Future<MPages> getLatestUpdates(int page) async =>
+  Future<MPages> getLatestUpdates(
+    int page, {
+    List<dynamic> filters = const [],
+  }) async =>
       await _interpreter!.invoke('getLatestUpdates', [page]) as MPages;
 
   @override
@@ -107,6 +115,29 @@ class DartExtensionService implements ExtensionService {
   @override
   Future<String> cleanHtmlContent(String html) async =>
       await _interpreter!.invoke('cleanHtmlContent', [html]) as String;
+
+  @override
+  Future<MEpisodePage?> getEpisodes(String url, int page, String? cursor) async =>
+      null;
+
+  @override
+  String getWebViewUrl(String url) => url;
+
+  @override
+  Future<List<MHomeSection>?> getHomeSections() async => null;
+
+  @override
+  Future<MHomeSection?> getSection(
+    String id,
+    int page, {
+    List<dynamic> filters = const [],
+  }) async => null;
+
+  @override
+  Future<List<MManga>> getRelated(String url) async => const [];
+
+  @override
+  Map<String, String> getImageHeaders(String url) => const {};
 
   @override
   FilterList getFilterList() {
@@ -149,6 +180,20 @@ class DartExtensionService implements ExtensionService {
       return e;
     }).toList();
   }
+
+  @override
+  @override
+  bool supportsLogin() => false;
+
+  @override
+  List<Map<String, String>> loginFields() => const [];
+
+  @override
+  Future<Map<String, dynamic>> login(Map<String, String> fields) async =>
+      const {};
+
+  @override
+  Future<void> logout() async {}
 
   @override
   List<SourcePreference> getSourcePreferences() {

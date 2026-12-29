@@ -5,20 +5,33 @@ import 'package:mangayomi/eval/model/source_preference.dart';
 import 'package:mangayomi/models/source.dart';
 import 'package:mangayomi/repositories/source_preference_repository.dart';
 import 'package:mangayomi/repositories/source_repository.dart';
+import 'package:mangayomi/services/diagnostics/diagnosis_log.dart';
 import 'package:mangayomi/services/get_source_preference.dart';
+import 'package:mangayomi/services/isolate_service.dart';
 
 import 'package:mangayomi/eval/aidoku/aidoku_ext_dart.dart' as aidoku;
 
-void setPreferenceSetting(SourcePreference sourcePreference, Source source) {
+final _preferenceLoads = <int>{};
+
+Future<void> setPreferenceSetting(
+  SourcePreference sourcePreference,
+  Source source,
+) async {
   final sourcePref = sourcePreferenceRepository.findByKey(
     source.id,
     sourcePreference.key,
   );
-  unawaited(
-    sourcePreferenceRepository
-        .save(sourcePreference, source, sourcePref)
-        .catchError((_) {}),
-  );
+  try {
+    await sourcePreferenceRepository.save(sourcePreference, source, sourcePref);
+    // Optional hook. A source that does not define it returns immediately.
+    unawaited(_notifyPreferenceChanged(source, sourcePreference));
+  } catch (error) {
+    recordDiagnosis(
+      kind: 'preference',
+      sourceName: source.name,
+      message: error.toString(),
+    );
+  }
 
   if ((source.sourceCodeLanguage == SourceCodeLanguage.aidoku ||
           source.sourceCodeLanguage == SourceCodeLanguage.lnreader) &&
@@ -99,11 +112,18 @@ SourcePreference getSourcePreferenceEntry(
     final withCode = (source?.sourceCode?.isNotEmpty ?? false)
         ? source!
         : sourceRepository.getById(sourceId)!;
-    sourcePreference = getSourcePreference(source: withCode).firstWhere(
-      (element) => element.key == key,
-      orElse: () => throw "Error when getting source preference",
-    );
-    setPreferenceSetting(sourcePreference, withCode);
+    if (!_preferenceLoads.add(sourceId)) {
+      throw 'Preference "$key" was read while settings were still loading';
+    }
+    try {
+      sourcePreference = getSourcePreference(source: withCode).firstWhere(
+        (element) => element.key == key,
+        orElse: () => throw "Error when getting source preference",
+      );
+      unawaited(setPreferenceSetting(sourcePreference, withCode));
+    } finally {
+      _preferenceLoads.remove(sourceId);
+    }
   }
 
   return sourcePreference;
@@ -124,14 +144,35 @@ String getSourcePreferenceStringValue(
   return sourcePreferenceStringValue.value ?? "";
 }
 
-void setSourcePreferenceStringValue(int sourceId, String key, String value) {
+Future<void> _notifyPreferenceChanged(
+  Source source,
+  SourcePreference preference,
+) async {
+  if (source.sourceCodeLanguage != SourceCodeLanguage.javascript) return;
+  try {
+    await getIsolateService.get<bool>(
+      source: source,
+      serviceType: 'onPreferenceChanged',
+      query: preference.key,
+      url: jsonEncode(getPreferenceValue(source.id!, preference.key!, source: source)),
+      proxyServer: '',
+    );
+  } catch (_) {}
+}
+
+Future<void> setSourcePreferenceStringValue(
+  int sourceId,
+  String key,
+  String value,
+) async {
   final sourcePref = sourcePreferenceRepository.findStringValueByKey(
     sourceId,
     key,
   );
-  unawaited(
-    sourcePreferenceRepository
-        .saveStringValue(sourceId, key, value, sourcePref)
-        .catchError((_) {}),
+  await sourcePreferenceRepository.saveStringValue(
+    sourceId,
+    key,
+    value,
+    sourcePref,
   );
 }

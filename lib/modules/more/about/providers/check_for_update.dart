@@ -152,9 +152,9 @@ Future<UpdateInfo?> _fetchLatestRelease() async {
     final http = MClient.init(reqcopyWith: {'useDartHttpClient': true});
     final res = await http.get(
       Uri.parse(
-        'https://api.github.com/repos/kodjodevf/Mangayomi/releases/latest',
+        'https://raw.githubusercontent.com/adam72881/mangayomi-adam-releases/main/apps.json',
       ),
-      headers: {'Accept': 'application/vnd.github.v3+json'},
+      headers: {'Accept': 'application/json'},
     );
     if (res.statusCode != 200) {
       if (kDebugMode) {
@@ -162,32 +162,46 @@ Future<UpdateInfo?> _fetchLatestRelease() async {
       }
       return null;
     }
-    final release = jsonDecode(res.body) as Map<String, dynamic>;
-    final tagName =
-        (release['tag_name'] as String?) ?? (release['name'] as String?) ?? '';
-    final cleanVersion = tagName
+    final source = jsonDecode(res.body) as Map<String, dynamic>;
+    final apps = source['apps'] as List<dynamic>? ?? const [];
+    Map<String, dynamic>? app;
+    for (final item in apps) {
+      if (item is Map &&
+          item['bundleIdentifier'] == 'com.kodjodevf.mangayomi') {
+        app = Map<String, dynamic>.from(item);
+        break;
+      }
+    }
+    if (app == null) return null;
+    final versions = app['versions'] as List<dynamic>? ?? const [];
+    final latest = versions.isNotEmpty && versions.first is Map
+        ? Map<String, dynamic>.from(versions.first as Map)
+        : app;
+    final cleanVersion = '${latest['version'] ?? app['version'] ?? ''}'
         .trim()
         .replaceFirst(RegExp(r'^[vV]'), '')
         .split('+')
         .first;
     if (cleanVersion.isEmpty) return null;
-
-    final body = (release['body'] as String?) ?? '';
-    final htmlUrl = (release['html_url'] as String?) ?? '';
-    final rawAssets = release['assets'] as List<dynamic>? ?? [];
-    final assets = <UpdateAsset>[
-      for (final asset in rawAssets.cast<Map<String, dynamic>>())
-        if (asset['browser_download_url'] case final Object url)
-          UpdateAsset('$url', size: (asset['size'] as num?)?.toInt() ?? 0),
-    ];
-
+    final download =
+        '${latest['downloadURL'] ?? app['downloadURL'] ?? ''}'.trim();
+    final notes =
+        '${latest['localizedDescription'] ?? latest['versionDescription'] ?? app['localizedDescription'] ?? ''}';
+    final size = (latest['size'] as num?)?.toInt() ??
+        (app['size'] as num?)?.toInt() ??
+        0;
     return UpdateInfo(
       version: cleanVersion,
-      notes: body,
-      pageUrl: htmlUrl,
-      assets: assets,
-      publishedAt: DateTime.tryParse((release['published_at'] as String?) ?? '')
-          ?.toLocal(),
+      notes: notes,
+      pageUrl: download.isEmpty
+          ? 'https://github.com/adam72881/mangayomi-adam-releases'
+          : download,
+      assets: [
+        if (download.isNotEmpty) UpdateAsset(download, size: size),
+      ],
+      publishedAt: DateTime.tryParse(
+        '${latest['date'] ?? latest['versionDate'] ?? ''}',
+      )?.toLocal(),
     );
   } catch (e, st) {
     if (kDebugMode) {

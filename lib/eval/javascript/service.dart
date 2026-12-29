@@ -4,12 +4,17 @@ import 'dart:convert';
 import 'package:flutter_qjs/flutter_qjs.dart';
 import 'package:mangayomi/eval/javascript/dom_selector.dart';
 import 'package:mangayomi/eval/javascript/js_errors.dart';
+import 'package:mangayomi/eval/javascript/js_advanced_api.dart';
+import 'package:mangayomi/eval/javascript/js_polyfills.dart';
+import 'package:mangayomi/eval/model/m_home_section.dart';
+import 'package:mangayomi/services/diagnostics/diagnosis_log.dart';
 import 'package:mangayomi/eval/http_response_extensions.dart';
 import 'package:mangayomi/eval/javascript/extractors.dart';
 import 'package:mangayomi/eval/javascript/http.dart';
 import 'package:mangayomi/eval/javascript/preferences.dart';
 import 'package:mangayomi/eval/javascript/utils.dart';
 import 'package:mangayomi/eval/model/filter.dart';
+import 'package:mangayomi/eval/model/m_episode_page.dart';
 import 'package:mangayomi/eval/model/m_manga.dart';
 import 'package:mangayomi/eval/model/m_pages.dart';
 import 'package:mangayomi/eval/model/source_preference.dart';
@@ -31,11 +36,14 @@ class JsExtensionService implements ExtensionService {
   void _init() {
     if (_isInitialized) return;
     runtime = getJavascriptRuntime();
-    JsHttpClient(runtime).init();
+    JsHttpClient(runtime, source: source.toMSource()).init();
     _jsDomSelector = JsDomSelector(runtime)..init();
     JsUtils(runtime).init();
     JsVideosExtractors(runtime).init();
     JsPreferences(runtime, source).init();
+    // After Client and Document exist: fetch uses Client, DOMParser uses Document.
+    installJsPolyfills(runtime);
+    installJsAdvancedApi(runtime, source);
     final sourceJson = jsonEncode(source.toMSource().toJson());
 
     runtime.evaluate('''
@@ -49,11 +57,45 @@ class MProvider {
     getHeaders(url) {
         throw new Error("getHeaders not implemented");
     }
-    async getPopular(page) {
+    async getPopular(page, filters) {
         throw new Error("getPopular not implemented");
     }
-    async getLatestUpdates(page) {
+    async getLatestUpdates(page, filters) {
         throw new Error("getLatestUpdates not implemented");
+    }
+    async getEpisodes(url, page, cursor) {
+        throw new Error("getEpisodes not implemented");
+    }
+    getWebViewUrl(url) {
+        return url;
+    }
+    async getHomeSections() {
+        throw new Error("getHomeSections not implemented");
+    }
+    async getSection(id, page, filters) {
+        throw new Error("getSection not implemented");
+    }
+    async getRelated(url) {
+        throw new Error("getRelated not implemented");
+    }
+    async getFilterList(context) {
+        throw new Error("getFilterList not implemented");
+    }
+    getImageHeaders(url) {
+        return {};
+    }
+    async getThumbnail(url) {
+        return null;
+    }
+    async getCover(url) {
+        return null;
+    }
+    onPreferenceChanged(key, value) {
+    }
+    async onPreferenceAction(key) {
+    }
+    refreshPreferences() {
+        return this.getSourcePreferences();
     }
     async search(query, page, filters) {
         throw new Error("search not implemented");
@@ -79,6 +121,17 @@ class MProvider {
     getSourcePreferences() {
         throw new Error("getSourcePreferences not implemented");
     }
+    supportsLogin() {
+        return false;
+    }
+    getLoginFields() {
+        return [];
+    }
+    async login(fields) {
+        throw new Error("login not implemented");
+    }
+    async logout() {
+    }
 }
 async function jsonStringify(fn) {
     return JSON.stringify(await fn());
@@ -103,6 +156,8 @@ var extention = new DefaultExtension();
   void dispose() {
     if (!_isInitialized) return;
     _jsDomSelector.dispose();
+    disposeJsPolyfills(runtime);
+    runtime.dispose();
     _isInitialized = false;
   }
 
@@ -125,15 +180,138 @@ var extention = new DefaultExtension();
   }
 
   @override
-  Future<MPages> getPopular(int page) async {
-    return MPages.fromJson(await _extensionCallAsync('getPopular($page)'));
+  Future<MPages> getPopular(
+    int page, {
+    List<dynamic> filters = const [],
+  }) async {
+    return MPages.fromJson(
+      await _extensionCallAsync(
+        'getPopular($page,${jsonEncode(filterValuesListToJson(filters))})',
+      ),
+    );
   }
 
   @override
-  Future<MPages> getLatestUpdates(int page) async {
+  Future<MPages> getLatestUpdates(
+    int page, {
+    List<dynamic> filters = const [],
+  }) async {
     return MPages.fromJson(
-      await _extensionCallAsync('getLatestUpdates($page)'),
+      await _extensionCallAsync(
+        'getLatestUpdates($page,${jsonEncode(filterValuesListToJson(filters))})',
+      ),
     );
+  }
+
+  @override
+  Future<MEpisodePage?> getEpisodes(String url, int page, String? cursor) async {
+    _init();
+    // Sources that never overrode the base method must not pay for a call.
+    final custom = runtime.evaluate(
+      'extention.getEpisodes !== MProvider.prototype.getEpisodes',
+    );
+    if (custom.stringResult != 'true') return null;
+    try {
+      final raw = await _extensionCallAsync<dynamic>(
+        'getEpisodes(${jsonEncode(url)},$page,${jsonEncode(cursor)})',
+      );
+      if (raw is Map) {
+        return MEpisodePage.fromJson(Map<String, dynamic>.from(raw));
+      }
+    } catch (error) {
+      if (isNotImplementedError(error.toString())) return null;
+      rethrow;
+    }
+    return null;
+  }
+
+  @override
+  Future<List<MHomeSection>?> getHomeSections() async {
+    _init();
+    final custom = runtime.evaluate(
+      'extention.getHomeSections !== MProvider.prototype.getHomeSections',
+    );
+    if (custom.stringResult != 'true') return null;
+    final raw = await _extensionCallAsync<dynamic>('getHomeSections()');
+    if (raw is! List) return const [];
+    return [
+      for (final item in raw)
+        if (item is Map) MHomeSection.fromJson(Map<String, dynamic>.from(item)),
+    ];
+  }
+
+  @override
+  Future<MHomeSection?> getSection(
+    String id,
+    int page, {
+    List<dynamic> filters = const [],
+  }) async {
+    _init();
+    final custom = runtime.evaluate(
+      'extention.getSection !== MProvider.prototype.getSection',
+    );
+    if (custom.stringResult != 'true') return null;
+    final raw = await _extensionCallAsync<dynamic>(
+      'getSection(${jsonEncode(id)},$page,${jsonEncode(filterValuesListToJson(filters))})',
+    );
+    if (raw is Map) {
+      return MHomeSection.fromJson(Map<String, dynamic>.from(raw));
+    }
+    return null;
+  }
+
+  Future<String?> generatedCover(String url) async {
+    _init();
+    final custom = runtime.evaluate(
+      'extention.getCover !== MProvider.prototype.getCover',
+    );
+    if (custom.stringResult != 'true') return null;
+    try {
+      final raw = await _extensionCallAsync<dynamic>(
+        'getCover(${jsonEncode(url)})',
+      );
+      final text = raw?.toString().trim() ?? '';
+      return text.isEmpty ? null : text;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Map<String, String> getImageHeaders(String url) {
+    try {
+      return _extensionCall<Map>(
+        'getImageHeaders(${jsonEncode(url)})',
+        {},
+      ).toMapStringString!;
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  Future<void> notifyPreferenceChanged(String key, Object? value) async {
+    try {
+      await _extensionCallAsync<dynamic>(
+        'onPreferenceChanged(${jsonEncode(key)},${jsonEncode(value)})',
+      );
+    } catch (_) {}
+  }
+
+  Future<void> runPreferenceAction(String key) async {
+    try {
+      await _extensionCallAsync<dynamic>(
+        'onPreferenceAction(${jsonEncode(key)})',
+      );
+    } catch (_) {}
+  }
+
+  @override
+  String getWebViewUrl(String url) {
+    try {
+      return _extensionCall<String>('getWebViewUrl(${jsonEncode(url)})', url);
+    } catch (_) {
+      return url;
+    }
   }
 
   @override
@@ -225,6 +403,78 @@ var extention = new DefaultExtension();
     return FilterList(list);
   }
 
+  Future<FilterList> getFilterListAsync({Map<String, dynamic>? context}) async {
+    try {
+      final raw = await _extensionCallAsync<dynamic>(
+        'getFilterList(${jsonEncode(context ?? {})})',
+      );
+      if (raw is List) return FilterList(fromJsonFilterValuesToList(raw));
+    } catch (_) {}
+    return getFilterList();
+  }
+
+  @override
+  Future<List<MManga>> getRelated(String url) async {
+    _init();
+    final custom = runtime.evaluate(
+      'extention.getRelated !== MProvider.prototype.getRelated',
+    );
+    if (custom.stringResult != 'true') return const [];
+    try {
+      final raw = await _extensionCallAsync<dynamic>(
+        'getRelated(${jsonEncode(url)})',
+      );
+      if (raw is! List) return const [];
+      return [
+        for (final item in raw)
+          if (item is Map) MManga.fromJson(Map<String, dynamic>.from(item)),
+      ];
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  @override
+  bool supportsLogin() {
+    try {
+      return _extensionCall<bool>('supportsLogin()', false);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  @override
+  List<Map<String, String>> loginFields() {
+    try {
+      final raw = _extensionCall<List>('getLoginFields()', const []);
+      return [
+        for (final field in raw)
+          if (field is Map)
+            field.map((key, value) => MapEntry('$key', '$value')),
+      ];
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  @override
+  Future<Map<String, dynamic>> login(Map<String, String> fields) async {
+    final result = await _extensionCallAsync<dynamic>(
+      'login(${jsonEncode(fields)})',
+    );
+    if (result is Map) {
+      return result.map((key, value) => MapEntry('$key', value));
+    }
+    return const {};
+  }
+
+  @override
+  Future<void> logout() async {
+    try {
+      await _extensionCallAsync<dynamic>('logout()');
+    } catch (_) {}
+  }
+
   @override
   List<SourcePreference> getSourcePreferences() {
     return _extensionCall(
@@ -275,6 +525,14 @@ var extention = new DefaultExtension();
   /// a JSON parse failure, neither of which says which source broke or why.
   void _throwIfError(JsEvalResult result, String what) {
     if (!result.isError) return;
+    final location = parseJsErrorLocation(result.stringResult);
+    recordDiagnosis(
+      kind: 'js-error',
+      sourceName: source.name,
+      functionName: location.functionName ?? what,
+      line: location.line,
+      message: result.stringResult,
+    );
     throw Exception(
       jsExtensionErrorMessage(
         sourceName: source.name ?? 'unknown',

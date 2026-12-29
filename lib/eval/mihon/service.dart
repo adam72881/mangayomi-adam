@@ -7,6 +7,8 @@ import 'package:mangayomi/eval/http_response_extensions.dart';
 import 'package:mangayomi/eval/model/filter.dart';
 import 'package:mangayomi/eval/model/m_chapter.dart';
 import 'package:mangayomi/eval/model/m_manga.dart';
+import 'package:mangayomi/eval/model/m_episode_page.dart';
+import 'package:mangayomi/eval/model/m_home_section.dart';
 import 'package:mangayomi/eval/model/m_pages.dart';
 import 'package:mangayomi/eval/model/source_preference.dart';
 import 'package:mangayomi/models/page.dart';
@@ -38,12 +40,25 @@ class MihonExtensionService implements ExtensionService {
   late String androidProxyServer;
   @override
   late Source source;
-  late final InterceptedClient client = MClient.init();
+  late final InterceptedClient client = MClient.init(source: source.toMSource());
 
   MihonExtensionService(this.source, this.androidProxyServer);
 
   @override
   void dispose() {}
+
+  @override
+  bool supportsLogin() => false;
+
+  @override
+  List<Map<String, String>> loginFields() => const [];
+
+  @override
+  Future<Map<String, dynamic>> login(Map<String, String> fields) async =>
+      const {};
+
+  @override
+  Future<void> logout() async {}
 
   @override
   Map<String, String> getHeaders() {
@@ -63,7 +78,10 @@ class MihonExtensionService implements ExtensionService {
   }
 
   @override
-  Future<MPages> getPopular(int page) async {
+  Future<MPages> getPopular(
+    int page, {
+    List<dynamic> filters = const [],
+  }) async {
     final name = source.itemType == ItemType.anime ? "Anime" : "Manga";
     final res = await _dalvik({
       "method": "getPopular$name",
@@ -97,7 +115,10 @@ class MihonExtensionService implements ExtensionService {
   }
 
   @override
-  Future<MPages> getLatestUpdates(int page) async {
+  Future<MPages> getLatestUpdates(
+    int page, {
+    List<dynamic> filters = const [],
+  }) async {
     final name = source.itemType == ItemType.anime ? "Anime" : "Manga";
     final res = await _dalvik({
       "method": "getLatest$name",
@@ -336,6 +357,29 @@ class MihonExtensionService implements ExtensionService {
   Future<String> cleanHtmlContent(String html) async {
     return html;
   }
+
+  @override
+  Future<MEpisodePage?> getEpisodes(String url, int page, String? cursor) async =>
+      null;
+
+  @override
+  String getWebViewUrl(String url) => url;
+
+  @override
+  Future<List<MHomeSection>?> getHomeSections() async => null;
+
+  @override
+  Future<MHomeSection?> getSection(
+    String id,
+    int page, {
+    List<dynamic> filters = const [],
+  }) async => null;
+
+  @override
+  Future<List<MManga>> getRelated(String url) async => const [];
+
+  @override
+  Map<String, String> getImageHeaders(String url) => const {};
 
   @override
   FilterList getFilterList() {

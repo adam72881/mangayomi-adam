@@ -24,7 +24,11 @@ import 'package:mangayomi/modules/manga/detail/widgets/chapter_list_tile_widget.
 import 'package:mangayomi/modules/manga/download/providers/download_provider.dart';
 import 'package:mangayomi/repositories/chapter_repository.dart';
 import 'package:mangayomi/repositories/download_repository.dart';
+import 'package:mangayomi/providers/browse_state_provider.dart';
 import 'package:mangayomi/repositories/manga_repository.dart';
+import 'package:mangayomi/services/photo_filter.dart';
+import 'package:mangayomi/services/episode_pages.dart';
+import 'package:mangayomi/utils/utils.dart';
 import 'package:mangayomi/modules/widgets/bottom_select_bar.dart';
 import 'package:mangayomi/modules/widgets/error_state.dart';
 import 'package:mangayomi/providers/l10n_providers.dart';
@@ -64,12 +68,22 @@ class MangaDetailView extends ConsumerStatefulWidget {
 
 class _MangaDetailViewState extends ConsumerState<MangaDetailView>
     with TickerProviderStateMixin {
+  String _entryQuery = '';
+  bool _unwatchedOnly = false;
+  bool _episodeLoadPaused = false;
+  bool _newestFirst = true;
+  bool _gridView = false;
   @override
   void initState() {
     super.initState();
     _scrollController = ScrollController()
       ..addListener(() {
         ref.read(offetProvider.notifier).state = _scrollController.offset;
+        final position = _scrollController.position;
+        if (!_episodeLoadPaused &&
+            position.pixels >= position.maxScrollExtent - 400) {
+          _loadMoreEpisodes();
+        }
       });
   }
 
@@ -150,7 +164,36 @@ class _MangaDetailViewState extends ConsumerState<MangaDetailView>
     return ChapterSelectionResetScope(
       child: chapters.when(
         data: (_) {
-          List<Chapter> chapters = widget.manga!.getSortedFilteredChapters();
+          List<Chapter> chapters = widget.manga!
+              .getSortedFilteredChapters()
+              .where((chapter) {
+                final query = _entryQuery.trim().toLowerCase();
+                if (query.isEmpty) return true;
+                return (chapter.name ?? '').toLowerCase().contains(query) ||
+                    (chapter.duration ?? '').toLowerCase().contains(query) ||
+                    (chapter.downloadSize ?? '').toLowerCase().contains(query) ||
+                    (chapter.resolution ?? '').toLowerCase().contains(query);
+              })
+              .where((chapter) => !_unwatchedOnly || !(chapter.isRead ?? false))
+              .toList()
+            ..sort((a, b) {
+              final left = int.tryParse(a.dateUpload ?? '') ?? 0;
+              final right = int.tryParse(b.dateUpload ?? '') ?? 0;
+              return _newestFirst ? right.compareTo(left) : left.compareTo(right);
+            });
+          chapters = chapters
+             
+              .where(
+                (chapter) =>
+                    !photoOnlyFolderLinks.contains(chapter.url ?? '') &&
+                    !isPhotoEntry(
+                      kind: chapter.kind,
+                      mediaType: chapter.mediaType,
+                      url: chapter.url,
+                      name: chapter.name,
+                    ),
+              )
+              .toList();
           ref.read(chaptersListttStateProvider.notifier).set(chapters);
           _notifyUnrecognizedChapterNumbers();
           return _buildWidget(chapters: chapters);
@@ -181,6 +224,26 @@ class _MangaDetailViewState extends ConsumerState<MangaDetailView>
     if (!mounted) return;
     ref.invalidate(processDownloadsProvider());
     ref.read(processDownloadsProvider());
+  }
+
+  Future<void> _loadMoreEpisodes() async {
+    final manga = widget.manga;
+    if (manga == null || _episodeLoadPaused) return;
+    final state = episodePageCursors[manga.id];
+    if (state == null || !state.hasNext) return;
+    final source = getSource(
+      manga.lang!,
+      manga.source!,
+      manga.sourceId,
+      installedOnly: true,
+    );
+    if (source == null) return;
+    await loadNextEpisodePage(
+      manga: manga,
+      source: source,
+      proxyServer: ref.read(androidProxyServerStateProvider),
+    );
+    if (mounted) setState(() {});
   }
 
   Widget _buildWidget({required List<Chapter> chapters}) {
@@ -229,7 +292,73 @@ class _MangaDetailViewState extends ConsumerState<MangaDetailView>
                     ),
                   ),
                 Expanded(
-                  child: Scrollbar(
+                  child: Column(
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        child: Column(
+                          children: [
+                            TextField(
+                              decoration: const InputDecoration(
+                                hintText: 'Cerca in questa voce',
+                              ),
+                              onChanged: (value) =>
+                                  setState(() => _entryQuery = value),
+                            ),
+                            Wrap(
+                              spacing: 4,
+                              children: [
+                                TextButton(
+                                  onPressed: () => setState(
+                                    () => _unwatchedOnly = !_unwatchedOnly,
+                                  ),
+                                  child: Text(
+                                    _unwatchedOnly ? 'Tutti' : 'Solo non visti',
+                                  ),
+                                ),
+                                TextButton(
+                                  onPressed: () => setState(
+                                    () =>
+                                        _episodeLoadPaused = !_episodeLoadPaused,
+                                  ),
+                                  child: Text(
+                                    _episodeLoadPaused ? 'Riprendi' : 'Pausa',
+                                  ),
+                                ),
+                                TextButton(
+                                  onPressed: () => setState(
+                                    () => _newestFirst = !_newestFirst,
+                                  ),
+                                  child: Text(
+                                    _newestFirst ? 'Più recenti' : 'Più vecchi',
+                                  ),
+                                ),
+                                TextButton(
+                                  onPressed: () {
+                                    if (chapters.isEmpty) return;
+                                    final pick =
+                                        chapters[DateTime.now()
+                                                .millisecondsSinceEpoch %
+                                            chapters.length];
+                                    pick.pushToReaderView(
+                                      context,
+                                      ignoreIsRead: true,
+                                    );
+                                  },
+                                  child: const Text('Casuale'),
+                                ),
+                                TextButton(
+                                  onPressed: () =>
+                                      setState(() => _gridView = !_gridView),
+                                  child: Text(_gridView ? 'Lista' : 'Griglia'),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                      Expanded(
+                        child: Scrollbar(
                     interactive: true,
                     thickness: 12,
                     radius: const Radius.circular(ShioriShape.card),
@@ -241,10 +370,30 @@ class _MangaDetailViewState extends ConsumerState<MangaDetailView>
                           padding: const EdgeInsets.only(top: 0, bottom: 60),
                           sliver: SuperSliverList.builder(
                             listController: _listController,
-                            itemCount: chapters.length + 1,
+                            itemCount:
+                                (_gridView
+                                    ? (chapters.length / 2).ceil()
+                                    : chapters.length) +
+                                1 +
+                                ((episodePageCursors[widget.manga!.id]?.hasNext ??
+                                        false)
+                                    ? 1
+                                    : 0),
                             itemBuilder: (context, index) {
                               final l10n = l10nLocalizations(context)!;
                               int finalIndex = index - 1;
+                              final chapterSlots = _gridView
+                                  ? (chapters.length / 2).ceil()
+                                  : chapters.length;
+                              if (index == chapterSlots + 1) {
+                                return Padding(
+                                  padding: const EdgeInsets.all(ShioriSpace.s12),
+                                  child: ShioriButton.secondary(
+                                    label: 'Carica altri episodi',
+                                    onPressed: _loadMoreEpisodes,
+                                  ),
+                                );
+                              }
                               if (index == 0) {
                                 return context.isTablet
                                     ? Column(
@@ -383,18 +532,38 @@ class _MangaDetailViewState extends ConsumerState<MangaDetailView>
                                         ),
                                       );
                               }
-                              return ChapterListTileWidget(
-                                chapter: chapters[finalIndex],
-                                manga: widget.manga!,
-                                chapterList: chapterList,
-                                allChapters: chapters,
-                                sourceExist: widget.sourceExist,
+                              ChapterListTileWidget tileFor(int chapterIndex) {
+                                return ChapterListTileWidget(
+                                  chapter: chapters[chapterIndex],
+                                  manga: widget.manga!,
+                                  chapterList: chapterList,
+                                  allChapters: chapters,
+                                  sourceExist: widget.sourceExist,
+                                );
+                              }
+
+                              if (!_gridView) return tileFor(finalIndex);
+                              final left = finalIndex * 2;
+                              final right = left + 1;
+                              return Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Expanded(child: tileFor(left)),
+                                  Expanded(
+                                    child: right < chapters.length
+                                        ? tileFor(right)
+                                        : const SizedBox.shrink(),
+                                  ),
+                                ],
                               );
                             },
                           ),
                         ),
                       ],
                     ),
+                  ),
+                      ),
+                    ],
                   ),
                 ),
               ],

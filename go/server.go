@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net"
@@ -30,7 +31,23 @@ var (
 	torrentCache = sync.Map{}
 	// Worker pool for I/O operations
 	workerPool *WorkerPool
+
+	startMu    sync.Mutex
+	httpServer *http.Server
+	listenPort int
 )
+
+// Public trackers used when a magnet link carries none. Nyaa and Sukebei
+// magnets often contain only the info hash, so playback otherwise depends
+// entirely on DHT, which is unreliable on iPhone.
+var defaultTrackers = []string{
+	"http://nyaa.tracker.wf:7777/announce",
+	"http://tracker.opentrackr.org:1337/announce",
+	"udp://tracker.opentrackr.org:1337/announce",
+	"udp://open.stealth.si:80/announce",
+	"udp://exodus.desync.com:6969/announce",
+	"udp://tracker.torrent.eu.org:451/announce",
+}
 
 const (
 	maxJSONBodyBytes          int64 = 1 << 20
@@ -136,6 +153,13 @@ type FileMetadata struct {
 }
 
 func Start(config *Config) (int, error) {
+	startMu.Lock()
+	defer startMu.Unlock()
+
+	if torrentCli != nil && listenPort > 0 && httpServer != nil {
+		return listenPort, nil
+	}
+
 	sanitizedConfig, err := sanitizeConfig(config)
 	if err != nil {
 		return 0, err
@@ -156,7 +180,8 @@ func Start(config *Config) (int, error) {
 	// Performance optimizations
 	torrentcliCfg.DisableUTP = false
 	torrentcliCfg.NoDHT = false
-	torrentcliCfg.NoDefaultPortForwarding = false
+	// UPnP port mapping is useless on iPhone and can stall client startup.
+	torrentcliCfg.NoDefaultPortForwarding = true
 	torrentcliCfg.DisablePEX = false
 	torrentcliCfg.AcceptPeerConnections = true
 	torrentcliCfg.DropDuplicatePeerIds = true
@@ -175,29 +200,29 @@ func Start(config *Config) (int, error) {
 	if err != nil {
 		if workerPool != nil {
 			workerPool.Stop()
+			workerPool = nil
 		}
+		torrentcliCfg = nil
 		return 0, err
 	}
 
-	// Optimized DNS configuration
-	configureDNS()
-
-	// HTTP server configuration with optimized timeouts
+	// Bind the local HTTP stream before the DNS probe. The player opens
+	// http://127.0.0.1:<port>/..., and Start used to wait on DNS first.
 	mux := setupRoutes()
 	c := configureCORS()
 
-	listener, err := net.Listen("tcp", sanitizedConfig.Address)
+	listener, err := net.Listen("tcp4", sanitizedConfig.Address)
 	if err != nil {
 		cleanupTorrents()
 		if workerPool != nil {
 			workerPool.Stop()
+			workerPool = nil
 		}
 		return 0, err
 	}
 	addr := listener.Addr().(*net.TCPAddr)
 
-	// Optimized HTTP server
-	server := &http.Server{
+	httpServer = &http.Server{
 		Handler:           c.Handler(mux),
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      0,
@@ -206,18 +231,20 @@ func Start(config *Config) (int, error) {
 		MaxHeaderBytes:    1 << 20, // 1MB
 	}
 
-	// Graceful shutdown handling
-	setupGracefulShutdown(server)
+	setupGracefulShutdown(httpServer)
 
-	log.Printf("[INFO] Server listening on %s", addr.AddrPort())
+	listenPort = addr.Port
+	log.Printf("[INFO] Server listening on 127.0.0.1:%d", listenPort)
 
 	go func() {
-		if err := server.Serve(listener); err != nil && err != http.ErrServerClosed {
+		if err := httpServer.Serve(listener); err != nil && err != http.ErrServerClosed {
 			log.Printf("[ERROR] Server error: %s", err)
 		}
 	}()
 
-	return addr.Port, nil
+	go configureDNS()
+
+	return listenPort, nil
 }
 
 func setupRoutes() *http.ServeMux {
@@ -440,6 +467,39 @@ func safenDisplayPath(displayPath string) string {
 	return strings.ReplaceAll(displayPath, "/", " ")
 }
 
+func withDefaultTrackers(magnet string) string {
+	parsed, err := url.Parse(magnet)
+	if err != nil || parsed.Scheme != "magnet" {
+		return magnet
+	}
+	if len(parsed.Query()["tr"]) > 0 {
+		return magnet
+	}
+	var b strings.Builder
+	b.WriteString(magnet)
+	for _, tracker := range defaultTrackers {
+		b.WriteString("&tr=")
+		b.WriteString(url.QueryEscape(tracker))
+	}
+	return b.String()
+}
+
+func prioritizeFileStart(t *torrent.Torrent, file *torrent.File) {
+	if t == nil || file == nil || t.Info() == nil {
+		return
+	}
+	start := file.BeginPieceIndex()
+	end := file.EndPieceIndex()
+	// First pieces of the file, so the player can start before the rest arrives.
+	limit := start + 8
+	if limit > end {
+		limit = end
+	}
+	for i := start; i < limit; i++ {
+		t.Piece(i).SetPriority(torrent.PiecePriorityNow)
+	}
+}
+
 func appendFilePlaylist(scheme, host, infohash, name string) string {
 	var sb strings.Builder
 	sb.WriteString("#EXTINF:-1,")
@@ -630,7 +690,8 @@ func initMagnet(w http.ResponseWriter, magnet string, alldn, alltr, sources, web
 		sb.WriteString(url.QueryEscape(tr))
 	}
 
-	t, err := torrentCli.AddMagnet(sb.String())
+	magnetURI := withDefaultTrackers(sb.String())
+	t, err := torrentCli.AddMagnet(magnetURI)
 	if err != nil {
 		httpJSONError(w, "Torrent add error: "+err.Error(), http.StatusInternalServerError)
 		return nil
@@ -927,6 +988,7 @@ func streamTorrent(w http.ResponseWriter, r *http.Request) {
 	}
 
 	tFile.SetPriority(torrent.PiecePriorityHigh)
+	prioritizeFileStart(t, tFile)
 	fileReader := tFile.NewReader()
 	fileReader.SetContext(r.Context())
 	streamReader := configureStreamReader(fileReader, tFile.Length(), r.Header.Get("Range") != "")
@@ -1318,18 +1380,25 @@ func playTorrent(w http.ResponseWriter, r *http.Request) {
 	if t == nil {
 		return
 	}
+	if t.Info() == nil {
+		httpJSONError(w, "Torrent metadata is not available yet", http.StatusGatewayTimeout)
+		return
+	}
 
 	w.Header().Set("Content-Disposition", "attachment; filename=\""+t.InfoHash().String()+".m3u\"")
 	playList := "#EXTM3U\n"
 
-	httpScheme := "http"
-	if r.Header.Get("X-Forwarded-Proto") != "" {
-		httpScheme = r.Header.Get("X-Forwarded-Proto")
+	// Always advertise the loopback address the server actually bound.
+	// The iOS player must open this URL; r.Host can be "localhost", which
+	// may resolve to ::1 while the listener is IPv4-only.
+	streamHost := fmt.Sprintf("127.0.0.1:%d", listenPort)
+	if listenPort == 0 {
+		streamHost = r.Host
 	}
 
 	if !fOk {
 		for _, tFile := range t.Files() {
-			playList += appendFilePlaylist(httpScheme, r.Host, t.InfoHash().String(), tFile.DisplayPath())
+			playList += appendFilePlaylist("http", streamHost, t.InfoHash().String(), tFile.DisplayPath())
 		}
 	}
 
@@ -1338,7 +1407,7 @@ func playTorrent(w http.ResponseWriter, r *http.Request) {
 		if tFile == nil {
 			continue
 		}
-		playList += appendFilePlaylist(httpScheme, r.Host, t.InfoHash().String(), tFile.DisplayPath())
+		playList += appendFilePlaylist("http", streamHost, t.InfoHash().String(), tFile.DisplayPath())
 	}
 
 	w.Write([]byte(playList))

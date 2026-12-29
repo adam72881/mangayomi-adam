@@ -1,11 +1,16 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:mangayomi/utils/haptics.dart';
 import 'package:flutter/services.dart';
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:mangayomi/repositories/manga_repository.dart';
 import 'package:mangayomi/modules/reader_common/providers/chapter_display.dart';
 import 'package:mangayomi/modules/widgets/custom_extended_image_provider.dart';
 import 'package:mangayomi/modules/widgets/progress_center.dart';
 import 'package:mangayomi/utils/cached_network.dart';
+import 'package:mangayomi/utils/headers.dart';
 import 'package:mangayomi/utils/constant.dart';
 import 'package:marquee/marquee.dart';
 import 'package:mangayomi/models/chapter.dart';
@@ -99,7 +104,11 @@ class ChapterListTileWidget extends ConsumerWidget {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             if (chapter.thumbnailUrl != null)
-                              _thumbnailPreview(context, chapter.thumbnailUrl),
+                              _thumbnailPreview(
+                                context,
+                                chapter.thumbnailUrl,
+                                ref,
+                              ),
                             if (chapter.isBookmarked!)
                               Padding(
                                 padding: const EdgeInsetsDirectional.only(
@@ -132,6 +141,18 @@ class ChapterListTileWidget extends ConsumerWidget {
                                 : Expanded(child: _buildTitle(title, context)),
                           ],
                         ),
+                        if (_metadataLine(chapter).isNotEmpty)
+                          Text(
+                            _metadataLine(chapter),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: tokens.text.meta.copyWith(color: metaColor),
+                          ),
+                        if ((chapter.itemError ?? '').isNotEmpty)
+                          TextButton(
+                            onPressed: () => _handleInteraction(ref, context),
+                            child: const Text('Riprova'),
+                          ),
                         const SizedBox(height: 2),
                         DefaultTextStyle(
                           style: tokens.text.meta.copyWith(color: metaColor),
@@ -238,6 +259,14 @@ class ChapterListTileWidget extends ConsumerWidget {
       }
     } else {
       if (context != null) {
+        final kind = chapter.kind ?? '';
+        if (kind == 'folder' ||
+            kind == 'album' ||
+            kind == 'category' ||
+            kind == 'profile') {
+          unawaited(_openFolder(context));
+          return;
+        }
         chapter.pushToReaderView(context, ignoreIsRead: true);
       } else {
         selectionHaptic();
@@ -245,6 +274,47 @@ class ChapterListTileWidget extends ConsumerWidget {
         ref.read(isLongPressedStateProvider.notifier).update(!isLongPressed);
       }
     }
+  }
+
+  Future<void> _openFolder(BuildContext context) async {
+    final link = chapter.url?.trim() ?? '';
+    if (link.isEmpty) return;
+    final existing = mangaRepository.findByLinkAndItemType(
+      link,
+      manga.itemType,
+    );
+    final folder =
+        existing ??
+        Manga(
+          name: chapter.name,
+          link: link,
+          imageUrl: chapter.thumbnailUrl,
+          source: manga.source,
+          lang: manga.lang,
+          sourceId: manga.sourceId,
+          itemType: manga.itemType,
+          author: '',
+          artist: '',
+          genre: const [],
+          status: Status.unknown,
+          description: '',
+          favorite: false,
+        );
+    if (existing == null) {
+      await mangaRepository.save(folder);
+    }
+    if (!context.mounted || folder.id == null) return;
+    await context.push('/manga-reader/detail', extra: folder.id);
+  }
+
+  String _metadataLine(Chapter chapter) {
+    return [
+      if ((chapter.duration ?? '').isNotEmpty) chapter.duration,
+      if ((chapter.resolution ?? '').isNotEmpty) chapter.resolution,
+      if ((chapter.downloadSize ?? '').isNotEmpty) chapter.downloadSize,
+      if ((chapter.format ?? '').isNotEmpty) chapter.format,
+      if ((chapter.author ?? '').isNotEmpty) chapter.author,
+    ].whereType<String>().join(' · ');
   }
 
   Widget _buildTitle(String text, BuildContext context) {
@@ -283,13 +353,26 @@ class ChapterListTileWidget extends ConsumerWidget {
     );
   }
 
-  Widget _thumbnailPreview(BuildContext context, String? imageUrl) {
+  Widget _thumbnailPreview(
+    BuildContext context,
+    String? imageUrl,
+    WidgetRef ref,
+  ) {
     final imageProvider = CustomExtendedNetworkImageProvider(
       toImgUrl(imageUrl ?? ""),
     );
     // Decode the 50x65 preview at thumbnail resolution; the full-resolution
     // provider is only handed to the zoom dialog.
-    final thumbnailProvider = coverProvider(toImgUrl(imageUrl ?? ""));
+    final thumbnailProvider = coverProvider(
+      toImgUrl(imageUrl ?? ""),
+      headers: ref.watch(
+        headersProvider(
+          source: manga.source ?? '',
+          lang: manga.lang ?? '',
+          sourceId: manga.sourceId,
+        ),
+      ),
+    );
     return Padding(
       padding: const EdgeInsetsDirectional.only(
         end: ShioriSpace.s8,

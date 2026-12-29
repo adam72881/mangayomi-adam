@@ -1,0 +1,20 @@
+Mangayomi
+Copyright 2023 Moustapha Kodjo Amadou
+
+This product includes software developed for Mangayomi, licensed under the
+Apache License, Version 2.0.
+
+Cloudflare browser-check handling
+--------------------------------
+The automatic Cloudflare challenge handling in lib/services/http/m_client.dart
+is ported from Mangayomi F, changelog "Version 1.0.0-alpha.2" (2026-12-12):
+
+  https://github.com/mangayomi-forked/mangayomi-dev
+  apps/mangayomi-f/CHANGELOG.md
+  packages/mangayomi-core/lib/services/http/m_client.dart
+
+Copyright the Mangayomi F authors. Licensed under the Apache License,
+Version 2.0. The port detects a challenge from the challenge page itself,
+solves it in the in-app web view, retries the request once, reuses the saved
+cf_clearance cookie and matching user agent, and names the blocked source when
+the check cannot be solved.

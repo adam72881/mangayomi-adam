@@ -107,6 +107,27 @@ void main() {
       expect(request.headers[HttpHeaders.userAgentHeader], 'Matching browser');
     });
 
+    test('adds a saved clearance to a source that sends its own cookies', () {
+      final request = http.Request(
+        'GET',
+        Uri.parse('https://source.example/popular'),
+      )..headers[HttpHeaders.cookieHeader] = 'session=abc';
+
+      applyStoredRequestHeaders(
+        request,
+        cookieHeaders: const {
+          HttpHeaders.cookieHeader: 'cf_clearance=token; session=ignored',
+        },
+        userAgent: 'Matching browser',
+        useDefaultUserAgent: false,
+      );
+
+      expect(
+        request.headers[HttpHeaders.cookieHeader],
+        'session=abc; cf_clearance=token',
+      );
+    });
+
     test('treats a quoted whitespace value as empty', () {
       final request = http.Request(
         'GET',

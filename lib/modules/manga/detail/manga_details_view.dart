@@ -11,6 +11,8 @@ import 'package:mangayomi/repositories/category_repository.dart';
 import 'package:mangayomi/repositories/manga_repository.dart';
 import 'package:mangayomi/repositories/source_repository.dart';
 import 'package:mangayomi/services/get_detail.dart';
+import 'package:mangayomi/utils/utils.dart';
+import 'package:go_router/go_router.dart';
 import 'package:mangayomi/utils/constant.dart';
 import 'package:mangayomi/modules/manga/detail/manga_detail_view.dart';
 
@@ -191,11 +193,29 @@ class _MangaDetailsViewState extends ConsumerState<MangaDetailsView> {
                         size: iconSize,
                         color: tokens.color.fgMuted,
                       ),
-                      Text(
-                        (widget.manga.author?.isEmpty ?? false)
-                            ? l10n.unknown
-                            : widget.manga.author!,
-                        style: tokens.text.row.copyWith(color: tokens.color.fg),
+                      GestureDetector(
+                        onTap: () {
+                          final author = widget.manga.author?.trim() ?? '';
+                          if (author.isEmpty) return;
+                          final source = getSource(
+                            widget.manga.lang!,
+                            widget.manga.source!,
+                            widget.manga.sourceId,
+                          );
+                          if (source == null) return;
+                          context.push(
+                            '/mangaHomeGenre',
+                            extra: (source, author),
+                          );
+                        },
+                        child: Text(
+                          (widget.manga.author?.isEmpty ?? false)
+                              ? l10n.unknown
+                              : widget.manga.author!,
+                          style: tokens.text.row.copyWith(
+                            color: tokens.color.fg,
+                          ),
+                        ),
                       ),
                     ],
                   ),

@@ -207,6 +207,7 @@ class _MangaWebViewState extends ConsumerState<MangaWebView> {
             isInspectable: kDebugMode,
             useShouldOverrideUrlLoading: true,
             userAgent: ua,
+            allowsPictureInPictureMediaPlayback: false,
           ),
         ),
       );
@@ -462,6 +463,9 @@ class _MangaWebViewState extends ConsumerState<MangaWebView> {
                             }
                           },
                       initialUrlRequest: URLRequest(url: WebUri(widget.url)),
+                      initialSettings: InAppWebViewSettings(
+                        allowsPictureInPictureMediaPlayback: false,
+                      ),
                     ),
                   ),
                 ),
