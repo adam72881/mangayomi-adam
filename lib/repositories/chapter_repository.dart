@@ -133,6 +133,17 @@ class ChapterRepository {
         });
       });
 
+  /// Writes chapters and their manga links in one transaction.
+  Future<void> putAllAndSaveLinks(List<Chapter> chapters) =>
+      dbWriteQueue.run(() {
+        isar.writeTxnSync(() {
+          isar.chapters.putAllSync(chapters);
+          for (final chapter in chapters) {
+            chapter.manga.saveSync();
+          }
+        });
+      });
+
   Future<void> deleteAll(List<int> ids) =>
       dbWriteQueue.run(() => isar.writeTxn(() => isar.chapters.deleteAll(ids)));
 

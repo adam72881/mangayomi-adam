@@ -1,7 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:archive/archive_io.dart';
 import 'package:mangayomi/modules/more/data_and_storage/providers/backup.dart';
+import 'package:mangayomi/modules/more/data_and_storage/providers/backup_validate.dart';
 import 'package:mangayomi/providers/storage_provider.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:path/path.dart' as p;
@@ -10,11 +12,38 @@ part 'pre_import_backup.g.dart';
 
 Future<String> createLibrarySafetyBackup() async {
   final dir = await _snapshotDirectory();
-  return writeMangayomiBackupZip(
+  final path = await writeMangayomiBackupZip(
     list: const [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
     directory: dir.path,
     encrypt: false,
   );
+  await verifyLibrarySafetyBackup(path);
+  return path;
+}
+
+/// Throws if the safety copy is missing, empty, or not a readable backup.
+Future<void> verifyLibrarySafetyBackup(String path) async {
+  final file = File(path);
+  if (!await file.exists() || await file.length() == 0) {
+    throw const FileSystemException(
+      'La copia di sicurezza non è stata scritta',
+    );
+  }
+  final stream = InputFileStream(path);
+  try {
+    final archive = ZipDecoder().decodeStream(stream);
+    final jsonFile = archive.files.where((entry) => entry.isFile).firstOrNull;
+    if (jsonFile == null) {
+      throw const FormatException('La copia di sicurezza è vuota');
+    }
+    final decoded = jsonDecode(utf8.decode(jsonFile.content as List<int>));
+    if (decoded is! Map<String, dynamic>) {
+      throw const FormatException('La copia di sicurezza non è leggibile');
+    }
+    validateMangayomiBackup(decoded);
+  } finally {
+    stream.close();
+  }
 }
 
 class LibrarySafetySnapshot {

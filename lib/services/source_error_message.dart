@@ -26,16 +26,9 @@ SourceErrorMessage describeSourceError(Object error, {String? sourceName}) {
       detail: detail,
     );
   }
-  if (lower.contains('login_failed')) {
-    final credentialsRejected =
-        lower.contains('password') ||
-        lower.contains('credenzial') ||
-        lower.contains('invalid login') ||
-        lower.contains('incorrect');
+  if (RegExp(r'(^|[^a-z_])login_failed([^a-z_]|$)').hasMatch(lower)) {
     return SourceErrorMessage(
-      reason: credentialsRejected
-          ? 'Nome utente o password errati'
-          : '$subject: accesso non riuscito.',
+      reason: 'Nome utente o password errati',
       detail: detail,
     );
   }
@@ -71,7 +64,27 @@ SourceErrorMessage describeSourceError(Object error, {String? sourceName}) {
       detail: detail,
     );
   }
+  final readable = _readableExtensionMessage(detail);
+  if (readable.isNotEmpty) {
+    return SourceErrorMessage(reason: readable, detail: detail);
+  }
   return SourceErrorMessage(reason: '$subject failed.', detail: detail);
+}
+
+/// The text an extension threw, without the Dart `Exception:` prefix.
+String _readableExtensionMessage(String detail) {
+  var text = detail.trim();
+  const prefix = 'Exception:';
+  if (text.startsWith(prefix)) text = text.substring(prefix.length).trim();
+  // jsExtensionErrorMessage wraps the source text as
+  // `Extension "Name" failed while login(...): <reported>`.
+  if (text.startsWith('Extension "')) {
+    final split = text.lastIndexOf(': ');
+    if (split != -1) text = text.substring(split + 2).trim();
+  }
+  if (text.startsWith('Error:')) text = text.substring('Error:'.length).trim();
+  if (text.isEmpty) return '';
+  return text;
 }
 
 bool _isProgrammingError(String lower) {

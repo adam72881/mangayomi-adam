@@ -35,11 +35,8 @@ class _Paths extends PathProviderPlatform {
   Future<String?> getApplicationSupportPath() async => path;
 }
 
-MChapter _video(String id) => MChapter(
-  name: 'Video $id',
-  url: '/v/$id',
-  id: id,
-);
+MChapter _video(String id) =>
+    MChapter(name: 'Video $id', url: '/v/$id', id: id);
 
 void main() {
   late Directory directory;
@@ -185,71 +182,12 @@ void main() {
     expect(await loadingMore, isFalse);
     stored = await chapterRepository.getAllByMangaIds([1]);
     expect(stored.map((c) => c.url).toSet(), {'/v/1', '/v/2', '/v/3'});
+    final appended = stored.firstWhere((c) => c.url == '/v/3');
+    appended.manga.loadSync();
+    expect(appended.manga.value?.id, 1);
   });
 
-  test('refresh adds a new video without duplicating or clearing watched', () async {
-    db.writeTxnSync(() {
-      db.chapters.putSync(
-        Chapter(
-          id: 10,
-          mangaId: 1,
-          name: 'Video 1',
-          url: '/v/1',
-          extensionId: '1',
-          isRead: true,
-        )..manga.value = manga,
-      );
-    });
-    episodePageCursors[1] = (
-      page: 2,
-      cursor: null,
-      hasNext: false,
-      partial: false,
-      pagesDone: 2,
-      pagesTotal: 2,
-      failed: false,
-    );
-    episodePageRequest =
-        ({
-          required url,
-          required page,
-          cursor,
-          required source,
-          required proxyServer,
-          cancelToken,
-        }) async {
-          return MEpisodePage(
-            episodes: [_video('1'), _video('9')],
-            hasNextPage: true,
-            cursor: '2',
-          );
-        };
-
-    final container = ProviderContainer(
-      overrides: [
-        getDetailProvider.overrideWith(
-          (ref, args) async => MManga(name: 'Album', link: '/album'),
-        ),
-      ],
-    );
-    addTearDown(container.dispose);
-    await container.read(
-      updateMangaDetailProvider(
-        mangaId: 1,
-        isInit: false,
-        showToast: false,
-      ).future,
-    );
-
-    final stored = await chapterRepository.getAllByMangaIds([1]);
-    expect(stored.map((c) => c.url).toSet(), {'/v/1', '/v/9'});
-    final watched = stored.firstWhere((c) => c.url == '/v/1');
-    expect(watched.isRead, isTrue);
-    expect(episodePageCursors[1]?.page, 1);
-    expect(episodePageCursors[1]?.hasNext, isTrue);
-  });
-
-  test('leaving the page cancels a slow next page and writes nothing', () async {
+  test('a failed next page is reported and keeps the saved cursor', () async {
     episodePageCursors[1] = (
       page: 1,
       cursor: '2',
@@ -259,7 +197,6 @@ void main() {
       pagesTotal: 3,
       failed: false,
     );
-    final started = Completer<void>();
     episodePageRequest =
         ({
           required url,
@@ -269,26 +206,131 @@ void main() {
           required proxyServer,
           cancelToken,
         }) async {
-          started.complete();
-          final token = cancelToken ?? IsolateCancelToken();
-          while (!token.isCancelled) {
-            await Future<void>.delayed(const Duration(milliseconds: 10));
-          }
-          throw const IsolateCallCancelled();
+          throw Exception('LiveCamRips page failed');
         };
-
-    final loading = loadNextEpisodePage(
-      manga: manga,
-      source: source,
-      proxyServer: '',
+    await expectLater(
+      loadNextEpisodePage(manga: manga, source: source, proxyServer: ''),
+      throwsA(
+        isA<Exception>().having(
+          (error) => error.toString(),
+          'message',
+          contains('LiveCamRips page failed'),
+        ),
+      ),
     );
-    await started.future;
-    cancelEpisodePageLoad(1);
-    expect(await loading, isFalse);
-    expect(await chapterRepository.getAllByMangaIds([1]), isEmpty);
     expect(episodePageCursors[1]?.page, 1);
-    expect(episodePageLoads.containsKey(1), isFalse);
+    expect(episodePageCursors[1]?.hasNext, isTrue);
+    expect(episodePageCursors[1]?.failed, isTrue);
   });
+
+  test(
+    'refresh adds a new video without duplicating or clearing watched',
+    () async {
+      db.writeTxnSync(() {
+        db.chapters.putSync(
+          Chapter(
+            id: 10,
+            mangaId: 1,
+            name: 'Video 1',
+            url: '/v/1',
+            extensionId: '1',
+            isRead: true,
+          )..manga.value = manga,
+        );
+      });
+      episodePageCursors[1] = (
+        page: 2,
+        cursor: null,
+        hasNext: false,
+        partial: false,
+        pagesDone: 2,
+        pagesTotal: 2,
+        failed: false,
+      );
+      episodePageRequest =
+          ({
+            required url,
+            required page,
+            cursor,
+            required source,
+            required proxyServer,
+            cancelToken,
+          }) async {
+            return MEpisodePage(
+              episodes: [_video('1'), _video('9')],
+              hasNextPage: true,
+              cursor: '2',
+            );
+          };
+
+      final container = ProviderContainer(
+        overrides: [
+          getDetailProvider.overrideWith(
+            (ref, args) async => MManga(name: 'Album', link: '/album'),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      await container.read(
+        updateMangaDetailProvider(
+          mangaId: 1,
+          isInit: false,
+          showToast: false,
+        ).future,
+      );
+
+      final stored = await chapterRepository.getAllByMangaIds([1]);
+      expect(stored.map((c) => c.url).toSet(), {'/v/1', '/v/9'});
+      final watched = stored.firstWhere((c) => c.url == '/v/1');
+      expect(watched.isRead, isTrue);
+      expect(episodePageCursors[1]?.page, 1);
+      expect(episodePageCursors[1]?.hasNext, isTrue);
+    },
+  );
+
+  test(
+    'leaving the page cancels a slow next page and writes nothing',
+    () async {
+      episodePageCursors[1] = (
+        page: 1,
+        cursor: '2',
+        hasNext: true,
+        partial: true,
+        pagesDone: 1,
+        pagesTotal: 3,
+        failed: false,
+      );
+      final started = Completer<void>();
+      episodePageRequest =
+          ({
+            required url,
+            required page,
+            cursor,
+            required source,
+            required proxyServer,
+            cancelToken,
+          }) async {
+            started.complete();
+            final token = cancelToken ?? IsolateCancelToken();
+            while (!token.isCancelled) {
+              await Future<void>.delayed(const Duration(milliseconds: 10));
+            }
+            throw const IsolateCallCancelled();
+          };
+
+      final loading = loadNextEpisodePage(
+        manga: manga,
+        source: source,
+        proxyServer: '',
+      );
+      await started.future;
+      cancelEpisodePageLoad(1);
+      expect(await loading, isFalse);
+      expect(await chapterRepository.getAllByMangaIds([1]), isEmpty);
+      expect(episodePageCursors[1]?.page, 1);
+      expect(episodePageLoads.containsKey(1), isFalse);
+    },
+  );
 
   test('a second scroll tick does not start the same page twice', () async {
     episodePageCursors[1] = (

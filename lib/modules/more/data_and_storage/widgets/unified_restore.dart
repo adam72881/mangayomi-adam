@@ -149,12 +149,14 @@ Future<bool> performRestore(BuildContext context, WidgetRef ref) async {
           ),
         );
       } catch (e, s) {
-        safetyBackupPath = null;
         recordError(
           e,
           stack: s,
           source: "safety_backup",
           level: LogLevel.warning,
+        );
+        throw Exception(
+          'Impossibile creare la copia di sicurezza. Il ripristino è stato annullato. $e',
         );
       }
 
@@ -280,12 +282,14 @@ Future<bool> _performMangayomiRestore(
           ),
         );
       } catch (e, s) {
-        safetyBackupPath = null;
         recordError(
           e,
           stack: s,
           source: "safety_backup",
           level: LogLevel.warning,
+        );
+        throw Exception(
+          'Impossibile creare la copia di sicurezza. Il ripristino è stato annullato. $e',
         );
       }
 

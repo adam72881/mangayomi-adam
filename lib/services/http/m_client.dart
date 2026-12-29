@@ -323,9 +323,7 @@ class MCookieManager extends InterceptorContract {
     );
     final id = sourceId;
     if (id != null) {
-      final session =
-          sourceLoginStore.cachedSession(id) ??
-          await sourceLoginStore.readSession(id);
+      final session = await sourceLoginStore.readSession(id);
       if (session != null &&
           loginSessionAllowedForHost(
             request.url.host,
@@ -437,7 +435,9 @@ void applyStoredRequestHeaders(
   if (userAgent != null &&
       cookie.toLowerCase().contains('cf_clearance=') &&
       normalizeUserAgent(userAgent).isNotEmpty) {
-    request.headers[HttpHeaders.userAgentHeader] = normalizeUserAgent(userAgent);
+    request.headers[HttpHeaders.userAgentHeader] = normalizeUserAgent(
+      userAgent,
+    );
   }
 }
 

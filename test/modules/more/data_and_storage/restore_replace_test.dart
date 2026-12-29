@@ -31,8 +31,11 @@ import 'package:mangayomi/modules/more/data_and_storage/providers/backup.dart';
 import 'package:mangayomi/modules/more/data_and_storage/providers/proto/BackupManga.pb.dart';
 import 'package:mangayomi/modules/more/data_and_storage/providers/proto/BackupMihon.pb.dart';
 import 'package:mangayomi/modules/more/data_and_storage/providers/proto/BackupSource.pb.dart';
+import 'package:mangayomi/modules/more/data_and_storage/providers/backup_validate.dart';
+import 'package:mangayomi/modules/more/data_and_storage/providers/pre_import_backup.dart';
 import 'package:mangayomi/modules/more/data_and_storage/providers/restore.dart';
 import 'package:mangayomi/repositories/manga_repository.dart';
+import 'package:mangayomi/repositories/source_repository.dart';
 import 'package:mangayomi/router/router.dart';
 
 Manga _manga(String name) => Manga(
@@ -344,5 +347,111 @@ void main() {
 
     expect(error, isNotNull);
     expect(_library(), ['Old']);
+  });
+
+  testWidgets('replace leaves out categories the backup does not contain', (
+    tester,
+  ) async {
+    final (ctx, ref) = await _pumpShell(tester);
+    await tester.runAsync(() async {
+      await isar.writeTxn(() async {
+        await isar.sources.put(
+          Source(id: 1, name: 'Kept source', lang: 'en', isAdded: true),
+        );
+        await isar.settings.put(Settings()..themeIsDark = true);
+      });
+      final path = await writeMangayomiBackupZip(
+        list: const [1],
+        directory: directory.path,
+        encrypt: false,
+      );
+      await ref.read(
+        doRestoreProvider(path: path, context: ctx, merge: false).future,
+      );
+    });
+    expect(_library(), ['Old']);
+    expect(
+      sourceRepository.getAll().map((s) => s.name),
+      contains('Kept source'),
+    );
+    expect(isar.settings.where().findFirstSync()?.themeIsDark, true);
+  });
+
+  testWidgets('history for a title outside the library survives replace', (
+    tester,
+  ) async {
+    final (ctx, ref) = await _pumpShell(tester);
+    await tester.runAsync(() async {
+      await isar.writeTxn(() async {
+        final watched = _manga('Watched only')
+          ..id = 40
+          ..favorite = false;
+        await isar.mangas.put(watched);
+        final chapter = Chapter(
+          id: 41,
+          mangaId: 40,
+          name: 'Episode 1',
+          url: '/watched/1',
+        )..manga.value = watched;
+        await isar.chapters.put(chapter);
+        await chapter.manga.save();
+        final history = History(
+          id: 42,
+          mangaId: 40,
+          chapterId: 41,
+          itemType: ItemType.manga,
+          date: '2000',
+        )..chapter.value = chapter;
+        await isar.historys.put(history);
+        await history.chapter.save();
+      });
+      final path = await writeMangayomiBackupZip(
+        list: const [0, 2, 4],
+        directory: directory.path,
+        encrypt: false,
+      );
+      await isar.writeTxn(() async {
+        await isar.historys.clear();
+        await isar.chapters.clear();
+        await isar.mangas.clear();
+        await isar.mangas.put(_manga('Old'));
+      });
+      await ref.read(
+        doRestoreProvider(path: path, context: ctx, merge: false).future,
+      );
+    });
+    final restored = isar.mangas
+        .filter()
+        .nameEqualTo('Watched only')
+        .findFirstSync();
+    expect(restored, isNotNull);
+    expect(restored!.favorite, isFalse);
+    final history = isar.historys.where().findAllSync();
+    expect(history, hasLength(1));
+    expect(history.single.mangaId, restored.id);
+  });
+
+  test('an unreadable safety copy is rejected before restore', () async {
+    final missing = '${directory.path}/missing.backup';
+    await expectLater(
+      verifyLibrarySafetyBackup(missing),
+      throwsA(isA<FileSystemException>()),
+    );
+  });
+
+  test('backup validation rejects a bad version and a wrong count', () {
+    expect(
+      () => validateMangayomiBackup({'version': '99', 'manga': []}),
+      throwsFormatException,
+    );
+    expect(
+      () => validateMangayomiBackup({
+        'version': '2',
+        'included': [0],
+        'manga': [_manga('A').toJson()],
+        'counts': {'manga': 2},
+      }),
+      throwsFormatException,
+    );
   });
 }

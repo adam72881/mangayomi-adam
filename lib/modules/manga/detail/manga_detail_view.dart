@@ -342,8 +342,11 @@ class _MangaDetailViewState extends ConsumerState<MangaDetailView>
         source: source,
         proxyServer: ref.read(androidProxyServerStateProvider),
       );
-    } catch (_) {
+    } catch (error) {
       // The saved state keeps hasNext so the reader can retry this page.
+      if (mounted) {
+        botToast('Carica altri episodi: $error');
+      }
     }
     if (mounted) setState(() {});
   }

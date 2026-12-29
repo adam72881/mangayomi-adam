@@ -11,15 +11,14 @@ import 'package:mangayomi/services/photo_filter.dart';
 import 'package:mangayomi/utils/extensions/string_extensions.dart';
 
 /// One `getEpisodes` page. Tests replace this with a fake slow extension.
-typedef EpisodePageRequest =
-    Future<MEpisodePage?> Function({
-      required String url,
-      required int page,
-      String? cursor,
-      required Source source,
-      required String proxyServer,
-      IsolateCancelToken? cancelToken,
-    });
+typedef EpisodePageRequest = Future<MEpisodePage?> Function({
+  required String url,
+  required int page,
+  String? cursor,
+  required Source source,
+  required String proxyServer,
+  IsolateCancelToken? cancelToken,
+});
 
 Future<MEpisodePage?> defaultEpisodePageRequest({
   required String url,
@@ -216,7 +215,8 @@ Future<bool> loadNextEpisodePage({
     if (stored != null) {
       if (id.isNotEmpty && (stored.extensionId ?? '').isEmpty) {
         stored.extensionId = id;
-        await chapterRepository.putAll([stored]);
+        stored.manga.value = manga;
+        await chapterRepository.putAllAndSaveLinks([stored]);
       }
       continue;
     }
@@ -244,10 +244,7 @@ Future<bool> loadNextEpisodePage({
     );
   }
   if (added.isNotEmpty) {
-    await chapterRepository.putAll(added);
-    for (final chapter in added) {
-      await chapter.manga.save();
-    }
+    await chapterRepository.putAllAndSaveLinks(added);
   }
   await rememberEpisodePage(mangaId, (
     page: state.page + 1,

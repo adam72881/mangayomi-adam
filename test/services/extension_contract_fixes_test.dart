@@ -21,21 +21,18 @@ import 'package:mangayomi/services/user_verification.dart';
 
 void main() {
   test('listing cache key changes when the selected filter value changes', () {
-    SelectFilter filter(int state) => SelectFilter(
-      'genre',
-      'Genere',
-      state,
-      [
-        SelectFilterOption('Tutti', '', 'SelectOption'),
-        SelectFilterOption('Azione', 'action', 'SelectOption'),
-      ],
-      'SelectFilter',
-    );
+    SelectFilter filter(int state) => SelectFilter('genre', 'Genere', state, [
+      SelectFilterOption('Tutti', '', 'SelectOption'),
+      SelectFilterOption('Azione', 'action', 'SelectOption'),
+    ], 'SelectFilter');
     expect(
       listingFilterCacheKey([filter(0)]),
       isNot(listingFilterCacheKey([filter(1)])),
     );
-    expect(listingFilterCacheKey([filter(1)]), listingFilterCacheKey([filter(1)]));
+    expect(
+      listingFilterCacheKey([filter(1)]),
+      listingFilterCacheKey([filter(1)]),
+    );
   });
 
   test('login session stays on the source host and declared hosts', () {
@@ -126,9 +123,7 @@ void main() {
   });
 
   test('episode cursor survives a store reload', () async {
-    final file = File(
-      '${Directory.systemTemp.path}/episode-cursor-test.json',
-    );
+    final file = File('${Directory.systemTemp.path}/episode-cursor-test.json');
     if (await file.exists()) await file.delete();
     final store = EpisodePageStore(file: file);
     await store.put(
@@ -169,48 +164,42 @@ void main() {
     );
   });
 
-  test('saved select filters restore by option value after the order changes', () {
-    final saved = SelectFilter(
-      'type',
-      'Tipo',
-      1,
-      [
+  test(
+    'saved select filters restore by option value after the order changes',
+    () {
+      final saved = SelectFilter('type', 'Tipo', 1, [
         SelectFilterOption('Serie', 'tv', 'SelectOption'),
         SelectFilterOption('Film', 'movie', 'SelectOption'),
-      ],
-      'SelectFilter',
-    );
-    final fresh = SelectFilter(
-      'type',
-      'Tipo',
-      0,
-      [
+      ], 'SelectFilter');
+      final fresh = SelectFilter('type', 'Tipo', 0, [
         SelectFilterOption('Film', 'movie', 'SelectOption'),
         SelectFilterOption('Serie', 'tv', 'SelectOption'),
-      ],
-      'SelectFilter',
-    );
-    final restored = mergeSavedFilterList([fresh], [saved]);
-    expect((restored.single as SelectFilter).state, 0);
-  });
+      ], 'SelectFilter');
+      final restored = mergeSavedFilterList([fresh], [saved]);
+      expect((restored.single as SelectFilter).state, 0);
+    },
+  );
 
   test('login errors distinguish failure, expiry, and verification', () {
     expect(
       describeSourceError('LOGIN_FAILED', sourceName: 'Example').reason,
-      contains('accesso non riuscito'),
+      'Nome utente o password errati',
     );
     expect(
       describeSourceError(
-        'LOGIN_FAILED invalid password',
-        sourceName: 'Example',
+        'SimpCity: connessione non riuscita durante l’accesso.',
+        sourceName: 'SimpCity',
       ).reason,
-      'Nome utente o password errati',
+      contains('connessione non riuscita'),
     );
     expect(
       describeSourceError('NOT_LOGGED_IN', sourceName: 'Example').reason,
       contains('sessione scaduta'),
     );
-    expect(needsUserVerification('NEEDS_USER_VERIFICATION https://example.test/v'), isTrue);
+    expect(
+      needsUserVerification('NEEDS_USER_VERIFICATION https://example.test/v'),
+      isTrue,
+    );
     expect(
       verificationUrlFromError(
         'NEEDS_USER_VERIFICATION https://example.test/check',

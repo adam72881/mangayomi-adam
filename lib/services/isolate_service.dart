@@ -12,6 +12,7 @@ import 'package:mangayomi/repositories/db.dart';
 import 'package:mangayomi/models/source.dart';
 import 'package:mangayomi/providers/storage_provider.dart';
 import 'package:mangayomi/services/diagnostics/diagnosis_log.dart';
+import 'package:mangayomi/services/extension_cache.dart';
 import 'package:mangayomi/services/http/m_client.dart';
 import 'package:mangayomi/services/isolate_cancel.dart';
 import 'package:mangayomi/services/source_call_timeout.dart';
@@ -144,6 +145,11 @@ class GetIsolateService {
               final map = Map<String, dynamic>.from(message);
               if (map['cancel'] == true) {
                 cancelAllExtensionHttp();
+                return;
+              }
+              final invalidateSourceId = map['invalidateSourceId'];
+              if (invalidateSourceId is int) {
+                extensionCache.clear(invalidateSourceId);
                 return;
               }
               final responsePort = map['responsePort'] as SendPort?;
@@ -622,6 +628,19 @@ class GetIsolateService {
       final verified = await handler(sourceForLogin, error);
       if (!verified) rethrow;
       return await run();
+    }
+  }
+
+  /// Drops one source's extension cache on every worker, including a worker
+  /// that is busy. A restarted worker starts empty and reads the session
+  /// from storage on the next request.
+  void clearSourceCaches(int sourceId) {
+    extensionCache.clear(sourceId);
+    if (!_isRunning) return;
+    for (final worker in _workers) {
+      try {
+        worker.sendPort?.send({'invalidateSourceId': sourceId});
+      } catch (_) {}
     }
   }
 
