@@ -29,7 +29,7 @@ class JsHttpClient {
     // Reuse one client per distinct request options for this runtime's life.
     final clientCache = <String, InterceptedClient>{};
     InterceptedClient client(dynamic reqcopyWith) {
-      final map = (reqcopyWith as Map?)?.toMapStringDynamic;
+      final map = reqcopyWith is Map ? reqcopyWith.toMapStringDynamic : null;
       return clientCache.putIfAbsent(
         jsonEncode(map ?? const <String, dynamic>{}),
         // Linux source catalogue requests otherwise carry no browser identity.
@@ -43,22 +43,28 @@ class JsHttpClient {
     }
 
     runtime.onMessage('http_head', (dynamic args) async {
-      return await _toHttpResponse(client(args[1]), "HEAD", args, source);
+      final list = _argList(args);
+      return await _toHttpResponse(client(list[1]), "HEAD", list, source);
     });
     runtime.onMessage('http_get', (dynamic args) async {
-      return await _toHttpResponse(client(args[1]), "GET", args, source);
+      final list = _argList(args);
+      return await _toHttpResponse(client(list[1]), "GET", list, source);
     });
     runtime.onMessage('http_post', (dynamic args) async {
-      return await _toHttpResponse(client(args[1]), "POST", args, source);
+      final list = _argList(args);
+      return await _toHttpResponse(client(list[1]), "POST", list, source);
     });
     runtime.onMessage('http_put', (dynamic args) async {
-      return await _toHttpResponse(client(args[1]), "PUT", args, source);
+      final list = _argList(args);
+      return await _toHttpResponse(client(list[1]), "PUT", list, source);
     });
     runtime.onMessage('http_delete', (dynamic args) async {
-      return await _toHttpResponse(client(args[1]), "DELETE", args, source);
+      final list = _argList(args);
+      return await _toHttpResponse(client(list[1]), "DELETE", list, source);
     });
     runtime.onMessage('http_patch', (dynamic args) async {
-      return await _toHttpResponse(client(args[1]), "PATCH", args, source);
+      final list = _argList(args);
+      return await _toHttpResponse(client(list[1]), "PATCH", list, source);
     });
     runtime.onMessage('http_cancel', (dynamic args) {
       final id = args is List && args.isNotEmpty ? '${args[0]}' : '$args';
@@ -66,14 +72,15 @@ class JsHttpClient {
       return null;
     });
     runtime.onMessage('http_get_bytes', (dynamic args) async {
-      final url = args[2] as String;
+      final call = parseHttpBridgeCall('GET', _argList(args));
+      final url = call.url;
       final host = Uri.tryParse(url)?.host ?? '';
       await _enterHost(host);
       try {
-        final httpClient = client(args[1]);
-        final headers = (args[3] as Map?)?.toMapStringString;
-        final options = _optionsOf(args, 4);
-        final timeout = _timeoutOf(args, 4);
+        final httpClient = client(_argList(args)[1]);
+        final headers = call.headers;
+        final options = (retry: call.retry, requestId: call.requestId);
+        final timeout = call.timeout;
         var response = await _sendCancellable(
           source: source,
           method: 'GET',
@@ -218,21 +225,92 @@ void _leaveHost(String host) {
   }
 }
 
-Duration _timeoutOf(List args, int index) {
-  if (args.length <= index) return const Duration(seconds: 30);
-  final raw = args[index];
-  final fromOptions = readHttpCallOptions(
-    args.length > index + 1 ? args[index + 1] : null,
-  ).timeoutMs;
-  final ms = raw is num ? raw.toInt() : (fromOptions ?? 30000);
-  final clamped = ms < 1000 ? 1000 : (ms > 120000 ? 120000 : ms);
-  return Duration(milliseconds: clamped);
+List _argList(dynamic args) {
+  if (args is List) return args;
+  throw ArgumentError('HTTP bridge expected a list of arguments');
 }
 
-({bool? retry, String? requestId}) _optionsOf(List args, int timeoutIndex) {
-  final trailing = args.length > timeoutIndex + 1 ? args[timeoutIndex + 1] : null;
-  final parsed = readHttpCallOptions(trailing);
-  return (retry: parsed.retry, requestId: parsed.requestId);
+/// One decoded Client call.
+///
+/// GET, HEAD and get_bytes put the timeout at index 4. POST, PUT, PATCH and
+/// DELETE put the body at index 4 and the timeout at index 5. A 0.9.7 call
+/// stops after the headers, or after the body, and has no timeout slot.
+class HttpBridgeCall {
+  const HttpBridgeCall({
+    required this.url,
+    required this.headers,
+    required this.body,
+    required this.timeout,
+    required this.retry,
+    required this.requestId,
+  });
+
+  final String url;
+  final Map<String, String>? headers;
+  final Object? body;
+  final Duration timeout;
+  final bool? retry;
+  final String? requestId;
+}
+
+HttpBridgeCall parseHttpBridgeCall(String method, List args) {
+  final url = args.length > 2 ? '${args[2] ?? ''}' : '';
+  final headers = args.length > 3 && args[3] is Map
+      ? (args[3] as Map).toMapStringString
+      : null;
+  final hasBody = method != 'GET' && method != 'HEAD';
+  Object? body;
+  var timeoutIndex = hasBody ? 5 : 4;
+  if (hasBody && args.length > 4) {
+    final slot = args[4];
+    // A timeout that landed in the body slot is not a body. A map stays a
+    // body: 0.9.7 and current POST calls send form and JSON objects there.
+    if (slot is num) {
+      timeoutIndex = 4;
+    } else {
+      body = _bodyOf(slot);
+    }
+  }
+  final timeoutSlot = args.length > timeoutIndex ? args[timeoutIndex] : null;
+  final optionsSlot = args.length > timeoutIndex + 1
+      ? args[timeoutIndex + 1]
+      : null;
+  final timeoutOptions = readHttpCallOptions(
+    timeoutSlot is Map ? timeoutSlot : null,
+  );
+  final trailing = readHttpCallOptions(optionsSlot);
+  final timeoutMs =
+      _timeoutMsOf(timeoutSlot) ??
+      trailing.timeoutMs ??
+      timeoutOptions.timeoutMs ??
+      30000;
+  final clamped = timeoutMs < 1000
+      ? 1000
+      : (timeoutMs > 120000 ? 120000 : timeoutMs);
+  return HttpBridgeCall(
+    url: url,
+    headers: headers,
+    body: body,
+    timeout: Duration(milliseconds: clamped),
+    retry: trailing.retry ?? timeoutOptions.retry,
+    requestId: trailing.requestId ?? timeoutOptions.requestId,
+  );
+}
+
+int? _timeoutMsOf(Object? raw) {
+  if (raw is num) return raw.toInt();
+  if (raw is Map) return readHttpCallOptions(raw).timeoutMs;
+  return null;
+}
+
+Object? _bodyOf(Object? slot) {
+  if (slot == null) return null;
+  if (slot is String) return slot;
+  if (slot is List) {
+    return slot.map((item) => item is num ? item.toInt() : item).toList();
+  }
+  if (slot is Map) return slot.toMapStringDynamic;
+  return slot.toString();
 }
 
 Future<void> _waitRetryAfter(String? header) async {
@@ -246,7 +324,7 @@ Future<String> _toHttpResponse(
   List args,
   MSource? source,
 ) async {
-  final url = args[2] as String;
+  final url = parseHttpBridgeCall(method, args).url;
   final host = Uri.tryParse(url)?.host ?? '';
   await _enterHost(host);
   try {
@@ -266,14 +344,24 @@ Future<http.Response> _sendCancellable({
   required String? requestId,
   required Client fallback,
 }) async {
+  final payload = body is List
+      ? <int>[
+          for (final item in body)
+            if (item is num) item.toInt(),
+        ]
+      : body;
   if (requestId == null || requestId.isEmpty) {
     final future = switch (method) {
       'HEAD' => fallback.head(Uri.parse(url), headers: headers),
       'GET' => fallback.get(Uri.parse(url), headers: headers),
-      'POST' => fallback.post(Uri.parse(url), headers: headers, body: body),
-      'PUT' => fallback.put(Uri.parse(url), headers: headers, body: body),
-      'DELETE' => fallback.delete(Uri.parse(url), headers: headers, body: body),
-      _ => fallback.patch(Uri.parse(url), headers: headers, body: body),
+      'POST' => fallback.post(Uri.parse(url), headers: headers, body: payload),
+      'PUT' => fallback.put(Uri.parse(url), headers: headers, body: payload),
+      'DELETE' => fallback.delete(
+        Uri.parse(url),
+        headers: headers,
+        body: payload,
+      ),
+      _ => fallback.patch(Uri.parse(url), headers: headers, body: payload),
     };
     return future.timeout(timeout);
   }
@@ -283,12 +371,12 @@ Future<http.Response> _sendCancellable({
   try {
     final request = http.Request(method, Uri.parse(url));
     if (headers != null) request.headers.addAll(headers);
-    if (body is String) {
-      request.body = body;
-    } else if (body is List<int>) {
-      request.bodyBytes = body;
-    } else if (body is Map) {
-      request.body = json.encode(body);
+    if (payload is String) {
+      request.body = payload;
+    } else if (payload is List<int>) {
+      request.bodyBytes = payload;
+    } else if (payload is Map) {
+      request.body = json.encode(payload);
     }
     final intercepted = await MCookieManager(
       null,
@@ -304,7 +392,8 @@ Future<http.Response> _sendCancellable({
 }
 
 bool _isJsonBody(Map<String, String>? headers) {
-  final type = headers?[HttpHeaders.contentTypeHeader] ??
+  final type =
+      headers?[HttpHeaders.contentTypeHeader] ??
       headers?['Content-Type'] ??
       headers?['content-type'];
   return type?.contains('application/json') ?? false;
@@ -316,23 +405,12 @@ Future<String> _sendHttp(
   List args,
   MSource? source,
 ) async {
-  final url = args[2] as String;
-  final headers = (args[3] as Map?)?.toMapStringString;
-  // GET and HEAD put the timeout at index 4. Only methods with a body use
-  // index 4 as the body.
-  final hasBody = method != 'GET' && method != 'HEAD';
-  final body = hasBody && args.length >= 5
-      ? args[4] is List
-            ? args[4] as List
-            : args[4] is String
-            ? args[4] as String
-            : (args[4] as Map?)?.toMapStringDynamic
-      : null;
-
-  final timeoutIndex = method == 'GET' || method == 'HEAD' ? 4 : 5;
-  final timeout = _timeoutOf(args, timeoutIndex);
-  final options = _optionsOf(args, timeoutIndex);
-  final allowRetry = httpMethodMayRetry(method, retry: options.retry);
+  final call = parseHttpBridgeCall(method, args);
+  final url = call.url;
+  final headers = call.headers;
+  final body = call.body;
+  final timeout = call.timeout;
+  final allowRetry = httpMethodMayRetry(method, retry: call.retry);
 
   Future<http.Response> sendOnce() async {
     final payload = _isJsonBody(headers) && method != 'GET' && method != 'HEAD'
@@ -345,7 +423,7 @@ Future<String> _sendHttp(
       headers: headers,
       body: payload,
       timeout: timeout,
-      requestId: options.requestId,
+      requestId: call.requestId,
       fallback: client,
     );
   }

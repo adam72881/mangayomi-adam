@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -67,4 +68,31 @@ void main() {
     expect(find.byType(FloatingNavBar), findsOneWidget);
     expect(find.byType(NavigationBar), findsNothing);
   });
+
+  testWidgets(
+    'iOS bar keeps the 0.9.7 height and counts the home indicator once',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      tester.view.physicalSize = const Size(393 * 3, 852 * 3);
+      tester.view.devicePixelRatio = 3;
+      tester.view.padding = const FakeViewPadding(top: 59 * 3, bottom: 34 * 3);
+      tester.view.viewPadding = const FakeViewPadding(
+        top: 59 * 3,
+        bottom: 34 * 3,
+      );
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPadding);
+      addTearDown(tester.view.resetViewPadding);
+
+      await tester.pumpWidget(app(useFloatingNav: false));
+
+      final host = tester.getRect(find.byType(MainMobileBottomNavigation));
+      final label = tester.getRect(find.text('Browse'));
+      expect(host.height, 114);
+      expect(host.bottom - label.bottom, lessThan(60));
+      expect(label.bottom, lessThanOrEqualTo(host.bottom - 34));
+    },
+  );
 }

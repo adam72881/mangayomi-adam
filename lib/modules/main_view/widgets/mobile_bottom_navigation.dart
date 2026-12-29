@@ -60,26 +60,60 @@ class MainMobileBottomNavigation extends StatelessWidget {
       );
     }
 
+    final ios = Theme.of(context).platform == TargetPlatform.iOS;
+    // 0.9.7 left the height unset, which is the Material default of 80.
+    // Pinning it on iOS keeps a later theme from growing the bar.
+    const contentHeight = 80.0;
+    final bar = NavigationBarTheme(
+      data: NavigationBarThemeData(
+        labelTextStyle: WidgetStateProperty.resolveWith((states) {
+          final themed = Theme.of(context).navigationBarTheme.labelTextStyle
+              ?.resolve(states);
+          final base =
+              themed ??
+              Theme.of(context).textTheme.labelMedium ??
+              const TextStyle();
+          return base.copyWith(overflow: TextOverflow.ellipsis);
+        }),
+        indicatorShape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(ShioriShape.sheet),
+        ),
+      ),
+      child: NavigationBar(
+        height: ios ? contentHeight : null,
+        animationDuration: ShioriMotion.exitSlow,
+        selectedIndex: currentIndex,
+        labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+        destinations: buildNavigationWidgetsMobile(ref, dest, context),
+        onDestinationSelected: (newIndex) {
+          onDestinationSelected(dest[newIndex]);
+        },
+      ),
+    );
+
+    if (!ios) {
+      return SizedBox(width: context.width(1), height: height, child: bar);
+    }
+
+    // NavigationBar already pads for the home indicator. Strip that inset
+    // before the bar sees it, then add the same inset once underneath, so
+    // the indicator is never counted twice.
+    final inset = MediaQuery.paddingOf(context).bottom;
+    final background =
+        Theme.of(context).navigationBarTheme.backgroundColor ??
+        Theme.of(context).colorScheme.surfaceContainer;
     return SizedBox(
       width: context.width(1),
-      height: height,
-      child: NavigationBarTheme(
-        data: NavigationBarThemeData(
-          labelTextStyle: const WidgetStatePropertyAll(
-            TextStyle(overflow: TextOverflow.ellipsis),
+      height: height ?? contentHeight + inset,
+      child: ColoredBox(
+        color: background,
+        child: Padding(
+          padding: EdgeInsets.only(bottom: inset),
+          child: MediaQuery.removePadding(
+            context: context,
+            removeBottom: true,
+            child: bar,
           ),
-          indicatorShape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(ShioriShape.sheet),
-          ),
-        ),
-        child: NavigationBar(
-          animationDuration: ShioriMotion.exitSlow,
-          selectedIndex: currentIndex,
-          labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-          destinations: buildNavigationWidgetsMobile(ref, dest, context),
-          onDestinationSelected: (newIndex) {
-            onDestinationSelected(dest[newIndex]);
-          },
         ),
       ),
     );

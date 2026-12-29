@@ -14,6 +14,12 @@ SourceErrorMessage describeSourceError(Object error, {String? sourceName}) {
       ? 'This source'
       : sourceName!.trim();
 
+  if (_isProgrammingError(lower)) {
+    return SourceErrorMessage(
+      reason: '$subject: errore interno dell\'app.',
+      detail: detail,
+    );
+  }
   if (lower.contains('needs_user_verification')) {
     return SourceErrorMessage(
       reason: '$subject: verifica richiesta dal sito',
@@ -59,6 +65,14 @@ SourceErrorMessage describeSourceError(Object error, {String? sourceName}) {
     );
   }
   return SourceErrorMessage(reason: '$subject failed.', detail: detail);
+}
+
+bool _isProgrammingError(String lower) {
+  return lower.contains('is not a subtype of type') ||
+      lower.contains('typeerror') ||
+      lower.contains('casterror') ||
+      lower.contains('nosuchmethoderror') ||
+      (lower.contains('type ') && lower.contains(' is not a subtype'));
 }
 
 bool isExpiredVideoFailure(String error) {
