@@ -203,6 +203,11 @@ class MTorrentServer {
           });
         }
         _setBtServerPort(port);
+        if (!await check()) {
+          throw StateError(
+            'Torrent server started on port $port but is not reachable at $_baseUrl',
+          );
+        }
       }
       url = isFilePath ? archivePath! : url!;
       bool isMagnet = url.startsWith("magnet:?");

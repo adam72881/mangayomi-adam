@@ -1,0 +1,103 @@
+name: Unsigned iOS IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - cursor/ios-torrent-sideload-f326
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ios-unsigned-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-unsigned-ipa:
+    name: Build unsigned IPA
+    runs-on: macos-26
+    env:
+      # Same pin as the upstream release job: newer Rust has crashed the
+      # Xcode 26 linker on this project.
+      CARGOKIT_TOOLCHAIN: "1.99.1"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2.23.0
+        with:
+          channel: stable
+          architecture: x64
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.CARGOKIT_TOOLCHAIN }}
+          targets: aarch64-apple-ios
+
+      - name: Setup Rust cache
+        uses: Swatinem/rust-cache@v2.9.3
+        with:
+          workspaces: rust
+          cache-on-failure: true
+
+      - name: Setup Go
+        run: |
+          GO_VERSION=1.25.5
+          ARCH=$(uname -m)
+          if [ "$ARCH" = "arm64" ]; then GOARCH=arm64; else GOARCH=amd64; fi
+          curl -fsSL -o /tmp/go.tgz "https://go.dev/dl/go${GO_VERSION}.darwin-${GOARCH}.tar.gz"
+          sudo rm -rf /usr/local/go
+          sudo tar -C /usr/local -xzf /tmp/go.tgz
+          echo "/usr/local/go/bin" >> "$GITHUB_PATH"
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: Rebuild iOS torrent framework
+        run: |
+          export PATH="/usr/local/go/bin:$(go env GOPATH)/bin:$PATH"
+          go version
+          go install golang.org/x/mobile/cmd/gomobile@latest
+          go install golang.org/x/mobile/cmd/gobind@latest
+          gomobile init
+          cd go
+          gomobile bind -v -tags mobile -target=ios -ldflags="-s -w -checklinkname=0" -trimpath \
+            -o "$RUNNER_TEMP/Libmtorrentserver.xcframework" ./binding/mobile
+          rm -rf ../ios/Frameworks/Libmtorrentserver.xcframework
+          mv "$RUNNER_TEMP/Libmtorrentserver.xcframework" ../ios/Frameworks/Libmtorrentserver.xcframework
+          test -f ../ios/Frameworks/Libmtorrentserver.xcframework/ios-arm64/Libmtorrentserver.framework/Libmtorrentserver
+
+      - name: Flutter pub get
+        run: flutter pub get
+
+      - name: Build unsigned iOS app
+        run: flutter build ios --release --no-codesign
+
+      - name: Package unsigned IPA
+        run: |
+          APP="build/ios/iphoneos/Runner.app"
+          test -d "$APP"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist" | tee /tmp/bundle-id.txt
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$APP/Info.plist" | tee /tmp/display-name.txt
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Info.plist" | tee /tmp/short-version.txt
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Info.plist" | tee /tmp/build-version.txt
+          grep -qx 'com.kodjodevf.mangayomi' /tmp/bundle-id.txt
+          grep -qx 'Mangayomi' /tmp/display-name.txt
+          mkdir -p build/ios/iphoneos/Payload
+          rm -rf build/ios/iphoneos/Payload/Runner.app
+          mv "$APP" build/ios/iphoneos/Payload/Runner.app
+          (cd build/ios/iphoneos && zip -r Mangayomi-adam-unsigned.ipa Payload)
+          test -f build/ios/iphoneos/Mangayomi-adam-unsigned.ipa
+          ls -lh build/ios/iphoneos/Mangayomi-adam-unsigned.ipa
+
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v4.6.2
+        with:
+          name: Mangayomi-adam-unsigned-ipa
+          path: build/ios/iphoneos/Mangayomi-adam-unsigned.ipa
+          if-no-files-found: error

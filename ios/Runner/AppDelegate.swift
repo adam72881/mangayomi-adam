@@ -48,12 +48,26 @@ import UniformTypeIdentifiers
       case "start":
         let args = call.arguments as? Dictionary<String, Any>
         let config = args?["config"] as? String
-        var error: NSError?
-        let mPort = UnsafeMutablePointer<Int>.allocate(capacity: MemoryLayout<Int>.stride)
-        if LibmtorrentserverStart(config, mPort, &error) {
-          result(mPort.pointee)
-        } else {
-          result(FlutterError(code: "ERROR", message: error.debugDescription, details: nil))
+        // Starting the Go torrent client binds peer sockets and can wait on
+        // the local-network permission prompt. That prompt needs the main
+        // thread, so the start itself must not run there.
+        DispatchQueue.global(qos: .userInitiated).async {
+          var error: NSError?
+          let mPort = UnsafeMutablePointer<Int>.allocate(capacity: 1)
+          mPort.initialize(to: 0)
+          defer {
+            mPort.deinitialize(count: 1)
+            mPort.deallocate()
+          }
+          let started = LibmtorrentserverStart(config, mPort, &error)
+          let port = Int(mPort.pointee)
+          DispatchQueue.main.async {
+            if started {
+              result(port)
+            } else {
+              result(FlutterError(code: "ERROR", message: error?.localizedDescription ?? "Torrent server failed to start", details: nil))
+            }
+          }
         }
       default:
         result(FlutterMethodNotImplemented)

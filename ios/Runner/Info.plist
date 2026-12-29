@@ -5,11 +5,30 @@
 	<key>NSCameraUsageDescription</key>
 	<string>Scans the QR code another of your devices shows, to sync with it.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Finds your other devices on this network so they can sync with each other.</string>
+	<string>Uses the local network to sync with your other devices and to stream torrents from the built-in player on this iPhone.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsArbitraryLoads</key>
 		<true/>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+		<key>NSExceptionDomains</key>
+		<dict>
+			<key>127.0.0.1</key>
+			<dict>
+				<key>NSExceptionAllowsInsecureHTTPLoads</key>
+				<true/>
+				<key>NSIncludesSubdomains</key>
+				<false/>
+			</dict>
+			<key>localhost</key>
+			<dict>
+				<key>NSExceptionAllowsInsecureHTTPLoads</key>
+				<true/>
+				<key>NSIncludesSubdomains</key>
+				<false/>
+			</dict>
+		</dict>
 	</dict>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Mangayomi needs access to your photo library to save and restore backups.</string>

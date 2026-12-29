@@ -15,6 +15,9 @@ analyzer:
     # dependencies that aren't resolved in the app's analysis context, so it
     # reports false errors. It's build-time only, not app code.
     - rust_builder/**
+    # Vendored copies of the locked git dependencies. They are separate
+    # packages; analysing their examples reports errors that are not app code.
+    - third_party/**
     # Shiori and its catalogue are their own packages, analysed (and tested)
     # from their own directories.
     - packages/**
