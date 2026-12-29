@@ -21,9 +21,9 @@ class SourcePreferenceWidget extends StatefulWidget {
 }
 
 class _SourcePreferenceWidgetState extends State<SourcePreferenceWidget> {
-  void _save(SourcePreference preference, VoidCallback change) {
+  Future<void> _save(SourcePreference preference, VoidCallback change) async {
     setState(change);
-    setPreferenceSetting(preference, widget.source);
+    await setPreferenceSetting(preference, widget.source);
   }
 
   Widget _row(SourcePreference preference) {

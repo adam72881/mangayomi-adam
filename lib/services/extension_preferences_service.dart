@@ -10,22 +10,25 @@ import 'package:mangayomi/services/get_source_preference.dart';
 
 import 'package:mangayomi/eval/aidoku/aidoku_ext_dart.dart' as aidoku;
 
-void setPreferenceSetting(SourcePreference sourcePreference, Source source) {
+final _preferenceLoads = <int>{};
+
+Future<void> setPreferenceSetting(
+  SourcePreference sourcePreference,
+  Source source,
+) async {
   final sourcePref = sourcePreferenceRepository.findByKey(
     source.id,
     sourcePreference.key,
   );
-  unawaited(
-    sourcePreferenceRepository
-        .save(sourcePreference, source, sourcePref)
-        .catchError((error) {
-          recordDiagnosis(
-            kind: 'preference',
-            sourceName: source.name,
-            message: error.toString(),
-          );
-        }),
-  );
+  try {
+    await sourcePreferenceRepository.save(sourcePreference, source, sourcePref);
+  } catch (error) {
+    recordDiagnosis(
+      kind: 'preference',
+      sourceName: source.name,
+      message: error.toString(),
+    );
+  }
 
   if ((source.sourceCodeLanguage == SourceCodeLanguage.aidoku ||
           source.sourceCodeLanguage == SourceCodeLanguage.lnreader) &&
@@ -106,11 +109,18 @@ SourcePreference getSourcePreferenceEntry(
     final withCode = (source?.sourceCode?.isNotEmpty ?? false)
         ? source!
         : sourceRepository.getById(sourceId)!;
-    sourcePreference = getSourcePreference(source: withCode).firstWhere(
-      (element) => element.key == key,
-      orElse: () => throw "Error when getting source preference",
-    );
-    setPreferenceSetting(sourcePreference, withCode);
+    if (!_preferenceLoads.add(sourceId)) {
+      throw 'Preference "$key" was read while settings were still loading';
+    }
+    try {
+      sourcePreference = getSourcePreference(source: withCode).firstWhere(
+        (element) => element.key == key,
+        orElse: () => throw "Error when getting source preference",
+      );
+      unawaited(setPreferenceSetting(sourcePreference, withCode));
+    } finally {
+      _preferenceLoads.remove(sourceId);
+    }
   }
 
   return sourcePreference;
@@ -131,14 +141,19 @@ String getSourcePreferenceStringValue(
   return sourcePreferenceStringValue.value ?? "";
 }
 
-void setSourcePreferenceStringValue(int sourceId, String key, String value) {
+Future<void> setSourcePreferenceStringValue(
+  int sourceId,
+  String key,
+  String value,
+) async {
   final sourcePref = sourcePreferenceRepository.findStringValueByKey(
     sourceId,
     key,
   );
-  unawaited(
-    sourcePreferenceRepository
-        .saveStringValue(sourceId, key, value, sourcePref)
-        .catchError((_) {}),
+  await sourcePreferenceRepository.saveStringValue(
+    sourceId,
+    key,
+    value,
+    sourcePref,
   );
 }

@@ -6,6 +6,7 @@ import 'package:mangayomi/modules/reader_common/providers/chapter_display.dart';
 import 'package:mangayomi/modules/widgets/custom_extended_image_provider.dart';
 import 'package:mangayomi/modules/widgets/progress_center.dart';
 import 'package:mangayomi/utils/cached_network.dart';
+import 'package:mangayomi/utils/headers.dart';
 import 'package:mangayomi/utils/constant.dart';
 import 'package:marquee/marquee.dart';
 import 'package:mangayomi/models/chapter.dart';
@@ -99,7 +100,11 @@ class ChapterListTileWidget extends ConsumerWidget {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             if (chapter.thumbnailUrl != null)
-                              _thumbnailPreview(context, chapter.thumbnailUrl),
+                              _thumbnailPreview(
+                                context,
+                                chapter.thumbnailUrl,
+                                ref,
+                              ),
                             if (chapter.isBookmarked!)
                               Padding(
                                 padding: const EdgeInsetsDirectional.only(
@@ -283,13 +288,26 @@ class ChapterListTileWidget extends ConsumerWidget {
     );
   }
 
-  Widget _thumbnailPreview(BuildContext context, String? imageUrl) {
+  Widget _thumbnailPreview(
+    BuildContext context,
+    String? imageUrl,
+    WidgetRef ref,
+  ) {
     final imageProvider = CustomExtendedNetworkImageProvider(
       toImgUrl(imageUrl ?? ""),
     );
     // Decode the 50x65 preview at thumbnail resolution; the full-resolution
     // provider is only handed to the zoom dialog.
-    final thumbnailProvider = coverProvider(toImgUrl(imageUrl ?? ""));
+    final thumbnailProvider = coverProvider(
+      toImgUrl(imageUrl ?? ""),
+      headers: ref.watch(
+        headersProvider(
+          source: manga.source ?? '',
+          lang: manga.lang ?? '',
+          sourceId: manga.sourceId,
+        ),
+      ),
+    );
     return Padding(
       padding: const EdgeInsetsDirectional.only(
         end: ShioriSpace.s8,

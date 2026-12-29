@@ -51,6 +51,14 @@ void main() {
       expect(received, '$method hello');
     });
 
+    test('$name sends an already serialized JSON string unchanged', () async {
+      await call(
+        '$name("$url", {"Content-Type": "application/json"}, '
+        "'{\"action\":\"favorite\"}')",
+      );
+      expect(received, '$method {"action":"favorite"}');
+    });
+
     test('$name sends a $method with a JSON body', () async {
       await call(
         '$name("$url", {"Content-Type": "application/json"}, '
@@ -59,4 +67,34 @@ void main() {
       expect(received, '$method {"action":"favorite"}');
     });
   }
+
+  test('a successful response is returned without waiting to retry', () async {
+    final started = DateTime.now();
+    await call('get("$url", {})');
+    expect(DateTime.now().difference(started).inMilliseconds, lessThan(1000));
+    expect(received, 'GET');
+  });
+
+  test('429 waits for Retry-After and then retries once', () async {
+    var hits = 0;
+    await server.close(force: true);
+    server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    url = 'http://${server.address.address}:${server.port}/';
+    server.listen((request) async {
+      hits++;
+      if (hits == 1) {
+        request.response.statusCode = 429;
+        request.response.headers.set('retry-after', '1');
+      }
+      await request.response.close();
+    });
+    final started = DateTime.now();
+    await call('get("$url", {})');
+    expect(hits, 2);
+    expect(
+      DateTime.now().difference(started).inMilliseconds,
+      greaterThanOrEqualTo(900),
+    );
+  });
 }

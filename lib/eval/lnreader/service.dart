@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter_qjs/flutter_qjs.dart';
+import 'package:mangayomi/eval/javascript/js_polyfills.dart';
 import 'package:mangayomi/eval/lnreader/http.dart';
 import 'package:mangayomi/eval/lnreader/m_plugin.dart';
 import 'package:mangayomi/eval/model/filter.dart';
@@ -26,6 +27,7 @@ JavascriptRuntime getJavascriptRuntime({
   JavascriptRuntime runtime;
   runtime = QuickJsRuntime2(stackSize: 1024 * 1024 * 4);
   runtime.enableHandlePromises();
+  installJsPolyfills(runtime);
   return runtime;
 }
 

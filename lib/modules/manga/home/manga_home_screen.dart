@@ -558,9 +558,9 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
                       selected: _selectedIndex == index,
                       text: _types(context)[index].title,
                       onPressed: () async {
-                        if (filters.isEmpty) {
-                          filters = filterList;
-                        }
+                        // Reload when the sheet opens so a source can refresh
+                        // categories without the reader pressing Reset.
+                        filters = getFilterList(source: source);
                         if (index == 2) {
                           final result = await showShioriSheet<String>(
                             context,

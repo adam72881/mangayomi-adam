@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter_qjs/flutter_qjs.dart';
 import 'package:mangayomi/eval/javascript/dom_selector.dart';
 import 'package:mangayomi/eval/javascript/js_errors.dart';
+import 'package:mangayomi/eval/javascript/js_polyfills.dart';
 import 'package:mangayomi/services/diagnostics/diagnosis_log.dart';
 import 'package:mangayomi/eval/http_response_extensions.dart';
 import 'package:mangayomi/eval/javascript/extractors.dart';
@@ -37,6 +38,8 @@ class JsExtensionService implements ExtensionService {
     JsUtils(runtime).init();
     JsVideosExtractors(runtime).init();
     JsPreferences(runtime, source).init();
+    // After Client and Document exist: fetch uses Client, DOMParser uses Document.
+    installJsPolyfills(runtime);
     final sourceJson = jsonEncode(source.toMSource().toJson());
 
     runtime.evaluate('''
@@ -115,6 +118,8 @@ var extention = new DefaultExtension();
   void dispose() {
     if (!_isInitialized) return;
     _jsDomSelector.dispose();
+    disposeJsPolyfills(runtime);
+    runtime.dispose();
     _isInitialized = false;
   }
 
