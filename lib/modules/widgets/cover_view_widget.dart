@@ -123,6 +123,16 @@ class _CoverViewWidgetState extends State<CoverViewWidget> {
   }
 
   @override
+  void didUpdateWidget(CoverViewWidget oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.coverUrl != widget.coverUrl ||
+        oldWidget.coverEntryLink != widget.coverEntryLink ||
+        oldWidget.image != widget.image) {
+      _replacementCover = null;
+    }
+  }
+
+  @override
   void dispose() {
     FocusManager.instance.removeHighlightModeListener(_onHighlightModeChanged);
     super.dispose();

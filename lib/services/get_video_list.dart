@@ -134,12 +134,19 @@ Future<(List<Video>, bool, List<String>, Directory?)> getVideoList(
     // host's Cloudflare challenge.
     final cloudflareAlerts = CloudflareAlertScope();
     final videos = await cloudflareAlerts.run(() async {
-      final list = await getIsolateService.get<List<Video>>(
-        url: episode.url!,
-        source: source,
-        serviceType: 'getVideoList',
-        proxyServer: proxyServer,
-      );
+      List<Video> list;
+      try {
+        list = await getIsolateService.get<List<Video>>(
+          url: episode.url!,
+          source: source,
+          serviceType: 'getVideoList',
+          proxyServer: proxyServer,
+        );
+      } catch (_) {
+        // A torrent source whose list call fails can still play the episode URL.
+        if (!sourceIsTorrent) rethrow;
+        list = [Video(episode.url!, episode.name!, episode.url!)];
+      }
       final videos = <Video>[];
       final qualityCounts = <String, int>{};
       for (final video in list) {

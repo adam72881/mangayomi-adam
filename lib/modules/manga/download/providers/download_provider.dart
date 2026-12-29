@@ -467,7 +467,7 @@ Future<void> downloadChapter(
             headers.addAll(cookie);
             headers[HttpHeaders.userAgentHeader] = userAgent;
           }
-          Map<String, String> pageHeaders = headers;
+          final pageHeaders = Map<String, String>.from(headers);
           pageHeaders.addAll(page.headers ?? {});
           if (itemType == ItemType.manga) {
             pageHeaders.addAll(

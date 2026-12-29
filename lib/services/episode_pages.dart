@@ -53,6 +53,11 @@ Future<void> rememberEpisodePage(
   );
 }
 
+/// A refresh may save page 1 only when nothing further is already stored.
+bool episodeCursorMayResetToFirstPage(int? savedPage) {
+  return savedPage == null || savedPage <= 1;
+}
+
 /// Restores a cursor saved before the app was closed.
 Future<void> restoreEpisodePage(int mangaId) async {
   if (episodePageCursors.containsKey(mangaId)) return;
@@ -86,12 +91,12 @@ Future<bool> loadNextEpisodePage({
   final MEpisodePage? next;
   try {
     next = await getIsolateService.get<MEpisodePage?>(
-    url: manga.link!,
-    page: state.page + 1,
-    query: state.cursor,
-    source: source,
-    serviceType: 'getEpisodes',
-    proxyServer: proxyServer,
+      url: manga.link!,
+      page: state.page + 1,
+      query: state.cursor,
+      source: source,
+      serviceType: 'getEpisodes',
+      proxyServer: proxyServer,
     );
   } catch (_) {
     await rememberEpisodePage(mangaId, (

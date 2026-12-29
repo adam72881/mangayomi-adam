@@ -76,15 +76,21 @@ Future<dynamic> updateMangaDetail(
     }
     if (firstEpisodePage != null) {
       getManga.chapters = firstEpisodePage.episodes;
-      await rememberEpisodePage(mangaId, (
-        page: 1,
-        cursor: firstEpisodePage.cursor,
-        hasNext: firstEpisodePage.hasNextPage,
-        partial: firstEpisodePage.partial,
-        pagesDone: firstEpisodePage.pagesDone,
-        pagesTotal: firstEpisodePage.pagesTotal,
-        failed: false,
-      ));
+      await restoreEpisodePage(mangaId);
+      final savedPage = episodePageCursors[mangaId]?.page;
+      // Opening the entry fetches page 1 again. A cursor already past that
+      // page stays, otherwise the next scroll would start over.
+      if (episodeCursorMayResetToFirstPage(savedPage)) {
+        await rememberEpisodePage(mangaId, (
+          page: 1,
+          cursor: firstEpisodePage.cursor,
+          hasNext: firstEpisodePage.hasNextPage,
+          partial: firstEpisodePage.partial,
+          pagesDone: firstEpisodePage.pagesDone,
+          pagesTotal: firstEpisodePage.pagesTotal,
+          failed: false,
+        ));
+      }
     }
 
     final genre =

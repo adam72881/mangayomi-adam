@@ -74,7 +74,13 @@ class _LibraryGridViewWidgetState extends State<LibraryGridViewWidget> {
                       text: entry.name!,
                       isComfortableGrid: widget.isComfortableGrid,
                     ),
-                    image: resolveCoverImage(entry, ref),
+                    image: entry.customCoverImage != null
+                        ? resolveCoverImage(entry, ref)
+                        : null,
+                    coverUrl: libraryCoverUrl(entry),
+                    coverSource: libraryCoverSource(entry),
+                    coverEntryLink: entry.link,
+                    coverHeaders: libraryCoverHeaders(entry, ref),
                     onTap: () => onTapEntry(
                       isLongPressed: ref.read(isLongPressedStateProvider),
                       ref: ref,

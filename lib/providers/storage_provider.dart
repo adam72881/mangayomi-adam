@@ -33,6 +33,9 @@ String? linuxDocumentsFallbackPath(Map<String, String> environment) {
   return home == null || home.isEmpty ? null : home;
 }
 
+/// Cover images live here. Reader pages use `cacheimagemanga`.
+const coverCacheFolderName = 'cacheimagecover';
+
 class StorageProvider {
   static final StorageProvider _instance = StorageProvider._internal();
   StorageProvider._internal();
@@ -126,7 +129,7 @@ class StorageProvider {
   Future<Directory> getCacheDirectory(String? imageCacheFolderName) async {
     final cacheImagesDirectory = path.join(
       (await getApplicationCacheDirectory()).path,
-      imageCacheFolderName ?? 'cacheimagecover',
+      imageCacheFolderName ?? coverCacheFolderName,
     );
     return Directory(cacheImagesDirectory);
   }

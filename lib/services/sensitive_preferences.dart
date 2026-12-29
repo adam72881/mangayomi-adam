@@ -1,7 +1,7 @@
 import 'package:mangayomi/eval/model/source_preference.dart';
 
 final _sensitiveKey = RegExp(
-  r'password|token|secret|cookie|session|auth',
+  r'password|token|secret|cookie|session|auth|api[_-]?key',
   caseSensitive: false,
 );
 
@@ -12,7 +12,8 @@ bool preferenceIsSensitive(SourcePreference preference) {
   if (_sensitiveKey.hasMatch(key)) return true;
   final edit = preference.editTextPreference;
   if (edit == null) return false;
-  final text = '${edit.dialogTitle ?? ''} ${edit.title ?? ''} ${edit.text ?? ''}';
+  final text =
+      '${edit.dialogTitle ?? ''} ${edit.title ?? ''} ${edit.text ?? ''}';
   return _sensitiveKey.hasMatch(text);
 }
 

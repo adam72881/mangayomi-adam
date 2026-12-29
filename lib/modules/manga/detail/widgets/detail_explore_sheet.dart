@@ -72,8 +72,16 @@ class DetailExplorePlaces extends ConsumerWidget {
       icon: Symbols.account_tree_rounded,
       label: l10n.related_titles,
       description: l10n.explore_related_subtitle,
-      onPressed: () =>
-          router.push("/related", extra: (manga.name!, manga.itemType)),
+      onPressed: () => router.push(
+        "/related",
+        extra: (
+          manga.name!,
+          manga.itemType,
+          manga.sourceId,
+          manga.source,
+          manga.lang,
+        ),
+      ),
     );
 
     if (manga.itemType != ItemType.anime) {

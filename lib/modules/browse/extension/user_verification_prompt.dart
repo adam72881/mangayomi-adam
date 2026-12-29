@@ -18,8 +18,7 @@ Future<bool> promptUserVerification(Source source, Object error) async {
   final accepted = await showShioriConfirm(
     context,
     title: 'Verifica richiesta dal sito',
-    message:
-        'Il sito chiede una verifica. Si apre una pagina solo per questo controllo.',
+    message: 'Il sito chiede una verifica. Si apre una pagina solo per questo controllo.',
     confirmLabel: 'Apri',
   );
   if (!accepted || !context.mounted) return false;
@@ -32,18 +31,68 @@ Future<bool> promptUserVerification(Source source, Object error) async {
   final cookies = await CookieManager.instance(
     webViewEnvironment: webViewEnvironment,
   ).getCookies(url: WebUri(url));
-  if (cookies.isEmpty || source.id == null) return cookies.isNotEmpty;
+  if (cookies.isEmpty || source.id == null) return false;
   final header = cookies
       .map((cookie) => '${cookie.name}=${cookie.value}')
       .join('; ');
   final previous = await sourceLoginStore.readSession(source.id!);
+  if (!verificationCookiesChanged(previous?.cookies ?? '', header)) {
+    return false;
+  }
   await sourceLoginStore.saveSession(
     source.id!,
     SourceLoginSession(
-      cookies: header,
+      cookies: mergeCookieHeaders(previous?.cookies ?? '', header),
       headers: previous?.headers ?? const {},
       allowedLoginDomains: previous?.allowedLoginDomains ?? const [],
+      sourceBaseUrl: previous?.sourceBaseUrl ?? source.baseUrl,
     ),
   );
   return true;
+}
+
+/// Later cookies win. Names already stored stay unless the new header replaces them.
+String mergeCookieHeaders(String previous, String incoming) {
+  final values = <String, String>{};
+  void add(String header) {
+    for (final part in header.split(';')) {
+      final trimmed = part.trim();
+      final split = trimmed.indexOf('=');
+      if (split <= 0) continue;
+      values[trimmed.substring(0, split).trim()] = trimmed
+          .substring(split + 1)
+          .trim();
+    }
+  }
+
+  add(previous);
+  add(incoming);
+  return values.entries
+      .map((entry) => '${entry.key}=${entry.value}')
+      .join('; ');
+}
+
+/// Verification succeeded only when the page set a cookie the session did not have.
+bool verificationCookiesChanged(String previous, String incoming) {
+  if (incoming.trim().isEmpty) return false;
+  Map<String, String> parse(String header) {
+    final values = <String, String>{};
+    for (final part in header.split(';')) {
+      final trimmed = part.trim();
+      final split = trimmed.indexOf('=');
+      if (split <= 0) continue;
+      values[trimmed.substring(0, split).trim()] = trimmed
+          .substring(split + 1)
+          .trim();
+    }
+    return values;
+  }
+
+  final before = parse(previous);
+  final after = parse(incoming);
+  if (after.isEmpty) return false;
+  for (final entry in after.entries) {
+    if (before[entry.key] != entry.value) return true;
+  }
+  return false;
 }

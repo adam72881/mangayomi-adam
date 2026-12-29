@@ -62,7 +62,7 @@ class TotalChapterCacheSizeState extends _$TotalChapterCacheSizeState {
   Future<int> coverCacheBytes() async {
     try {
       return await _getdirectorySize(
-        await _storage.getCacheDirectory('cacheimagemanga'),
+        await _storage.getCacheDirectory(coverCacheFolderName),
       );
     } catch (_) {
       return 0;
@@ -71,7 +71,7 @@ class TotalChapterCacheSizeState extends _$TotalChapterCacheSizeState {
 
   Future<void> clearCoverCache() async {
     try {
-      final dir = await _storage.getCacheDirectory('cacheimagemanga');
+      final dir = await _storage.getCacheDirectory(coverCacheFolderName);
       if (dir.existsSync()) await dir.delete(recursive: true);
     } catch (_) {}
   }

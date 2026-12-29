@@ -40,6 +40,7 @@ class MClient {
   static Client httpClient({
     Map<String, dynamic>? reqcopyWith,
     rhttp.ClientSettings? settings,
+    bool dedicated = false,
   }) {
     if (!(reqcopyWith?["useDartHttpClient"] ?? false)) {
       try {
@@ -60,11 +61,17 @@ class MClient {
             verifyCertificates: reqcopyWith?["verifyCertificates"] ?? false,
           ),
         );
+        // A cancelled request closes its own client. The shared pool must
+        // stay open for every other request.
+        if (dedicated) {
+          return rhttp.RhttpCompatibleClient.createSync(settings: settings);
+        }
         return rhttpPool.putIfAbsent(settings, () {
           return rhttp.RhttpCompatibleClient.createSync(settings: settings);
         });
       } catch (_) {}
     }
+    if (dedicated) return IOClient(HttpClient());
     return defaultClient;
   }
 
@@ -74,6 +81,7 @@ class MClient {
     rhttp.ClientSettings? settings,
     bool showCloudFlareError = true,
     bool useDefaultUserAgent = false,
+    bool dedicated = false,
   }) {
     final appSettings = settingsRepository.currentOrNull;
     final useDoH = appSettings?.doHEnabled ?? false;
@@ -107,7 +115,11 @@ class MClient {
 
     final sourceName = source?.name;
     return InterceptedClient.build(
-      client: httpClient(settings: clientSettings, reqcopyWith: reqcopyWith),
+      client: httpClient(
+        settings: clientSettings,
+        reqcopyWith: reqcopyWith,
+        dedicated: dedicated,
+      ),
       retryPolicy: ResolveCloudFlareChallenge(showCloudFlareError),
       interceptors: [
         MCookieManager(

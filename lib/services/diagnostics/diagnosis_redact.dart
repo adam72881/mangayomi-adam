@@ -26,7 +26,7 @@ final _headerSecret = RegExp(
 );
 
 final _assignmentSecret = RegExp(
-  r'\b(password|passwd|pwd|token|access_token|refresh_token|api[_-]?key|secret|credential|cf_clearance|session|sid)\b\s*[:=]\s*([^\s&;,]+)',
+  r'''["']?\b(password|passwd|pwd|token|access_token|refresh_token|api[_-]?key|secret|credential|cf_clearance|session|sid)\b["']?\s*[:=]\s*["']?([^\s&;,"']+)["']?''',
   caseSensitive: false,
 );
 

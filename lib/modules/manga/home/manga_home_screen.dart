@@ -146,6 +146,8 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
   List<MHomeSection> _homeSections = [];
 
   Timer? _filterReload;
+  StateSetter? _filterSheetSetState;
+  bool _filtersReady = false;
 
   /// First paint uses the synchronous list. This then awaits an async
   /// getFilterList so a Promise is not dropped.
@@ -159,11 +161,11 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
         proxyServer: ref.read(androidProxyServerStateProvider),
       );
       if (!mounted || fresh.isEmpty) return;
-      setState(() {
-        filters = restore
-            ? restoreSourceFilters(source.id ?? 0, fresh)
-            : fresh;
-      });
+      final next = restore
+          ? restoreSourceFilters(source.id ?? 0, fresh)
+          : mergeSavedFilterList(fresh, filters);
+      setState(() => filters = next);
+      _filterSheetSetState?.call(() {});
     } catch (_) {}
   }
 
@@ -191,9 +193,12 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
   void initState() {
     super.initState();
     _openOnGenre();
+    if (isLocal) _filtersReady = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _loadHomeSections();
-      _reloadFilters();
+      _reloadFilters().whenComplete(() {
+        if (mounted) setState(() => _filtersReady = true);
+      });
     });
     _scrollController.addListener(_onScroll);
     _mangaStreamSub = mangaRepository
@@ -226,6 +231,7 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
     _textEditingController.dispose();
     _searchFieldFocus.dispose();
     _postSearchFocus.dispose();
+    _filterReload?.cancel();
     super.dispose();
   }
 
@@ -361,6 +367,9 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (!_filtersReady) {
+      return const Scaffold(body: ProgressCenter());
+    }
     if (_selectedIndex == 2 && (_isSearch && _query.isNotEmpty) ||
         _isFiltering) {
       _getManga = ref.watch(
@@ -557,9 +566,7 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
                   final picked = await showTvMenu(
                     context,
                     title: source.name ?? '',
-                    options: [
-                      TvMenuOption(context.l10n.settings),
-                    ],
+                    options: [TvMenuOption(context.l10n.settings)],
                   );
                   if (picked != null && mounted) _onSourceOverflow(picked);
                 },
@@ -606,14 +613,15 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
                           getFilterList(source: source),
                         );
                         try {
-                          final fresh = await getIsolateService.get<List<dynamic>>(
-                            source: source,
-                            serviceType: 'getFilterListContext',
-                            filterList: filters,
-                            proxyServer: ref.read(
-                              androidProxyServerStateProvider,
-                            ),
-                          );
+                          final fresh = await getIsolateService
+                              .get<List<dynamic>>(
+                                source: source,
+                                serviceType: 'getFilterListContext',
+                                filterList: filters,
+                                proxyServer: ref.read(
+                                  androidProxyServerStateProvider,
+                                ),
+                              );
                           if (fresh.isNotEmpty) {
                             filters = restoreSourceFilters(
                               source.id ?? 0,
@@ -627,14 +635,16 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
                             context,
                             title: l10n.filter,
                             builder: (context) => StatefulBuilder(
-                              builder: (context, setState) {
+                              builder: (context, setSheetState) {
+                                _filterSheetSetState = setSheetState;
                                 return FilterSheetBody(
                                   filters: filters,
                                   onChanged: (values) {
-                                    setState(() => filters = values);
+                                    filters = values;
+                                    setSheetState(() {});
                                     _reloadDependentFilters();
                                   },
-                                  onReset: () => setState(
+                                  onReset: () => setSheetState(
                                     () =>
                                         filters = getFilterList(source: source),
                                   ),
@@ -646,13 +656,15 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
                               },
                             ),
                           );
+                          _filterSheetSetState = null;
                           if (result == 'filter') {
                             _mangaList.clear();
                             if (mounted) {
                               setState(() {
                                 // Popular and Latest keep their own lists and
                                 // receive the filters. Search still uses search.
-                                if (_selectedIndex == 0 || _selectedIndex == 1) {
+                                if (_selectedIndex == 0 ||
+                                    _selectedIndex == 1) {
                                   _isFiltering = false;
                                 } else {
                                   _selectedIndex = 2;

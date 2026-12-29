@@ -62,6 +62,22 @@ class _ExtensionDetailState extends ConsumerState<ExtensionDetail> {
   bool _supportsLogin = false;
   bool _loggedIn = false;
 
+  List<SourcePreference>? _storedPreferences() {
+    try {
+      if (source.sourceCodeLanguage == SourceCodeLanguage.mihon &&
+          source.preferenceList != null) {
+        return (jsonDecode(source.preferenceList!) as List)
+            .map((e) => SourcePreference.fromJson(e))
+            .toList();
+      }
+      return getSourcePreference(source: source)
+          .map((e) => getSourcePreferenceEntry(e.key!, source.id!))
+          .toList();
+    } catch (_) {
+      return sourcePreference;
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -126,7 +142,8 @@ class _ExtensionDetailState extends ConsumerState<ExtensionDetail> {
     final confirmed = await showShioriConfirm(
       context,
       title: 'Sovrascrivere le impostazioni?',
-      message: 'Le impostazioni attuali di questa estensione verranno sostituite.',
+      message:
+          'Le impostazioni attuali di questa estensione verranno sostituite.',
       confirmLabel: 'Sovrascrivi',
     );
     if (!confirmed || !mounted) return;
@@ -144,7 +161,7 @@ class _ExtensionDetailState extends ConsumerState<ExtensionDetail> {
         await setPreferenceSetting(preference, source);
       }
       if (!mounted) return;
-      setState(() => sourcePreference = imported);
+      setState(() => sourcePreference = _storedPreferences());
     } catch (_) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -235,9 +252,8 @@ class _ExtensionDetailState extends ConsumerState<ExtensionDetail> {
                   onTap: () {
                     Navigator.of(context).push(
                       MaterialPageRoute<void>(
-                        builder: (_) => ExtensionLogScreen(
-                          sourceName: source.name ?? '',
-                        ),
+                        builder: (_) =>
+                            ExtensionLogScreen(sourceName: source.name ?? ''),
                       ),
                     );
                   },
@@ -284,7 +300,7 @@ class _ExtensionDetailState extends ConsumerState<ExtensionDetail> {
                 ),
               ],
             ),
-                if (sourcePreference?.isNotEmpty ?? false)
+            if (sourcePreference?.isNotEmpty ?? false)
               ShioriSettingsGroup(
                 title: l10n.extension_settings,
                 children: [
@@ -302,9 +318,16 @@ class _ExtensionDetailState extends ConsumerState<ExtensionDetail> {
                     title: 'Esporta impostazioni',
                     onTap: () async {
                       final declared = getSourcePreference(source: source);
+                      final stored = [
+                        for (final pref in declared)
+                          if (pref.key != null)
+                            getSourcePreferenceEntry(pref.key!, source.id!),
+                      ];
                       final payload = jsonEncode(
                         exportablePreferences(
-                          declared.isEmpty ? sourcePreference! : declared,
+                          declared.isEmpty
+                              ? sourcePreference!
+                              : preferencesForExport(declared, stored),
                         ),
                       );
                       await SharePlus.instance.share(

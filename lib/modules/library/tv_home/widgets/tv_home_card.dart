@@ -32,7 +32,13 @@ class TvHomeCard extends ConsumerWidget {
         maxLines: 1,
         isComfortableGrid: true,
       ),
-      image: resolveCoverImage(manga, ref),
+      image: manga.customCoverImage != null
+          ? resolveCoverImage(manga, ref)
+          : null,
+      coverUrl: libraryCoverUrl(manga),
+      coverSource: libraryCoverSource(manga),
+      coverEntryLink: manga.link,
+      coverHeaders: libraryCoverHeaders(manga, ref),
       onFocusChange: (focused) {
         if (focused && context.mounted) {
           // Reveal the focused card in both the row (horizontal) and the page

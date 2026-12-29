@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter_qjs/flutter_qjs.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mangayomi/eval/javascript/http.dart';
+import 'package:mangayomi/eval/javascript/js_polyfills.dart';
 import 'package:mangayomi/services/source_error_message.dart';
 
 void main() {
@@ -101,6 +102,18 @@ void main() {
       ),
       '200',
     );
+    expect(received, 'POST {"action":"favorite"}');
+
+    expect(
+      await bridge('http_post', [
+        null,
+        {'useDartHttpClient': true},
+        url,
+        {'Content-Type': 'application/x-www-form-urlencoded'},
+        {'action': 'favorite'},
+      ]),
+      '200',
+    );
     expect(received, 'POST action=favorite');
 
     expect(
@@ -178,6 +191,52 @@ void main() {
       expect(described.reason, contains('errore interno'));
       expect(described.reason, isNot(contains('could not be reached')));
       expect(described.reason, isNot(contains('connessione')));
+    },
+  );
+
+  test(
+    'abort cancels a slow GET and the retry loop does not send it again',
+    () async {
+      var hits = 0;
+      final slow = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => slow.close(force: true));
+      slow.listen((request) async {
+        hits++;
+        await Future<void>.delayed(const Duration(seconds: 2));
+        try {
+          request.response.write('late');
+          await request.response.close();
+        } catch (_) {}
+      });
+      final slowUrl = 'http://${slow.address.address}:${slow.port}/slow';
+      final runtime = getJavascriptRuntime();
+      JsHttpClient(runtime).init();
+      installJsPolyfills(runtime);
+      addTearDown(() {
+        disposeJsPolyfills(runtime);
+        runtime.dispose();
+      });
+      final evaluated = await runtime.evaluateAsync('''
+      (async () => {
+        const controller = new AbortController();
+        const pending = fetch(${jsonEncode(slowUrl)}, {
+          signal: controller.signal,
+          timeout: 8000
+        });
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        controller.abort();
+        try {
+          await pending;
+          return "completed";
+        } catch (error) {
+          return error.name || String(error);
+        }
+      })()
+    ''');
+      final result = await runtime.handlePromise(evaluated);
+      expect(result.stringResult, 'AbortError');
+      await Future<void>.delayed(const Duration(milliseconds: 800));
+      expect(hits, 1);
     },
   );
 

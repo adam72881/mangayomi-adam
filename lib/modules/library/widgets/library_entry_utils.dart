@@ -9,9 +9,11 @@ import 'package:mangayomi/modules/library/providers/library_state_provider.dart'
 import 'package:mangayomi/models/manga.dart';
 import 'package:mangayomi/modules/manga/detail/providers/state_providers.dart';
 import 'package:mangayomi/modules/manga/widgets/manga_image_card_widget.dart';
+import 'package:mangayomi/models/source.dart';
 import 'package:mangayomi/utils/cached_network.dart';
 import 'package:mangayomi/utils/constant.dart';
 import 'package:mangayomi/utils/headers.dart';
+import 'package:mangayomi/utils/utils.dart';
 import 'package:mangayomi/utils/extensions/manga_extensions.dart';
 import 'package:mangayomi/providers/l10n_providers.dart';
 import 'package:shiori/shiori.dart';
@@ -50,6 +52,39 @@ ImageProvider resolveCoverImage(Manga entry, WidgetRef ref) {
     sourceId: canUseSourceHeaders ? entry.sourceId : null,
     sourceName: entry.source,
     sourceLang: entry.lang,
+  );
+}
+
+/// Network cover URL for a library entry, or null when a custom image is set.
+String? libraryCoverUrl(Manga entry) {
+  if (entry.customCoverImage != null) return null;
+  final url = toImgUrl(entry.customCoverFromTracker ?? entry.imageUrl ?? '');
+  return url.trim().isEmpty ? null : url;
+}
+
+Source? libraryCoverSource(Manga entry) {
+  if (entry.customCoverImage != null) return null;
+  if ((entry.isLocalArchive ?? false) ||
+      entry.source == null ||
+      entry.lang == null) {
+    return null;
+  }
+  return getSource(
+    entry.lang!,
+    entry.source!,
+    entry.sourceId,
+    installedOnly: true,
+  );
+}
+
+Map<String, String>? libraryCoverHeaders(Manga entry, WidgetRef ref) {
+  if (libraryCoverSource(entry) == null) return null;
+  return ref.watch(
+    headersProvider(
+      source: entry.source!,
+      lang: entry.lang!,
+      sourceId: entry.sourceId,
+    ),
   );
 }
 

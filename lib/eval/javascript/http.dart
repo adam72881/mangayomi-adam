@@ -5,17 +5,26 @@ import 'package:flutter_qjs/flutter_qjs.dart';
 import 'package:http_interceptor/http_interceptor.dart';
 import 'package:mangayomi/eval/http_response_extensions.dart';
 import 'package:mangayomi/eval/model/m_source.dart';
-import 'package:http/io_client.dart';
 import 'package:mangayomi/services/http/m_client.dart';
 import 'package:mangayomi/services/http_retry_policy.dart';
 import 'package:http/http.dart' as http;
 
-final _inflightHttp = <String, HttpClient>{};
+final _inflightHttp = <String, void Function()>{};
+final _cancelledHttp = <String>{};
 
 /// Closes the underlying client for one extension request.
 void cancelExtensionHttp(String requestId) {
-  final client = _inflightHttp.remove(requestId);
-  client?.close(force: true);
+  if (requestId.isEmpty) return;
+  _cancelledHttp.add(requestId);
+  final close = _inflightHttp.remove(requestId);
+  close?.call();
+}
+
+/// True after [cancelExtensionHttp] for this id. A cancelled call is not retried.
+bool extensionHttpCancelled(String? requestId) {
+  return requestId != null &&
+      requestId.isNotEmpty &&
+      _cancelledHttp.contains(requestId);
 }
 
 class JsHttpClient {
@@ -77,10 +86,14 @@ class JsHttpClient {
       final host = Uri.tryParse(url)?.host ?? '';
       await _enterHost(host);
       try {
-        final httpClient = client(_argList(args)[1]);
+        final argsList = _argList(args);
+        final httpClient = client(argsList[1]);
         final headers = call.headers;
         final options = (retry: call.retry, requestId: call.requestId);
         final timeout = call.timeout;
+        final reqcopyWith = argsList.length > 1 && argsList[1] is Map
+            ? (argsList[1] as Map).toMapStringDynamic
+            : null;
         var response = await _sendCancellable(
           source: source,
           method: 'GET',
@@ -90,8 +103,10 @@ class JsHttpClient {
           timeout: timeout,
           requestId: options.requestId,
           fallback: httpClient,
+          reqcopyWith: reqcopyWith,
         );
         if (response.statusCode == 429 &&
+            !extensionHttpCancelled(options.requestId) &&
             httpMethodMayRetry('GET', retry: options.retry)) {
           await _waitRetryAfter(response.headers['retry-after']);
           response = await _sendCancellable(
@@ -103,6 +118,7 @@ class JsHttpClient {
             timeout: timeout,
             requestId: options.requestId,
             fallback: httpClient,
+            reqcopyWith: reqcopyWith,
           );
         }
         return jsonEncode({
@@ -119,11 +135,11 @@ class Client {
     constructor(reqcopyWith) {
         this.reqcopyWith = reqcopyWith;
     }
-    async head(url, headers, timeoutMs) {
+    async head(url, headers, timeoutMs, options) {
         headers = headers;
         const result = await sendMessage(
             "http_head",
-            JSON.stringify([null, this.reqcopyWith, url, headers, timeoutMs || 30000])
+            JSON.stringify([null, this.reqcopyWith, url, headers, timeoutMs || 30000, options || null])
         );
         return JSON.parse(result);
     }
@@ -146,27 +162,27 @@ class Client {
         );
         return JSON.parse(result);
     }
-    async put(url, headers, body, timeoutMs) {
+    async put(url, headers, body, timeoutMs, options) {
         headers = headers;
         const result = await sendMessage(
             "http_put",
-            JSON.stringify([null, this.reqcopyWith, url, headers, body, timeoutMs || 30000])
+            JSON.stringify([null, this.reqcopyWith, url, headers, body, timeoutMs || 30000, options || null])
         );
         return JSON.parse(result);
     }
-    async delete(url, headers, body, timeoutMs) {
+    async delete(url, headers, body, timeoutMs, options) {
         headers = headers;
         const result = await sendMessage(
             "http_delete",
-            JSON.stringify([null, this.reqcopyWith, url, headers, body, timeoutMs || 30000])
+            JSON.stringify([null, this.reqcopyWith, url, headers, body, timeoutMs || 30000, options || null])
         );
         return JSON.parse(result);
     }
-    async patch(url, headers, body, timeoutMs) {
+    async patch(url, headers, body, timeoutMs, options) {
         headers = headers;
         const result = await sendMessage(
             "http_patch",
-            JSON.stringify([null, this.reqcopyWith, url, headers, body, timeoutMs || 30000])
+            JSON.stringify([null, this.reqcopyWith, url, headers, body, timeoutMs || 30000, options || null])
         );
         return JSON.parse(result);
     }
@@ -343,60 +359,83 @@ Future<http.Response> _sendCancellable({
   required Duration timeout,
   required String? requestId,
   required Client fallback,
+  Map<String, dynamic>? reqcopyWith,
 }) async {
-  final payload = body is List
-      ? <int>[
-          for (final item in body)
-            if (item is num) item.toInt(),
-        ]
-      : body;
-  if (requestId == null || requestId.isEmpty) {
+  final payload = encodeHttpBody(body, headers);
+  Future<http.Response> sendWith(Client client) {
     final future = switch (method) {
-      'HEAD' => fallback.head(Uri.parse(url), headers: headers),
-      'GET' => fallback.get(Uri.parse(url), headers: headers),
-      'POST' => fallback.post(Uri.parse(url), headers: headers, body: payload),
-      'PUT' => fallback.put(Uri.parse(url), headers: headers, body: payload),
-      'DELETE' => fallback.delete(
+      'HEAD' => client.head(Uri.parse(url), headers: headers),
+      'GET' => client.get(Uri.parse(url), headers: headers),
+      'POST' => client.post(Uri.parse(url), headers: headers, body: payload),
+      'PUT' => client.put(Uri.parse(url), headers: headers, body: payload),
+      'DELETE' => client.delete(
         Uri.parse(url),
         headers: headers,
         body: payload,
       ),
-      _ => fallback.patch(Uri.parse(url), headers: headers, body: payload),
+      _ => client.patch(Uri.parse(url), headers: headers, body: payload),
     };
     return future.timeout(timeout);
   }
-  final io = HttpClient();
-  _inflightHttp[requestId] = io;
-  final client = IOClient(io);
+
+  if (requestId == null || requestId.isEmpty) {
+    return sendWith(fallback);
+  }
+  if (extensionHttpCancelled(requestId)) {
+    throw http.ClientException('Request cancelled', Uri.tryParse(url));
+  }
+  // Same stack as a normal call: rhttp or the Dart client, DoH, cookies,
+  // and the Cloudflare retry policy. The client is not the shared pool, so
+  // closing it cancels only this request.
+  final client = MClient.init(
+    source: source,
+    reqcopyWith: reqcopyWith,
+    useDefaultUserAgent: Platform.isLinux,
+    dedicated: true,
+  );
+  _inflightHttp[requestId] = client.close;
   try {
-    final request = http.Request(method, Uri.parse(url));
-    if (headers != null) request.headers.addAll(headers);
-    if (payload is String) {
-      request.body = payload;
-    } else if (payload is List<int>) {
-      request.bodyBytes = payload;
-    } else if (payload is Map) {
-      request.body = json.encode(payload);
-    }
-    final intercepted = await MCookieManager(
-      null,
-      sourceId: source?.id,
-      sourceBaseUrl: source?.baseUrl,
-    ).interceptRequest(request: request);
-    final streamed = await client.send(intercepted).timeout(timeout);
-    return await http.Response.fromStream(streamed);
+    return await sendWith(client);
   } finally {
     _inflightHttp.remove(requestId);
     client.close();
   }
 }
 
-bool _isJsonBody(Map<String, String>? headers) {
-  final type =
-      headers?[HttpHeaders.contentTypeHeader] ??
+String? _contentType(Map<String, String>? headers) {
+  return headers?[HttpHeaders.contentTypeHeader] ??
       headers?['Content-Type'] ??
       headers?['content-type'];
-  return type?.contains('application/json') ?? false;
+}
+
+bool _isFormBody(Map<String, String>? headers) {
+  return _contentType(headers)?.contains('application/x-www-form-urlencoded') ??
+      false;
+}
+
+/// A map body is JSON, or a form when the content type says so.
+///
+/// The HTTP client cannot send a raw map unless every value is a string, and
+/// a nested value used to throw a cast error.
+Object? encodeHttpBody(Object? body, Map<String, String>? headers) {
+  if (body is List) {
+    return <int>[
+      for (final item in body)
+        if (item is num) item.toInt(),
+    ];
+  }
+  if (body is! Map) return body;
+  if (_isFormBody(headers)) {
+    return body.entries
+        .map(
+          (entry) =>
+              '${Uri.encodeQueryComponent('${entry.key}')}='
+              '${Uri.encodeQueryComponent('${entry.value}')}',
+        )
+        .join('&');
+  }
+  if (body is String) return body;
+  return json.encode(body);
 }
 
 Future<String> _sendHttp(
@@ -412,19 +451,21 @@ Future<String> _sendHttp(
   final timeout = call.timeout;
   final allowRetry = httpMethodMayRetry(method, retry: call.retry);
 
+  final reqcopyWith = args.length > 1 && args[1] is Map
+      ? (args[1] as Map).toMapStringDynamic
+      : null;
+
   Future<http.Response> sendOnce() async {
-    final payload = _isJsonBody(headers) && method != 'GET' && method != 'HEAD'
-        ? (body is String ? body : json.encode(body))
-        : body;
     return _sendCancellable(
       source: source,
       method: method,
       url: url,
       headers: headers,
-      body: payload,
+      body: body,
       timeout: timeout,
       requestId: call.requestId,
       fallback: client,
+      reqcopyWith: reqcopyWith,
     );
   }
 
@@ -442,8 +483,12 @@ Future<String> _sendHttp(
     // A successful first response is returned immediately. Retries happen
     // only after a timeout, a 429, or a 5xx, and only when the method allows it.
     final status = response?.statusCode ?? 0;
+    // Closing the client makes the call throw. That is a cancel, not a
+    // timeout, and the same URL must not be requested again.
     final retryable =
-        allowRetry && (lastError != null || status == 429 || status >= 500);
+        allowRetry &&
+        !extensionHttpCancelled(call.requestId) &&
+        (lastError != null || status == 429 || status >= 500);
     if (!retryable || attempt == attempts) break;
     if (status == 429) {
       await _waitRetryAfter(response?.headers['retry-after']);

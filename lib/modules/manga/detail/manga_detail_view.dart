@@ -363,9 +363,11 @@ class _MangaDetailViewState extends ConsumerState<MangaDetailView>
                                   itemCount:
                                       chapters.length +
                                       1 +
-                                      ((episodePageCursors[widget.manga!.id]
-                                                  ?.hasNext ??
-                                              false)
+                                      (_showEpisodePageFooter(
+                                            episodePageCursors[widget
+                                                .manga!
+                                                .id],
+                                          )
                                           ? 1
                                           : 0),
                                   itemBuilder: (context, index) {
@@ -427,15 +429,17 @@ class _MangaDetailViewState extends ConsumerState<MangaDetailView>
                                                   ],
                                                 ),
                                               ),
-                                            ShioriButton.secondary(
-                                              label: failed
-                                                  ? 'Riprova pagina'
-                                                  : 'Continua caricamento',
-                                              onPressed: () =>
-                                                  _loadMoreEpisodes(
-                                                    force: true,
-                                                  ),
-                                            ),
+                                            if (pageState?.hasNext == true ||
+                                                failed)
+                                              ShioriButton.secondary(
+                                                label: failed
+                                                    ? 'Riprova pagina'
+                                                    : 'Continua caricamento',
+                                                onPressed: () =>
+                                                    _loadMoreEpisodes(
+                                                      force: true,
+                                                    ),
+                                              ),
                                           ],
                                         ),
                                       );
@@ -853,6 +857,25 @@ class _MangaDetailViewState extends ConsumerState<MangaDetailView>
         ),
       ],
     );
+  }
+
+  bool _showEpisodePageFooter(
+    ({
+      int page,
+      String? cursor,
+      bool hasNext,
+      bool partial,
+      int? pagesDone,
+      int? pagesTotal,
+      bool failed,
+    })?
+    state,
+  ) {
+    if (state == null) return false;
+    return state.hasNext ||
+        state.partial ||
+        state.pagesDone != null ||
+        state.pagesTotal != null;
   }
 
   void _showDraggableMenu() {

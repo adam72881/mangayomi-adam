@@ -49,7 +49,7 @@ names exists.
 | `TextDecoder` | `decode(input)` reads a `Uint8Array` or array-like as UTF-8. There is no encoding argument and no `fatal` option. |
 | `URL(url, base)` | Sets `href`, `protocol`, `host`, `hostname`, `pathname`, `search`, `hash`, `origin`, and `searchParams`. A relative `url` needs `base`. `toString()` returns `href`. Changing `searchParams` later does not rewrite `href`. |
 | `URLSearchParams(init)` | Accepts a query string, with or without `?`, or a plain object. Methods: `get`, `set`, `append`, `delete`, `has`, `toString`. |
-| `AbortController` | `signal.aborted` and `signal.onabort` work. `fetch` does not read the signal, so abort does not cancel the request. |
+| `AbortController` | `signal.aborted` and `signal.onabort` work. `fetch` reads the signal and cancels the request. |
 | `fetch(url, options)` | See the limits below. |
 | `DOMParser` | `parseFromString(html)` returns `new Document(html)`. The MIME type argument is ignored. |
 | `Promise.allSettled` | Added when QuickJS does not already provide it. |
@@ -77,15 +77,19 @@ await response.text();
 await response.json();
 ```
 
-- `GET` calls `Client.get`. `HEAD` calls `Client.head`. Any other method
-  calls `Client.post`, including `PUT`, `PATCH`, and `DELETE`.
+- `GET` calls `Client.get`. `HEAD` calls `Client.head`. `PUT`, `PATCH`, and
+  `DELETE` call the matching `Client` method. Any other method calls
+  `Client.post`.
 - There is no `arrayBuffer`, `blob`, `redirect`, or `credentials` option.
 - `options.timeout` is milliseconds. The default is 30000. The value is
   clamped between 1000 and 120000.
-- `options.signal` from `AbortController` rejects the `fetch` promise with
-  `AbortError` when `abort()` is called. The underlying request still ends
-  at its timeout.
-- The body is passed through as `options.body`. Send a string.
+- `options.signal` from `AbortController` cancels the underlying request and
+  rejects the `fetch` promise with `AbortError`. A cancelled request is not
+  retried. `requestId` is sent only when a signal is present.
+- `options.retry` is passed through to the client.
+- The body is passed through as `options.body`. A string is sent as-is. A map
+  is JSON, or form-encoded when the content type is
+  `application/x-www-form-urlencoded`.
 
 ### `Document` and `Element`
 
@@ -134,18 +138,18 @@ const client = new Client();
 ```
 
 `reqcopyWith` may set `followRedirects`, `maxRedirects`, `contentLength`,
-and `persistentConnection`. There is no per-call timeout option.
+and `persistentConnection`. Each call also takes `timeoutMs`.
 
 ### Methods
 
 | Call | Result |
 | --- | --- |
-| `await client.get(url, headers, timeoutMs)` | Response object |
-| `await client.head(url, headers, timeoutMs)` | Response object |
-| `await client.post(url, headers, body, timeoutMs)` | Response object |
-| `await client.put(url, headers, body, timeoutMs)` | Response object |
-| `await client.delete(url, headers, body, timeoutMs)` | Response object |
-| `await client.patch(url, headers, body, timeoutMs)` | Response object |
+| `await client.get(url, headers, timeoutMs, options)` | Response object |
+| `await client.head(url, headers, timeoutMs, options)` | Response object |
+| `await client.post(url, headers, body, timeoutMs, options)` | Response object |
+| `await client.put(url, headers, body, timeoutMs, options)` | Response object |
+| `await client.delete(url, headers, body, timeoutMs, options)` | Response object |
+| `await client.patch(url, headers, body, timeoutMs, options)` | Response object |
 | `await client.postJson(url, headers, body, timeoutMs)` | Sets `Content-Type: application/json`. A string body is sent unchanged. Any other body is `JSON.stringify`ed once. |
 | `await client.postForm(url, headers, body, timeoutMs)` | Sets `Content-Type: application/x-www-form-urlencoded`. A string is sent unchanged. An object becomes `URLSearchParams`. |
 | `await client.postRaw(url, headers, body, timeoutMs)` | `post` with the headers you pass. |
@@ -153,6 +157,9 @@ and `persistentConnection`. There is no per-call timeout option.
 
 `timeoutMs` is optional. Omitted, it is 30000. Values below 1000 become
 1000. Values above 120000 become 120000.
+
+`options` is optional. `{ retry: true }` lets `PUT`, `PATCH`, and `DELETE`
+retry. `{ retry: false }` stops `GET` and `HEAD` from retrying.
 
 There is no `client.bytes` and no `client.raw`. Use `getBytes` and `postRaw`.
 
@@ -178,7 +185,9 @@ The default is **30 seconds**.
 For `get`, `head`, `post`, `put`, `delete`, and `patch`:
 
 - A response is retried only after a thrown error or timeout, HTTP **429**,
-  or HTTP **5xx**.
+  or HTTP **5xx**. A cancelled request is not retried.
+- `GET` and `HEAD` retry unless `retry` is false. `POST`, `PUT`, `PATCH`, and
+  `DELETE` retry only when `retry` is true.
 - At most **3** attempts. A successful first response returns immediately.
 - After a 429, the client waits for `Retry-After` as whole seconds, clamped
   between 1 and 30. A missing or non-numeric header waits 1 second.
@@ -1147,6 +1156,9 @@ None of these rows has been tested on an iPhone.
 | OTP not stored | yes | | yes | no |
 | Sensitive settings export | yes | | yes | no |
 | `AbortController` cancels the request | yes | | yes, cancel registry | no |
+| Cover cache clear uses `cacheimagecover` | yes | | yes | no |
+| Settings export uses saved values | yes | | yes | no |
+| Saved episode cursor survives reopen | yes | | yes | no |
 | Retry off for POST unless `retry: true` | yes | | yes | no |
 | Diagnosis header with versions | yes | | yes, redaction | no |
 | Episode page progress | yes | | no | no |

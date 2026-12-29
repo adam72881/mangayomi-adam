@@ -449,7 +449,11 @@ class _AnimeStreamPageState extends riv.ConsumerState<AnimeStreamPage>
   final Stopwatch _watchStopwatch = Stopwatch();
   late final _firstVid = widget.videos.first;
 
-  bool get _playingTorrent => (Uri.tryParse(_video.value?.videoTrack?.id ?? '')?.queryParameters['infohash'] ?? '').isNotEmpty;
+  bool get _playingTorrent =>
+      (Uri.tryParse(_video.value?.videoTrack?.id ?? '')
+                  ?.queryParameters['infohash'] ??
+              '')
+          .isNotEmpty;
   late final ValueNotifier<VideoPrefs?> _video = ValueNotifier(
     VideoPrefs(
       videoTrack: VideoTrack(
@@ -739,7 +743,9 @@ class _AnimeStreamPageState extends riv.ConsumerState<AnimeStreamPage>
       recordDiagnosis(kind: 'player', message: error);
       final classified = describePlaybackError(error);
       if (mounted) {
-        setState(() => _playbackFailure = '${classified.reason}\n${classified.detail}');
+        setState(
+          () => _playbackFailure = '${classified.reason}\n${classified.detail}',
+        );
       }
       unawaited(_recoverExpiredVideo(error));
     });
@@ -822,7 +828,12 @@ class _AnimeStreamPageState extends riv.ConsumerState<AnimeStreamPage>
 
   Future<void> _refreshTorrentStatus() async {
     if (!_playingTorrent) return;
-    final updated = await _torrentSampler.refresh(widget.infoHashList.first);
+    final hash =
+        Uri.tryParse(_video.value?.videoTrack?.id ?? '')
+            ?.queryParameters['infohash'] ??
+        '';
+    if (hash.isEmpty) return;
+    final updated = await _torrentSampler.refresh(hash);
     if (mounted && updated) setState(() {});
   }
 
@@ -1244,13 +1255,17 @@ class _AnimeStreamPageState extends riv.ConsumerState<AnimeStreamPage>
         if (_playbackFailure != null)
           Positioned.fill(
             child: ColoredBox(
-              color: Colors.black54, // shiori: dim the video behind the playback error
+              color: Colors
+                  .black54, // shiori: dim the video behind the playback error
               child: ErrorState(
                 message: _playbackFailure!.split('\n').first,
                 detail: _playbackFailure,
                 onRetry: () {
                   setState(() => _playbackFailure = null);
-                  _openMedia(_video.value!, _streamController.getCurrentPosition());
+                  _openMedia(
+                    _video.value!,
+                    _streamController.getCurrentPosition(),
+                  );
                 },
               ),
             ),
