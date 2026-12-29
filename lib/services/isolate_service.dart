@@ -463,7 +463,18 @@ class GetIsolateService {
         serviceType != 'supportsLogin' &&
         serviceType != 'loginFields';
     if (!canRelogin) return run();
-    return retryAfterLogin(sourceForLogin, run);
+    try {
+      return await retryAfterLogin(sourceForLogin, run);
+    } catch (error) {
+      if (!error.toString().toUpperCase().contains('NEEDS_USER_VERIFICATION')) {
+        rethrow;
+      }
+      final handler = userVerificationHandler;
+      if (handler == null) rethrow;
+      final verified = await handler(sourceForLogin, error);
+      if (!verified) rethrow;
+      return await run();
+    }
   }
 
   Future<void> stop() async {
@@ -486,3 +497,6 @@ class GetIsolateService {
 }
 
 final getIsolateService = GetIsolateService();
+
+/// Set by the UI isolate. The worker isolate leaves this null.
+Future<bool> Function(Source source, Object error)? userVerificationHandler;

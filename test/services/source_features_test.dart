@@ -14,7 +14,7 @@ void main() {
       sourceName: 'AnimeWorld',
     );
     expect(login.reason, contains('AnimeWorld'));
-    expect(login.reason, contains('log in'));
+    expect(login.reason, contains('sessione scaduta'));
 
     final blocked = describeSourceError(
       'Cloudflare verification required',

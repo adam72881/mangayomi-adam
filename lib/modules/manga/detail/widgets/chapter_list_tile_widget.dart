@@ -406,6 +406,9 @@ class ChapterListTileWidget extends ConsumerWidget {
           sourceId: manga.sourceId,
         ),
       ),
+      sourceId: manga.sourceId,
+      sourceName: manga.source,
+      sourceLang: manga.lang,
     );
     return Padding(
       padding: const EdgeInsetsDirectional.only(
@@ -521,8 +524,13 @@ class _MissingEpisodeThumbnailState extends State<_MissingEpisodeThumbnail> {
       child: SizedBox(
         width: 48,
         height: 65,
-        child: Image.network(
-          url,
+        child: Image(
+          image: coverProvider(
+            url,
+            sourceId: widget.manga.sourceId,
+            sourceName: widget.manga.source,
+            sourceLang: widget.manga.lang,
+          ),
           fit: BoxFit.cover,
           errorBuilder: (_, _, _) => const SizedBox.shrink(),
         ),

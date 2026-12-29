@@ -61,23 +61,30 @@ Future<dynamic> updateMangaDetail(
     // A source that paginates episodes returns the first page here. Later
     // pages are appended by the detail screen. Sources without the hook keep
     // the chapter list from getDetail.
-    final firstEpisodePage = await getIsolateService.get<MEpisodePage?>(
-      url: manga.link!,
-      page: 1,
-      source: source,
-      serviceType: 'getEpisodes',
-      proxyServer: ref.read(androidProxyServerStateProvider),
-    );
+    MEpisodePage? firstEpisodePage;
+    try {
+      firstEpisodePage = await getIsolateService.get<MEpisodePage?>(
+        url: manga.link!,
+        page: 1,
+        source: source,
+        serviceType: 'getEpisodes',
+        proxyServer: ref.read(androidProxyServerStateProvider),
+      );
+    } catch (_) {
+      // A source without a working getEpisodes keeps the list from getDetail.
+      firstEpisodePage = null;
+    }
     if (firstEpisodePage != null) {
       getManga.chapters = firstEpisodePage.episodes;
-      episodePageCursors[mangaId] = (
+      await rememberEpisodePage(mangaId, (
         page: 1,
         cursor: firstEpisodePage.cursor,
         hasNext: firstEpisodePage.hasNextPage,
         partial: firstEpisodePage.partial,
         pagesDone: firstEpisodePage.pagesDone,
         pagesTotal: firstEpisodePage.pagesTotal,
-      );
+        failed: false,
+      ));
     }
 
     final genre =

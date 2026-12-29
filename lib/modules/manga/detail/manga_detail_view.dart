@@ -76,6 +76,12 @@ class _MangaDetailViewState extends ConsumerState<MangaDetailView>
   @override
   void initState() {
     super.initState();
+    final mangaId = widget.manga?.id;
+    if (mangaId != null) {
+      restoreEpisodePage(mangaId).then((_) {
+        if (mounted) setState(() {});
+      });
+    }
     _scrollController = ScrollController()
       ..addListener(() {
         ref.read(offetProvider.notifier).state = _scrollController.offset;
@@ -238,11 +244,15 @@ class _MangaDetailViewState extends ConsumerState<MangaDetailView>
       installedOnly: true,
     );
     if (source == null) return;
-    await loadNextEpisodePage(
-      manga: manga,
-      source: source,
-      proxyServer: ref.read(androidProxyServerStateProvider),
-    );
+    try {
+      await loadNextEpisodePage(
+        manga: manga,
+        source: source,
+        proxyServer: ref.read(androidProxyServerStateProvider),
+      );
+    } catch (_) {
+      // The saved state keeps hasNext so the reader can retry this page.
+    }
     if (mounted) setState(() {});
   }
 
@@ -393,9 +403,13 @@ class _MangaDetailViewState extends ConsumerState<MangaDetailView>
                                         pageState?.pagesTotal != null
                                     ? ' · ${pageState!.pagesDone}/${pageState.pagesTotal}'
                                     : '';
+                                final progressText = progress.isEmpty
+                                    ? ''
+                                    : progress.substring(3);
                                 final partial = pageState?.partial == true
                                     ? 'Elenco parziale$progress'
-                                    : '';
+                                    : progressText;
+                                final failed = pageState?.failed == true;
                                 return Padding(
                                   padding: const EdgeInsets.all(ShioriSpace.s12),
                                   child: Column(
@@ -408,7 +422,9 @@ class _MangaDetailViewState extends ConsumerState<MangaDetailView>
                                           child: Text(partial),
                                         ),
                                       ShioriButton.secondary(
-                                        label: 'Carica altri episodi',
+                                        label: failed
+                                            ? 'Riprova pagina'
+                                            : 'Continua caricamento',
                                         onPressed: _loadMoreEpisodes,
                                       ),
                                     ],

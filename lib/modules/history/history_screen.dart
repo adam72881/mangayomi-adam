@@ -316,6 +316,9 @@ class _HistoryTabState extends ConsumerState<HistoryTab>
               width: width,
               height: _thumbHeight,
               fit: BoxFit.cover,
+              sourceId: manga.sourceId,
+              sourceName: manga.source,
+              sourceLang: manga.lang,
             ),
     );
   }

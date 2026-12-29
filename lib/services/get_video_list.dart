@@ -13,6 +13,7 @@ import 'package:mangayomi/services/downloaded_chapter.dart';
 import 'package:mangayomi/services/http/m_client.dart';
 import 'package:mangayomi/services/isolate_service.dart';
 import 'package:mangayomi/services/torrent_server.dart';
+import 'package:mangayomi/services/torrent_video.dart';
 import 'package:mangayomi/utils/utils.dart';
 import 'package:mangayomi/utils/extensions/string_extensions.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
@@ -20,7 +21,6 @@ import 'package:path/path.dart' as p;
 
 import '../models/source.dart';
 
-import 'package:mangayomi/utils/error_toast.dart';
 part 'get_video_list.g.dart';
 
 @riverpod
@@ -106,68 +106,27 @@ Future<(List<Video>, bool, List<String>, Directory?)> getVideoList(
     final isMihonTorrent =
         source?.sourceCodeLanguage == SourceCodeLanguage.mihon &&
         source!.name!.contains("(Torrent");
-    if ((source?.isTorrent ?? false) ||
+    final sourceIsTorrent =
+        (source?.isTorrent ?? false) ||
         episode.manga.value!.source == "torrent" ||
-        isMihonTorrent) {
-      List<Video> list = [];
-
-      List<Video> torrentList = [];
-      if (episode.archivePath?.isNotEmpty ?? false) {
-        final (videos, infohash) = await MTorrentServer().getTorrentPlaylist(
-          episode.url,
-          episode.archivePath,
-        );
-        keepAlive.close();
-        final hashes = <String>{};
-        if (infohash != null && infohash.isNotEmpty) {
-          hashes.add(infohash);
-        }
-        for (var video in videos) {
-          final h = Uri.tryParse(video.url)?.queryParameters['infohash'];
-          if (h != null && h.isNotEmpty) {
-            hashes.add(h);
-          }
-        }
-        return (videos, false, hashes.toList(), mpvDirectory);
-      }
-
-      try {
-        list = await getIsolateService.get<List<Video>>(
-          url: episode.url!,
-          source: source,
-          serviceType: 'getVideoList',
-          proxyServer: proxyServer,
-        );
-      } catch (e, stackTrace) {
-        recordError(e, stack: stackTrace, source: 'get_video_list');
-        list = [Video(episode.url!, episode.name!, episode.url!)];
-      }
-
-      for (var v in list) {
-        final (videos, infohash) = await MTorrentServer().getTorrentPlaylist(
-          v.url,
-          episode.archivePath,
-        );
-        if (infohash != null &&
-            infohash.isNotEmpty &&
-            !infoHashes.contains(infohash)) {
-          infoHashes.add(infohash);
-        }
-        for (var video in videos) {
-          torrentList.add(
-            video..quality = video.quality.substringBeforeLast("."),
-          );
-          final videoHash = Uri.tryParse(video.url)
-              ?.queryParameters['infohash'];
-          if (videoHash != null &&
-              videoHash.isNotEmpty &&
-              !infoHashes.contains(videoHash)) {
-            infoHashes.add(videoHash);
-          }
-        }
-      }
+        isMihonTorrent;
+    if (sourceIsTorrent && (episode.archivePath?.isNotEmpty ?? false)) {
+      final (videos, infohash) = await MTorrentServer().getTorrentPlaylist(
+        episode.url,
+        episode.archivePath,
+      );
       keepAlive.close();
-      return (torrentList, false, infoHashes, mpvDirectory);
+      final hashes = <String>{};
+      if (infohash != null && infohash.isNotEmpty) {
+        hashes.add(infohash);
+      }
+      for (var video in videos) {
+        final h = Uri.tryParse(video.url)?.queryParameters['infohash'];
+        if (h != null && h.isNotEmpty) {
+          hashes.add(h);
+        }
+      }
+      return (videos, false, hashes.toList(), mpvDirectory);
     }
 
     // Some sources probe several hosts and keep the ones that succeed. Wait
@@ -200,7 +159,41 @@ Future<(List<Video>, bool, List<String>, Directory?)> getVideoList(
       return videos;
     }, hasUsableResult: (videos) => videos.isNotEmpty);
 
-    result = (videos, false, infoHashes, mpvDirectory);
+    final resolved = <Video>[];
+    for (final video in videos) {
+      final torrent = videoIsTorrent(
+        url: video.url,
+        isTorrent: video.isTorrent,
+        type: video.type,
+        sourceIsTorrent: sourceIsTorrent,
+      );
+      if (!torrent) {
+        resolved.add(video);
+        continue;
+      }
+      final (playlist, infohash) = await MTorrentServer().getTorrentPlaylist(
+        video.url,
+        episode.archivePath,
+      );
+      if (infohash != null &&
+          infohash.isNotEmpty &&
+          !infoHashes.contains(infohash)) {
+        infoHashes.add(infohash);
+      }
+      for (final item in playlist) {
+        item.quality = item.quality.substringBeforeLast('.');
+        item.isTorrent = true;
+        resolved.add(item);
+        final videoHash = Uri.tryParse(item.url)?.queryParameters['infohash'];
+        if (videoHash != null &&
+            videoHash.isNotEmpty &&
+            !infoHashes.contains(videoHash)) {
+          infoHashes.add(videoHash);
+        }
+      }
+    }
+
+    result = (resolved, false, infoHashes, mpvDirectory);
 
     keepAlive.close();
     return result;

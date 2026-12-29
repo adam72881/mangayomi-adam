@@ -145,6 +145,35 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
 
   List<MHomeSection> _homeSections = [];
 
+  Timer? _filterReload;
+
+  /// First paint uses the synchronous list. This then awaits an async
+  /// getFilterList so a Promise is not dropped.
+  Future<void> _reloadFilters({bool restore = true}) async {
+    if (isLocal) return;
+    try {
+      final fresh = await getIsolateService.get<List<dynamic>>(
+        source: source,
+        serviceType: 'getFilterListContext',
+        filterList: filters,
+        proxyServer: ref.read(androidProxyServerStateProvider),
+      );
+      if (!mounted || fresh.isEmpty) return;
+      setState(() {
+        filters = restore
+            ? restoreSourceFilters(source.id ?? 0, fresh)
+            : fresh;
+      });
+    } catch (_) {}
+  }
+
+  void _reloadDependentFilters() {
+    _filterReload?.cancel();
+    _filterReload = Timer(const Duration(milliseconds: 250), () {
+      _reloadFilters(restore: false);
+    });
+  }
+
   Future<void> _loadHomeSections() async {
     if (isLocal) return;
     try {
@@ -162,7 +191,10 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
   void initState() {
     super.initState();
     _openOnGenre();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _loadHomeSections());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _loadHomeSections();
+      _reloadFilters();
+    });
     _scrollController.addListener(_onScroll);
     _mangaStreamSub = mangaRepository
         .watchBySourceAndLang(source.name, source.lang)
@@ -598,8 +630,10 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
                               builder: (context, setState) {
                                 return FilterSheetBody(
                                   filters: filters,
-                                  onChanged: (values) =>
-                                      setState(() => filters = values),
+                                  onChanged: (values) {
+                                    setState(() => filters = values);
+                                    _reloadDependentFilters();
+                                  },
                                   onReset: () => setState(
                                     () =>
                                         filters = getFilterList(source: source),

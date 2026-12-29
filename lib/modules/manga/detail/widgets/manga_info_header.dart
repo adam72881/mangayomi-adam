@@ -326,6 +326,9 @@ class _MangaInfoHeaderState extends ConsumerState<MangaInfoHeader> {
                       sourceId: widget.manga.sourceId,
                     ),
                   ),
+            sourceId: widget.manga.isLocalArchive! ? null : widget.manga.sourceId,
+            sourceName: widget.manga.source,
+            sourceLang: widget.manga.lang,
           );
     final id = widget.manga.id;
     final cover = ClipRRect(

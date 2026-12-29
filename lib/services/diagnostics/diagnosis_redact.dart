@@ -13,7 +13,7 @@ String redactDiagnosis(String input) {
     return '${match[1]}=<redacted>';
   });
   text = text.replaceAllMapped(_querySecret, (match) {
-    return '${match[1]}=<redacted>';
+    return '${match[1]}<redacted>';
   });
   text = text.replaceAll(_email, '<redacted-email>');
   text = text.replaceAll(_bearer, 'Bearer <redacted>');
@@ -31,7 +31,7 @@ final _assignmentSecret = RegExp(
 );
 
 final _querySecret = RegExp(
-  r'([?&](?:token|sig|signature|key|api_key|auth|password|session|expires)=)[^&\s]+',
+  r'([?&](?:token|access_token|refresh_token|id_token|sig|signature|key|api_key|apikey|auth|password|session|sid|expires|secret)=)[^&\s]+',
   caseSensitive: false,
 );
 

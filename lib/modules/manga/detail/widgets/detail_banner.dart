@@ -58,6 +58,9 @@ class DetailBanner extends ConsumerWidget {
                         height: 300,
                         fit: BoxFit.cover,
                         maxBytes: 512 << 10,
+                        sourceId: manga.isLocalArchive! ? null : manga.sourceId,
+                        sourceName: manga.source,
+                        sourceLang: manga.lang,
                       ),
                 Stack(
                   children: [

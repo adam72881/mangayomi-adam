@@ -47,6 +47,9 @@ ImageProvider resolveCoverImage(Manga entry, WidgetRef ref) {
             ),
           )
         : null,
+    sourceId: canUseSourceHeaders ? entry.sourceId : null,
+    sourceName: entry.source,
+    sourceLang: entry.lang,
   );
 }
 

@@ -172,6 +172,7 @@ class _HomeSectionsViewState extends State<HomeSectionsView> {
         errorBuilder: (_, _, _) => const Icon(Icons.folder, size: 22),
       );
     }
+    // shiori: section icon is an emoji from the extension, not app type.
     return Text(icon, style: const TextStyle(fontSize: 18));
   }
 

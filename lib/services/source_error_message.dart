@@ -14,11 +14,23 @@ SourceErrorMessage describeSourceError(Object error, {String? sourceName}) {
       ? 'This source'
       : sourceName!.trim();
 
+  if (lower.contains('needs_user_verification')) {
+    return SourceErrorMessage(
+      reason: '$subject: verifica richiesta dal sito',
+      detail: detail,
+    );
+  }
+  if (lower.contains('login_failed')) {
+    return SourceErrorMessage(
+      reason: '$subject: credenziali non valide.',
+      detail: detail,
+    );
+  }
   if (lower.contains('not_logged_in') ||
       lower.contains('login expired') ||
       lower.contains('not logged in')) {
     return SourceErrorMessage(
-      reason: '$subject needs you to log in again.',
+      reason: '$subject: sessione scaduta. Accedi di nuovo.',
       detail: detail,
     );
   }
@@ -60,5 +72,6 @@ bool isExpiredVideoFailure(String error) {
 
 bool isNotLoggedInError(Object error) {
   final lower = error.toString().toLowerCase();
+  if (lower.contains('login_failed')) return false;
   return lower.contains('not_logged_in') || lower.contains('not logged in');
 }

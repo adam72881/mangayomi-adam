@@ -63,12 +63,24 @@ class SourceLoginStore {
 }
 
 class SourceLoginSession {
-  const SourceLoginSession({this.cookies = '', this.headers = const {}});
+  const SourceLoginSession({
+    this.cookies = '',
+    this.headers = const {},
+    this.allowedLoginDomains = const [],
+    this.sourceBaseUrl,
+  });
 
   final String cookies;
   final Map<String, String> headers;
+  final List<String> allowedLoginDomains;
+  final String? sourceBaseUrl;
 
-  Map<String, dynamic> toJson() => {'cookies': cookies, 'headers': headers};
+  Map<String, dynamic> toJson() => {
+    'cookies': cookies,
+    'headers': headers,
+    'allowedLoginDomains': allowedLoginDomains,
+    if (sourceBaseUrl != null) 'sourceBaseUrl': sourceBaseUrl,
+  };
 
   factory SourceLoginSession.fromJson(Map<String, dynamic> json) {
     final headers = <String, String>{};
@@ -78,9 +90,19 @@ class SourceLoginSession {
         headers['$key'] = '$value';
       });
     }
+    final domains = <String>[];
+    final rawDomains = json['allowedLoginDomains'];
+    if (rawDomains is List) {
+      for (final item in rawDomains) {
+        final domain = '$item'.trim();
+        if (domain.isNotEmpty) domains.add(domain);
+      }
+    }
     return SourceLoginSession(
       cookies: json['cookies']?.toString() ?? '',
       headers: headers,
+      allowedLoginDomains: domains,
+      sourceBaseUrl: json['sourceBaseUrl']?.toString(),
     );
   }
 
@@ -109,7 +131,19 @@ class SourceLoginSession {
         headers.putIfAbsent('$key', () => '$value');
       });
     }
-    return SourceLoginSession(cookies: cookieHeader, headers: headers);
+    final domains = <String>[];
+    final rawDomains = result['allowedLoginDomains'];
+    if (rawDomains is List) {
+      for (final item in rawDomains) {
+        final domain = '$item'.trim();
+        if (domain.isNotEmpty) domains.add(domain);
+      }
+    }
+    return SourceLoginSession(
+      cookies: cookieHeader,
+      headers: headers,
+      allowedLoginDomains: domains,
+    );
   }
 }
 

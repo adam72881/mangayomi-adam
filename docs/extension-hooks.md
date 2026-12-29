@@ -2,7 +2,7 @@
 
 This file is the contract for a JavaScript extension on Mangayomi **0.9.98**
 (API version **4**). Every statement below was checked against the app code
-on this branch. Build number **0.9.98+134**.
+on this branch. Build number **0.9.98+135**.
 
 An extension written for upstream Mangayomi 0.9.97 still runs. Extra
 arguments are ignored by an older function signature. The class name must be
@@ -590,11 +590,17 @@ When it runs:
 
 How the session is reused:
 
-- Later `Client` requests for that source add session headers that the
-  request does not already have, and merge session cookies into the
-  `Cookie` header when the cookie name is not already present.
-- `getHeaders` is still called for source headers. Image requests also call
-  `getImageHeaders("")`. The URL argument is the empty string on that path.
+- Later `Client` requests add session headers and cookies only when the
+  request host is the source host, a subdomain of it, or a host listed in
+  `allowedLoginDomains` on the `login` result. CDN, image, and translation
+  hosts do not receive the session unless the extension declares them.
+- `getHeaders` is still called for source headers. Each image request calls
+  `getImageHeaders(url)` with the real image URL.
+- A login field with `type: "otp"` is never stored. Automatic re-login does
+  not run when the source declares an OTP field. The reader enters a new code.
+- `LOGIN_FAILED` means the credentials were rejected. `NOT_LOGGED_IN` means
+  the session expired. `NEEDS_USER_VERIFICATION` optionally followed by an
+  `https` URL opens **Verifica richiesta dal sito** for that check only.
 
 When a source call throws an error whose text contains `NOT_LOGGED_IN` or
 `not logged in`, the app calls `login` once with the stored fields and
@@ -638,6 +644,7 @@ redacts known secret patterns, and a log line can still be copied.
 ```javascript
 mangayomi.apiVersion; // 4
 mangayomi.appVersion; // "0.9.98"
+mangayomi.build;      // 135
 mangayomi.os;         // Platform.operatingSystem, for example "ios"
 mangayomi.features;   // array of the flags below
 mangayomi.has("episodes");
@@ -718,8 +725,11 @@ for a real failure.
 
 ## 9. Filters
 
-Opening the filter sheet calls `getFilterList({ filters: currentFilters })`.
-If that call fails, the page uses `getFilterList()` with no argument.
+The first browse load awaits `getFilterList({ filters: currentFilters })`.
+Opening Popular, Latest, or Filter does the same. Changing a parent filter
+calls it again after a short delay so dependent options can change.
+If that call fails, the page keeps the filters already shown.
+Saved selections match an option `value`, then its `name`, then the old index.
 
 ```javascript
 getFilterList() {
@@ -772,7 +782,8 @@ getWebViewUrl(url) { return url; }
 ```
 
 - `getHeaders` is called with the source `baseUrl`.
-- `getImageHeaders` is called with `""` when image headers are collected.
+- `getImageHeaders(url)` is called with the real image URL for covers,
+  thumbnails, episode thumbnails, and reader pages.
 - `getCover` is called when a cover is missing. The return value may be an
   `https` URL, a `data:image` URL, or raw Base64 of an image.
 - If an episode row has no `thumbnailUrl`, the row calls `getThumbnail(url)`
@@ -1086,8 +1097,11 @@ class DefaultExtension extends MProvider {
 }
 ```
 
-Torrent variant of `getVideoList`, only when the index sets
-`typeSource` to `torrent`:
+A video is opened as a torrent when its URL starts with `magnet:`, ends
+with `.torrent`, or the video sets `isTorrent: true` or `type: "torrent"`.
+Other videos from the same extension stay HTTP. A source whose index sets
+`typeSource` to `torrent` still treats unmarked URLs as torrents, so older
+torrent extensions keep working:
 
 ```javascript
 async getVideoList(url) {
@@ -1117,3 +1131,33 @@ enters the repository name and a token in Diagnosi. The default repository
 name is `adam72881/mangayomi-diagnostics`. The app does not create the
 repository. The token needs permission to write contents of that private
 repo and is stored in the keychain.
+
+The report starts with app version, build number, API version, OS version,
+and the name, id, and version of extensions that appear in the events.
+
+## 15. API status
+
+None of these rows has been tested on an iPhone.
+
+| API | UI-wired | Runtime only | Unit-tested | iPhone |
+| --- | --- | --- | --- | --- |
+| Listing cache key from full filter state | yes | | yes | no |
+| `getImageHeaders(url)` | yes | | yes, helper | no |
+| Login session limited to source domains | yes | | yes | no |
+| OTP not stored | yes | | yes | no |
+| Sensitive settings export | yes | | yes | no |
+| `AbortController` cancels the request | yes | | yes, cancel registry | no |
+| Retry off for POST unless `retry: true` | yes | | yes | no |
+| Diagnosis header with versions | yes | | yes, redaction | no |
+| Episode page progress | yes | | no | no |
+| Saved episode cursor and page retry | yes | | yes, store | no |
+| Per-video torrent or HTTP | yes | | yes | no |
+| Async `getFilterList` and dependent reload | yes | | yes, saved values | no |
+| `mangayomi.build` | | yes | no | no |
+| Cover refresh through `getCover` | yes | | yes, helper | no |
+| `NEEDS_USER_VERIFICATION` prompt | yes | | yes, error text | no |
+
+`mangayomi.has(name)` means the runtime lists that flag. It is not, by
+itself, proof that a screen calls the hook. The flags in this build match
+hooks the UI calls, except `webview`, which is the hidden Cloudflare and
+script web view.

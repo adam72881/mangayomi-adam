@@ -20,6 +20,10 @@ class SourcePreference {
   String? dependsOn;
   String? showWhen;
 
+  /// Declared by the extension. Not stored in Isar.
+  @ignore
+  bool? sensitive;
+
   SourcePreference({
     this.id = Isar.autoIncrement,
     this.sourceId,
@@ -32,6 +36,7 @@ class SourcePreference {
     this.buttonPreference,
     this.dependsOn,
     this.showWhen,
+    this.sensitive,
   });
 
   Map<String, dynamic> toJson() => {
@@ -50,6 +55,7 @@ class SourcePreference {
     if (buttonPreference != null) 'buttonPreference': buttonPreference!.toJson(),
     if (dependsOn != null) 'dependsOn': dependsOn,
     if (showWhen != null) 'showWhen': showWhen,
+    if (sensitive != null) 'sensitive': sensitive,
   };
 
   factory SourcePreference.fromJson(Map<String, dynamic> json) {
@@ -79,6 +85,7 @@ class SourcePreference {
           : null,
       dependsOn: json['dependsOn']?.toString(),
       showWhen: json['showWhen']?.toString(),
+      sensitive: json['sensitive'] == true,
     );
   }
 }

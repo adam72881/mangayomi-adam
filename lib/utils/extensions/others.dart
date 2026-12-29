@@ -191,6 +191,9 @@ extension UChapDataPreloadExtensions on UChapDataPreload {
                   ),
                 ),
             },
+            sourceId: data.chapter!.manga.value!.sourceId,
+            sourceName: data.chapter!.manga.value!.source,
+            sourceLang: data.chapter!.manga.value!.lang,
           ) as ImageProvider<Object>;
   }
 }

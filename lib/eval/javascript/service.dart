@@ -444,8 +444,14 @@ var extention = new DefaultExtension();
 
   Future<FilterList> getFilterListAsync({Map<String, dynamic>? context}) async {
     try {
+      final filters = context?['filters'];
+      final payload = {
+        'filters': filters is List
+            ? filterValuesListToJson(filters)
+            : filters ?? const [],
+      };
       final raw = await _extensionCallAsync<dynamic>(
-        'getFilterList(${jsonEncode(context ?? {})})',
+        'getFilterList(${jsonEncode(payload)})',
       );
       if (raw is List) return FilterList(fromJsonFilterValuesToList(raw));
     } catch (_) {}

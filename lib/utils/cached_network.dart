@@ -33,6 +33,9 @@ ImageProvider coverProvider(
   int maxBytes = _coverMaxBytes,
   bool cache = true,
   Duration? cacheMaxAge,
+  int? sourceId,
+  String? sourceName,
+  String? sourceLang,
 }) {
   final embedded = decodeDataImage(url);
   if (embedded != null) return MemoryImage(embedded);
@@ -42,6 +45,9 @@ ImageProvider coverProvider(
       headers: headers,
       cache: cache,
       cacheMaxAge: cacheMaxAge,
+      sourceId: sourceId,
+      sourceName: sourceName,
+      sourceLang: sourceLang,
       // A cover from a host that does not answer gives up and shows its
       // title, rather than staying an empty tile for minutes.
       timeLimit: const Duration(seconds: 20),
@@ -59,10 +65,19 @@ Widget cachedNetworkImage({
   AlignmentGeometry? alignment,
   bool useCustomNetworkImage = true,
   Widget errorWidget = const Icon(Symbols.error_rounded, fill: 1, size: 50),
+  int? sourceId,
+  String? sourceName,
+  String? sourceLang,
 }) {
   return ExtendedImage(
     image: useCustomNetworkImage
-        ? CustomExtendedNetworkImageProvider(imageUrl, headers: headers)
+        ? CustomExtendedNetworkImageProvider(
+            imageUrl,
+            headers: headers,
+            sourceId: sourceId,
+            sourceName: sourceName,
+            sourceLang: sourceLang,
+          )
         : ExtendedNetworkImageProvider(imageUrl, headers: headers),
     width: width,
     height: height,
@@ -89,11 +104,20 @@ Widget cachedCompressedNetworkImage({
   bool useCustomNetworkImage = true,
   Widget errorWidget = const Icon(Symbols.error_rounded, fill: 1, size: 50),
   int maxBytes = 5 << 10,
+  int? sourceId,
+  String? sourceName,
+  String? sourceLang,
 }) {
   return ExtendedImage(
     image: ExtendedResizeImage(
       useCustomNetworkImage
-          ? CustomExtendedNetworkImageProvider(imageUrl, headers: headers)
+          ? CustomExtendedNetworkImageProvider(
+              imageUrl,
+              headers: headers,
+              sourceId: sourceId,
+              sourceName: sourceName,
+              sourceLang: sourceLang,
+            )
           : ExtendedNetworkImageProvider(imageUrl, headers: headers),
       maxBytes: maxBytes,
     ),

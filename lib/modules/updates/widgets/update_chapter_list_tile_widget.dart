@@ -38,6 +38,9 @@ class UpdateChapterListTileWidget extends ConsumerWidget {
               sourceId: manga.sourceId,
             ),
           ),
+          sourceId: manga.sourceId,
+          sourceName: manga.source,
+          sourceLang: manga.lang,
         );
 
   /// The cover, the title and the chapter. [openDetail] lets the cover open

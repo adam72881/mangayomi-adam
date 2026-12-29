@@ -22,6 +22,7 @@ import 'package:mangayomi/providers/l10n_providers.dart';
 import 'package:mangayomi/providers/storage_provider.dart';
 import 'package:mangayomi/router/router.dart';
 import 'package:mangayomi/services/download_manager/download_isolate_pool.dart';
+import 'package:mangayomi/services/image_headers.dart';
 import 'package:mangayomi/services/download_manager/download_queue_order.dart';
 import 'package:mangayomi/services/download_manager/m_downloader.dart';
 import 'package:mangayomi/services/get_video_list.dart';
@@ -468,6 +469,16 @@ Future<void> downloadChapter(
           }
           Map<String, String> pageHeaders = headers;
           pageHeaders.addAll(page.headers ?? {});
+          if (itemType == ItemType.manga) {
+            pageHeaders.addAll(
+              imageHeadersForUrl(
+                sourceId: manga.sourceId,
+                sourceName: manga.source,
+                lang: manga.lang,
+                url: page.url,
+              ),
+            );
+          }
 
           if (itemType == ItemType.manga) {
             final existing = findDownloadedPageFile(chapterDirectory, index);

@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter_qjs/flutter_qjs.dart';
 import 'package:mangayomi/models/source.dart';
+import 'package:mangayomi/app_build.dart';
 import 'package:mangayomi/services/extension_cache.dart';
 
 /// Optional APIs a source can call: capability flags and a small cache.
@@ -33,8 +34,9 @@ void installJsAdvancedApi(JavascriptRuntime runtime, Source source) {
   final os = Platform.operatingSystem;
   runtime.evaluate('''
 globalThis.mangayomi = {
-  apiVersion: 4,
-  appVersion: "0.9.98",
+  apiVersion: $appApiVersion,
+  appVersion: "$appVersionName",
+  build: $appBuildNumber,
   os: ${jsonEncode(os)},
   features: [
     "polyfills",

@@ -8,6 +8,7 @@ import 'package:go_router/go_router.dart';
 import 'package:mangayomi/eval/javascript/service.dart';
 import 'package:mangayomi/eval/lib.dart';
 import 'package:mangayomi/eval/model/m_bridge.dart';
+import 'package:mangayomi/services/sensitive_preferences.dart';
 import 'package:mangayomi/services/source_preference_visibility.dart';
 import 'package:mangayomi/eval/model/source_preference.dart';
 import 'package:mangayomi/repositories/source_repository.dart';
@@ -25,6 +26,8 @@ import 'package:mangayomi/modules/more/settings/browse/providers/browse_state_pr
 import 'package:mangayomi/services/http/m_client.dart';
 import 'package:mangayomi/services/source_error_message.dart';
 import 'package:mangayomi/services/source_login.dart';
+import 'package:mangayomi/modules/browse/extension/user_verification_prompt.dart';
+import 'package:mangayomi/services/user_verification.dart';
 import 'package:mangayomi/services/source_login_store.dart';
 import 'package:mangayomi/utils/language.dart';
 import 'package:mangayomi/utils/platform_utils.dart';
@@ -90,6 +93,22 @@ class _ExtensionDetailState extends ConsumerState<ExtensionDetail> {
       if (mounted) setState(() => _loggedIn = true);
       botToast('Logged in');
     } catch (error) {
+      if (needsUserVerification(error)) {
+        final verified = await promptUserVerification(source, error);
+        if (verified) {
+          try {
+            await loginSource(source, values);
+            if (mounted) setState(() => _loggedIn = true);
+            botToast('Logged in');
+            return;
+          } catch (retryError) {
+            botToast(
+              describeSourceError(retryError, sourceName: source.name).reason,
+            );
+            return;
+          }
+        }
+      }
       botToast(describeSourceError(error, sourceName: source.name).reason);
     }
   }
@@ -121,6 +140,7 @@ class _ExtensionDetailState extends ConsumerState<ExtensionDetail> {
               ..sourceId = source.id,
       ];
       for (final preference in imported) {
+        if (!importMayWritePreference(preference)) continue;
         await setPreferenceSetting(preference, source);
       }
       if (!mounted) return;
@@ -281,9 +301,12 @@ class _ExtensionDetailState extends ConsumerState<ExtensionDetail> {
                     icon: Symbols.upload_rounded,
                     title: 'Esporta impostazioni',
                     onTap: () async {
-                      final payload = jsonEncode([
-                        for (final pref in sourcePreference!) pref.toJson(),
-                      ]);
+                      final declared = getSourcePreference(source: source);
+                      final payload = jsonEncode(
+                        exportablePreferences(
+                          declared.isEmpty ? sourcePreference! : declared,
+                        ),
+                      );
                       await SharePlus.instance.share(
                         ShareParams(text: payload, subject: source.name),
                       );

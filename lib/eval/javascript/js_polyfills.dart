@@ -248,16 +248,19 @@ void installJsPolyfills(JavascriptRuntime runtime) {
       var method = String(options.method || "GET").toUpperCase();
       var headers = options.headers || {};
       var timeoutMs = options.timeout || 30000;
+      var requestId = "fetch-" + Date.now() + "-" + Math.random();
+      var callOptions = { requestId: requestId, retry: options.retry };
       var request;
-      if (method === "GET") request = client.get(String(url), headers, timeoutMs);
-      else if (method === "HEAD") request = client.head(String(url), headers, timeoutMs);
-      else request = client.post(String(url), headers, options.body, timeoutMs);
+      if (method === "GET") request = client.get(String(url), headers, timeoutMs, callOptions);
+      else if (method === "HEAD") request = client.head(String(url), headers, timeoutMs, callOptions);
+      else request = client.post(String(url), headers, options.body, timeoutMs, callOptions);
       var response = await new Promise(function (resolve, reject) {
         var settled = false;
         if (signal) {
           var previous = signal.onabort;
           signal.onabort = function () {
             if (typeof previous === "function") previous();
+            sendMessage("http_cancel", JSON.stringify([requestId]));
             if (settled) return;
             settled = true;
             var error = new Error("AbortError");

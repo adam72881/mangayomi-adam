@@ -5,8 +5,18 @@ import 'package:flutter_qjs/flutter_qjs.dart';
 import 'package:http_interceptor/http_interceptor.dart';
 import 'package:mangayomi/eval/http_response_extensions.dart';
 import 'package:mangayomi/eval/model/m_source.dart';
+import 'package:http/io_client.dart';
 import 'package:mangayomi/services/http/m_client.dart';
+import 'package:mangayomi/services/http_retry_policy.dart';
 import 'package:http/http.dart' as http;
+
+final _inflightHttp = <String, HttpClient>{};
+
+/// Closes the underlying client for one extension request.
+void cancelExtensionHttp(String requestId) {
+  final client = _inflightHttp.remove(requestId);
+  client?.close(force: true);
+}
 
 class JsHttpClient {
   late JavascriptRuntime runtime;
@@ -33,22 +43,27 @@ class JsHttpClient {
     }
 
     runtime.onMessage('http_head', (dynamic args) async {
-      return await _toHttpResponse(client(args[1]), "HEAD", args);
+      return await _toHttpResponse(client(args[1]), "HEAD", args, source);
     });
     runtime.onMessage('http_get', (dynamic args) async {
-      return await _toHttpResponse(client(args[1]), "GET", args);
+      return await _toHttpResponse(client(args[1]), "GET", args, source);
     });
     runtime.onMessage('http_post', (dynamic args) async {
-      return await _toHttpResponse(client(args[1]), "POST", args);
+      return await _toHttpResponse(client(args[1]), "POST", args, source);
     });
     runtime.onMessage('http_put', (dynamic args) async {
-      return await _toHttpResponse(client(args[1]), "PUT", args);
+      return await _toHttpResponse(client(args[1]), "PUT", args, source);
     });
     runtime.onMessage('http_delete', (dynamic args) async {
-      return await _toHttpResponse(client(args[1]), "DELETE", args);
+      return await _toHttpResponse(client(args[1]), "DELETE", args, source);
     });
     runtime.onMessage('http_patch', (dynamic args) async {
-      return await _toHttpResponse(client(args[1]), "PATCH", args);
+      return await _toHttpResponse(client(args[1]), "PATCH", args, source);
+    });
+    runtime.onMessage('http_cancel', (dynamic args) {
+      final id = args is List && args.isNotEmpty ? '${args[0]}' : '$args';
+      cancelExtensionHttp(id);
+      return null;
     });
     runtime.onMessage('http_get_bytes', (dynamic args) async {
       final url = args[2] as String;
@@ -57,15 +72,31 @@ class JsHttpClient {
       try {
         final httpClient = client(args[1]);
         final headers = (args[3] as Map?)?.toMapStringString;
+        final options = _optionsOf(args, 4);
         final timeout = _timeoutOf(args, 4);
-        var response = await httpClient
-            .get(Uri.parse(url), headers: headers)
-            .timeout(timeout);
-        if (response.statusCode == 429) {
+        var response = await _sendCancellable(
+          source: source,
+          method: 'GET',
+          url: url,
+          headers: headers,
+          body: null,
+          timeout: timeout,
+          requestId: options.requestId,
+          fallback: httpClient,
+        );
+        if (response.statusCode == 429 &&
+            httpMethodMayRetry('GET', retry: options.retry)) {
           await _waitRetryAfter(response.headers['retry-after']);
-          response = await httpClient
-              .get(Uri.parse(url), headers: headers)
-              .timeout(timeout);
+          response = await _sendCancellable(
+            source: source,
+            method: 'GET',
+            url: url,
+            headers: headers,
+            body: null,
+            timeout: timeout,
+            requestId: options.requestId,
+            fallback: httpClient,
+          );
         }
         return jsonEncode({
           'statusCode': response.statusCode,
@@ -89,19 +120,22 @@ class Client {
         );
         return JSON.parse(result);
     }
-    async get(url, headers, timeoutMs) {
+    async get(url, headers, timeoutMs, options) {
         headers = headers;
         const result = await sendMessage(
             "http_get",
-            JSON.stringify([null, this.reqcopyWith, url, headers, timeoutMs || 30000])
+            JSON.stringify([null, this.reqcopyWith, url, headers, timeoutMs || 30000, options || null])
         );
         return JSON.parse(result);
     }
-    async post(url, headers, body, timeoutMs) {
+    cancel(requestId) {
+        sendMessage("http_cancel", JSON.stringify([requestId]));
+    }
+    async post(url, headers, body, timeoutMs, options) {
         headers = headers;
         const result = await sendMessage(
             "http_post",
-            JSON.stringify([null, this.reqcopyWith, url, headers, body, timeoutMs || 30000])
+            JSON.stringify([null, this.reqcopyWith, url, headers, body, timeoutMs || 30000, options || null])
         );
         return JSON.parse(result);
     }
@@ -186,9 +220,19 @@ void _leaveHost(String host) {
 
 Duration _timeoutOf(List args, int index) {
   if (args.length <= index) return const Duration(seconds: 30);
-  final ms = (args[index] as num?)?.toInt() ?? 30000;
+  final raw = args[index];
+  final fromOptions = readHttpCallOptions(
+    args.length > index + 1 ? args[index + 1] : null,
+  ).timeoutMs;
+  final ms = raw is num ? raw.toInt() : (fromOptions ?? 30000);
   final clamped = ms < 1000 ? 1000 : (ms > 120000 ? 120000 : ms);
   return Duration(milliseconds: clamped);
+}
+
+({bool? retry, String? requestId}) _optionsOf(List args, int timeoutIndex) {
+  final trailing = args.length > timeoutIndex + 1 ? args[timeoutIndex + 1] : null;
+  final parsed = readHttpCallOptions(trailing);
+  return (retry: parsed.retry, requestId: parsed.requestId);
 }
 
 Future<void> _waitRetryAfter(String? header) async {
@@ -196,14 +240,66 @@ Future<void> _waitRetryAfter(String? header) async {
   await Future<void>.delayed(Duration(seconds: wait.clamp(1, 30)));
 }
 
-Future<String> _toHttpResponse(Client client, String method, List args) async {
+Future<String> _toHttpResponse(
+  Client client,
+  String method,
+  List args,
+  MSource? source,
+) async {
   final url = args[2] as String;
   final host = Uri.tryParse(url)?.host ?? '';
   await _enterHost(host);
   try {
-    return await _sendHttp(client, method, args);
+    return await _sendHttp(client, method, args, source);
   } finally {
     _leaveHost(host);
+  }
+}
+
+Future<http.Response> _sendCancellable({
+  required MSource? source,
+  required String method,
+  required String url,
+  required Map<String, String>? headers,
+  required Object? body,
+  required Duration timeout,
+  required String? requestId,
+  required Client fallback,
+}) async {
+  if (requestId == null || requestId.isEmpty) {
+    final future = switch (method) {
+      'HEAD' => fallback.head(Uri.parse(url), headers: headers),
+      'GET' => fallback.get(Uri.parse(url), headers: headers),
+      'POST' => fallback.post(Uri.parse(url), headers: headers, body: body),
+      'PUT' => fallback.put(Uri.parse(url), headers: headers, body: body),
+      'DELETE' => fallback.delete(Uri.parse(url), headers: headers, body: body),
+      _ => fallback.patch(Uri.parse(url), headers: headers, body: body),
+    };
+    return future.timeout(timeout);
+  }
+  final io = HttpClient();
+  _inflightHttp[requestId] = io;
+  final client = IOClient(io);
+  try {
+    final request = http.Request(method, Uri.parse(url));
+    if (headers != null) request.headers.addAll(headers);
+    if (body is String) {
+      request.body = body;
+    } else if (body is List<int>) {
+      request.bodyBytes = body;
+    } else if (body is Map) {
+      request.body = json.encode(body);
+    }
+    final intercepted = await MCookieManager(
+      null,
+      sourceId: source?.id,
+      sourceBaseUrl: source?.baseUrl,
+    ).interceptRequest(request: request);
+    final streamed = await client.send(intercepted).timeout(timeout);
+    return await http.Response.fromStream(streamed);
+  } finally {
+    _inflightHttp.remove(requestId);
+    client.close();
   }
 }
 
@@ -214,10 +310,18 @@ bool _isJsonBody(Map<String, String>? headers) {
   return type?.contains('application/json') ?? false;
 }
 
-Future<String> _sendHttp(Client client, String method, List args) async {
+Future<String> _sendHttp(
+  Client client,
+  String method,
+  List args,
+  MSource? source,
+) async {
   final url = args[2] as String;
   final headers = (args[3] as Map?)?.toMapStringString;
-  final body = args.length >= 5
+  // GET and HEAD put the timeout at index 4. Only methods with a body use
+  // index 4 as the body.
+  final hasBody = method != 'GET' && method != 'HEAD';
+  final body = hasBody && args.length >= 5
       ? args[4] is List
             ? args[4] as List
             : args[4] is String
@@ -225,36 +329,31 @@ Future<String> _sendHttp(Client client, String method, List args) async {
             : (args[4] as Map?)?.toMapStringDynamic
       : null;
 
-  final timeout = method == 'GET' || method == 'HEAD'
-      ? _timeoutOf(args, 4)
-      : _timeoutOf(args, 5);
+  final timeoutIndex = method == 'GET' || method == 'HEAD' ? 4 : 5;
+  final timeout = _timeoutOf(args, timeoutIndex);
+  final options = _optionsOf(args, timeoutIndex);
+  final allowRetry = httpMethodMayRetry(method, retry: options.retry);
 
   Future<http.Response> sendOnce() async {
-    if (_isJsonBody(headers) && method != 'GET' && method != 'HEAD') {
-      // A Request body can be sent only once, so each attempt builds a new one.
-      final request = http.Request(method, Uri.parse(url));
-      request.headers.addAll(headers ?? {});
-      // A source that already serialized the body must not be encoded again.
-      request.body = body is String ? body : json.encode(body);
-      final streamed = await client
-          .send(request)
-          .timeout(timeout);
-      return http.Response.fromStream(streamed);
-    }
-    final future = switch (method) {
-      "HEAD" => client.head(Uri.parse(url), headers: headers),
-      "GET" => client.get(Uri.parse(url), headers: headers),
-      "POST" => client.post(Uri.parse(url), headers: headers, body: body),
-      "PUT" => client.put(Uri.parse(url), headers: headers, body: body),
-      "DELETE" => client.delete(Uri.parse(url), headers: headers, body: body),
-      _ => client.patch(Uri.parse(url), headers: headers, body: body),
-    };
-    return future.timeout(timeout);
+    final payload = _isJsonBody(headers) && method != 'GET' && method != 'HEAD'
+        ? (body is String ? body : json.encode(body))
+        : body;
+    return _sendCancellable(
+      source: source,
+      method: method,
+      url: url,
+      headers: headers,
+      body: payload,
+      timeout: timeout,
+      requestId: options.requestId,
+      fallback: client,
+    );
   }
 
   http.Response? response;
   Object? lastError;
-  for (var attempt = 1; attempt <= 3; attempt++) {
+  final attempts = allowRetry ? 3 : 1;
+  for (var attempt = 1; attempt <= attempts; attempt++) {
     try {
       response = await sendOnce();
       lastError = null;
@@ -263,10 +362,11 @@ Future<String> _sendHttp(Client client, String method, List args) async {
       response = null;
     }
     // A successful first response is returned immediately. Retries happen
-    // only after a timeout, a 429, or a 5xx.
+    // only after a timeout, a 429, or a 5xx, and only when the method allows it.
     final status = response?.statusCode ?? 0;
-    final retryable = lastError != null || status == 429 || status >= 500;
-    if (!retryable || attempt == 3) break;
+    final retryable =
+        allowRetry && (lastError != null || status == 429 || status >= 500);
+    if (!retryable || attempt == attempts) break;
     if (status == 429) {
       await _waitRetryAfter(response?.headers['retry-after']);
     } else {
