@@ -32,7 +32,11 @@ Future<void> showUpdateDialog(BuildContext context, UpdateInfo update) {
     return showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text('Aggiornamento ${update.version}'),
+        title: Text(
+          update.build.isEmpty
+              ? 'Aggiornamento ${update.version}'
+              : 'Aggiornamento ${update.version} (${update.build})',
+        ),
         content: SingleChildScrollView(child: Text(update.notes)),
         actions: [
           TextButton(

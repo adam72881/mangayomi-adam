@@ -58,6 +58,24 @@ class TotalChapterCacheSizeState extends _$TotalChapterCacheSizeState {
     return 0;
   }
 
+  /// Cover files only. Called when the storage screen opens, not at startup.
+  Future<int> coverCacheBytes() async {
+    try {
+      return await _getdirectorySize(
+        await _storage.getCacheDirectory('cacheimagemanga'),
+      );
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  Future<void> clearCoverCache() async {
+    try {
+      final dir = await _storage.getCacheDirectory('cacheimagemanga');
+      if (dir.existsSync()) await dir.delete(recursive: true);
+    } catch (_) {}
+  }
+
   Future<int> _getdirectorySize(Directory directory) async {
     try {
       if (await directory.exists()) {

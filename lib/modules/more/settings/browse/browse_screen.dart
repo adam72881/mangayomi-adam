@@ -10,6 +10,7 @@ import 'package:mangayomi/repositories/source_repository.dart';
 import 'package:mangayomi/models/manga.dart';
 import 'package:mangayomi/modules/main_view/providers/tv_mode_provider.dart';
 import 'package:mangayomi/modules/more/settings/browse/diagnosis_screen.dart';
+import 'package:mangayomi/modules/more/settings/browse/saved_logins_screen.dart';
 import 'package:mangayomi/modules/more/settings/browse/providers/browse_state_provider.dart';
 import 'package:mangayomi/modules/browse/widgets/extension_server_warning_banner.dart';
 import 'package:mangayomi/providers/l10n_providers.dart';
@@ -115,6 +116,15 @@ class BrowseSScreen extends ConsumerWidget {
                 value: developerMode,
                 onChanged: (v) =>
                     ref.read(developerModeStateProvider.notifier).set(v),
+              ),
+              ShioriSettingRow(
+                title: 'Accessi salvati',
+                subtitle: 'Esci da un sito o da tutti',
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const SavedLoginsScreen(),
+                  ),
+                ),
               ),
               if (developerMode)
                 ShioriSettingRow(

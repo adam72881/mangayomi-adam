@@ -91,7 +91,7 @@ class _ExtensionDetailState extends ConsumerState<ExtensionDetail> {
     try {
       await loginSource(source, values);
       if (mounted) setState(() => _loggedIn = true);
-      botToast('Logged in');
+      botToast('Accesso effettuato');
     } catch (error) {
       if (needsUserVerification(error)) {
         final verified = await promptUserVerification(source, error);
@@ -99,7 +99,7 @@ class _ExtensionDetailState extends ConsumerState<ExtensionDetail> {
           try {
             await loginSource(source, values);
             if (mounted) setState(() => _loggedIn = true);
-            botToast('Logged in');
+            botToast('Accesso effettuato');
             return;
           } catch (retryError) {
             botToast(
@@ -245,13 +245,13 @@ class _ExtensionDetailState extends ConsumerState<ExtensionDetail> {
                 if (_supportsLogin)
                   ShioriSettingRow(
                     icon: Symbols.login_rounded,
-                    title: _loggedIn ? 'Log in again' : 'Login',
+                    title: _loggedIn ? 'Accedi di nuovo' : 'Accedi',
                     onTap: _login,
                   ),
                 if (_supportsLogin && _loggedIn)
                   ShioriSettingRow(
                     icon: Symbols.logout_rounded,
-                    title: 'Logout',
+                    title: 'Esci',
                     onTap: () async {
                       await logoutSource(source);
                       if (mounted) setState(() => _loggedIn = false);
@@ -367,7 +367,7 @@ class _LoginDialogState extends State<_LoginDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Login'),
+      title: const Text('Accedi'),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -381,7 +381,7 @@ class _LoginDialogState extends State<_LoginDialog> {
                     : TextInputType.text,
                 decoration: InputDecoration(
                   labelText: field.optional
-                      ? '${field.label} (optional)'
+                      ? '${field.label} (facoltativo)'
                       : field.label,
                 ),
               ),
@@ -391,7 +391,7 @@ class _LoginDialogState extends State<_LoginDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('Cancel'),
+          child: const Text('Annulla'),
         ),
         TextButton(
           onPressed: () {
@@ -403,7 +403,7 @@ class _LoginDialogState extends State<_LoginDialog> {
             }
             Navigator.pop(context, values);
           },
-          child: const Text('Login'),
+          child: const Text('Accedi'),
         ),
       ],
     );
