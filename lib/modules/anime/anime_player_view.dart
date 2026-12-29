@@ -815,31 +815,10 @@ class _AnimeStreamPageState extends riv.ConsumerState<AnimeStreamPage>
           );
           _video.value = prefs;
           await _openMedia(prefs, _streamController.getCurrentPosition());
-          return;
         }
       }
-      if (!mounted || widget.videos.length < 2) return;
-      final choice = await showDialog<vid.Video>(
-        context: context,
-        builder: (context) => SimpleDialog(
-          title: const Text('This server failed. Choose another'),
-          children: [
-            for (final video in widget.videos)
-              SimpleDialogOption(
-                onPressed: () => Navigator.pop(context, video),
-                child: Text(video.quality),
-              ),
-          ],
-        ),
-      );
-      if (choice == null || !mounted) return;
-      final prefs = VideoPrefs(
-        videoTrack: VideoTrack(choice.url, choice.quality, choice.quality),
-        headers: choice.headers,
-        isLocal: false,
-      );
-      _video.value = prefs;
-      await _openMedia(prefs, _streamController.getCurrentPosition());
+      // Other servers stay in the existing quality picker. This recovery only
+      // refreshes an expired URL.
     } catch (_) {
       // The existing player error stays visible if the refresh also fails.
     } finally {
