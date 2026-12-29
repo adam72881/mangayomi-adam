@@ -25,6 +25,7 @@ import 'package:mangayomi/modules/manga/detail/widgets/tracking_menu.dart';
 import 'package:mangayomi/modules/widgets/cover_hero.dart';
 import 'package:mangayomi/modules/widgets/custom_extended_image_provider.dart';
 import 'package:mangayomi/providers/l10n_providers.dart';
+import 'package:mangayomi/repositories/manga_repository.dart';
 import 'package:mangayomi/repositories/track_repository.dart';
 import 'package:mangayomi/utils/constant.dart';
 import 'package:mangayomi/utils/extensions/build_context_extensions.dart';
@@ -518,6 +519,38 @@ class _RelatedTitlesState extends State<_RelatedTitles> {
     } catch (_) {}
   }
 
+  Future<void> _openRelated(MManga item) async {
+    final link = item.link?.trim() ?? '';
+    if (link.isEmpty) return;
+    final manga = widget.manga;
+    final existing = mangaRepository.findByLinkAndItemType(
+      link,
+      manga.itemType,
+    );
+    final related =
+        existing ??
+        Manga(
+          name: item.name,
+          link: link,
+          imageUrl: item.imageUrl,
+          source: manga.source,
+          lang: manga.lang,
+          sourceId: manga.sourceId,
+          itemType: manga.itemType,
+          author: item.author ?? '',
+          artist: item.artist ?? '',
+          genre: item.genre ?? const [],
+          status: Status.unknown,
+          description: item.description ?? '',
+          favorite: false,
+        );
+    if (existing == null) {
+      await mangaRepository.save(related);
+    }
+    if (!mounted || related.id == null) return;
+    await context.push('/manga-reader/detail', extra: related.id);
+  }
+
   @override
   Widget build(BuildContext context) {
     final author = widget.manga.author?.trim() ?? '';
@@ -540,7 +573,24 @@ class _RelatedTitlesState extends State<_RelatedTitles> {
         if (_items.isNotEmpty) ...[
           const Text('Correlati'),
           for (final item in _items.take(8))
-            Text(item.name ?? '', maxLines: 1, overflow: TextOverflow.ellipsis),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: (item.imageUrl ?? '').trim().isEmpty
+                  ? null
+                  : Image.network(
+                      item.imageUrl!,
+                      width: 36,
+                      height: 52,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                    ),
+              title: Text(
+                item.name ?? '',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              onTap: () => _openRelated(item),
+            ),
         ],
       ],
     );

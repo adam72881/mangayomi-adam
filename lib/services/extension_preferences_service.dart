@@ -91,8 +91,10 @@ dynamic getPreferenceValue(int sourceId, String key, {Source? source}) {
     return sourcePreference.switchPreferenceCompat!.value;
   } else if (sourcePreference.editTextPreference != null) {
     return sourcePreference.editTextPreference!.value;
+  } else if (sourcePreference.buttonPreference != null) {
+    return null;
   }
-  return sourcePreference.multiSelectListPreference!.values;
+  return sourcePreference.multiSelectListPreference?.values;
 }
 
 /// [source], when given, is the source asking for its own setting. Its

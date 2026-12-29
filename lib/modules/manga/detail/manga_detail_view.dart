@@ -386,11 +386,32 @@ class _MangaDetailViewState extends ConsumerState<MangaDetailView>
                                   ? (chapters.length / 2).ceil()
                                   : chapters.length;
                               if (index == chapterSlots + 1) {
+                                final pageState =
+                                    episodePageCursors[widget.manga!.id];
+                                final progress =
+                                    pageState?.pagesDone != null &&
+                                        pageState?.pagesTotal != null
+                                    ? ' · ${pageState!.pagesDone}/${pageState.pagesTotal}'
+                                    : '';
+                                final partial = pageState?.partial == true
+                                    ? 'Elenco parziale$progress'
+                                    : '';
                                 return Padding(
                                   padding: const EdgeInsets.all(ShioriSpace.s12),
-                                  child: ShioriButton.secondary(
-                                    label: 'Carica altri episodi',
-                                    onPressed: _loadMoreEpisodes,
+                                  child: Column(
+                                    children: [
+                                      if (partial.isNotEmpty)
+                                        Padding(
+                                          padding: const EdgeInsets.only(
+                                            bottom: ShioriSpace.s8,
+                                          ),
+                                          child: Text(partial),
+                                        ),
+                                      ShioriButton.secondary(
+                                        label: 'Carica altri episodi',
+                                        onPressed: _loadMoreEpisodes,
+                                      ),
+                                    ],
                                   ),
                                 );
                               }

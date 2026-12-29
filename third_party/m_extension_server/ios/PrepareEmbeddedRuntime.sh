@@ -1,55 +1,63 @@
 #!/bin/sh
 set -eu
 
-SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
-CACHE_DIR="${HOME}/Library/Caches/m_extension_server/embedded-openjdk-ios13-v16"
+SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
 WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/m-extension-server-zero.XXXXXX")"
 FRAMEWORKS_DIR="${SCRIPT_DIR}/Frameworks"
 RUNTIME_DIR="${SCRIPT_DIR}/Runtime"
 trap 'rm -rf "${WORK_DIR}"' EXIT
 
-SERVER_JAR="${CACHE_DIR}/MExtensionServer-ios.jar"
-OPENJDK_ZIP="${CACHE_DIR}/OpenJDK.xcframework.zip"
-JAVA_BUNDLE_ZIP="${CACHE_DIR}/java_bundle-device.zip"
+# Vendored copies. The kodjodevf ios-runtime-v11 JAR and its checksum
+# 45fd42052750e70663e19ad45669c9cd591df8c89acfcda9a0b15ddd07df57da are gone
+# (repository deleted, no Wayback snapshot). The surviving ios-runtime-v11
+# JAR is 1Selxo/M-Extension-Server commit 221d2220, checksum below, matching
+# that release's published SHA256SUMS.
+VENDOR_DIR="${SCRIPT_DIR}/Vendor"
+SERVER_JAR="${VENDOR_DIR}/MExtensionServer-ios.jar"
+OPENJDK_ZIP="${VENDOR_DIR}/OpenJDK.xcframework.zip"
+JAVA_BUNDLE_ZIP="${VENDOR_DIR}/java_bundle-device.zip"
 
-SERVER_URL="https://github.com/kodjodevf/M-Extension-Server/releases/download/ios-runtime-v11/MExtensionServer-ios.jar"
-SERVER_SHA256="45fd42052750e70663e19ad45669c9cd591df8c89acfcda9a0b15ddd07df57da"
-OPENJDK_URL="https://github.com/1Selxo/Mangatan/releases/download/embedded-openjdk-ios13-v16/OpenJDK.xcframework.zip"
+SERVER_SHA256="d9b38ad454556545f8ab1f32e0d5c3bb8bb7f262560efe741ff82bc0e7452a3d"
 OPENJDK_SHA256="f21681caae40e508647e7f18c9082f27fa9aa67ee7f1376725eae528fa2d38cb"
-JAVA_BUNDLE_URL="https://github.com/1Selxo/Mangatan/releases/download/embedded-openjdk-ios13-v16/java_bundle-device.zip"
 JAVA_BUNDLE_SHA256="15369b9bb9dfdd400c18c56b30e2f6cf316b81d4e0bae5ddd6b1fe72355c4b0b"
+
+sha256_of() {
+  if [ -x /usr/bin/shasum ]; then
+    /usr/bin/shasum -a 256 "$1" | /usr/bin/cut -d ' ' -f 1
+  else
+    sha256sum "$1" | cut -d ' ' -f 1
+  fi
+}
+
+verify_vendored() {
+  file="$1"
+  expected="$2"
+  if [ ! -f "${file}" ]; then
+    echo "Missing vendored runtime file: ${file}" >&2
+    exit 1
+  fi
+  actual="$(sha256_of "${file}")"
+  if [ "${actual}" != "${expected}" ]; then
+    echo "SHA-256 mismatch for ${file}" >&2
+    echo "expected ${expected}" >&2
+    echo "actual   ${actual}" >&2
+    exit 1
+  fi
+}
+
+verify_vendored "${SERVER_JAR}" "${SERVER_SHA256}"
+verify_vendored "${OPENJDK_ZIP}" "${OPENJDK_SHA256}"
+verify_vendored "${JAVA_BUNDLE_ZIP}" "${JAVA_BUNDLE_SHA256}"
+
+if [ "${PREPARE_VERIFY_ONLY:-}" = "1" ]; then
+  echo "Vendored iOS runtime archives match their checksums"
+  exit 0
+fi
 
 if [ -d "${FRAMEWORKS_DIR}/OpenJDKRuntime.xcframework" ] &&
    [ -f "${RUNTIME_DIR}/MExtensionServer.jar" ]; then
   exit 0
 fi
-
-mkdir -p "${CACHE_DIR}"
-
-download_verified() {
-  url="$1"
-  destination="$2"
-  expected="$3"
-  if [ -f "${destination}" ]; then
-    actual="$(/usr/bin/shasum -a 256 "${destination}" | /usr/bin/cut -d ' ' -f 1)"
-    [ "${actual}" = "${expected}" ] && return
-    rm -f "${destination}"
-  fi
-  temporary="${destination}.download"
-  rm -f "${temporary}"
-  /usr/bin/curl --fail --location --retry 3 --output "${temporary}" "${url}"
-  actual="$(/usr/bin/shasum -a 256 "${temporary}" | /usr/bin/cut -d ' ' -f 1)"
-  if [ "${actual}" != "${expected}" ]; then
-    rm -f "${temporary}"
-    echo "SHA-256 mismatch for ${url}" >&2
-    exit 1
-  fi
-  mv "${temporary}" "${destination}"
-}
-
-download_verified "${SERVER_URL}" "${SERVER_JAR}" "${SERVER_SHA256}"
-download_verified "${OPENJDK_URL}" "${OPENJDK_ZIP}" "${OPENJDK_SHA256}"
-download_verified "${JAVA_BUNDLE_URL}" "${JAVA_BUNDLE_ZIP}" "${JAVA_BUNDLE_SHA256}"
 
 JAVA_HOME_EFFECTIVE="${JAVA_HOME:-}"
 if [ ! -x "${JAVA_HOME_EFFECTIVE}/bin/javac" ]; then

@@ -23,7 +23,7 @@ desktop platforms launch a caller-supplied Java executable.
     'm_extension_server_runtime' => ['Runtime/**/*'],
     'm_extension_server_privacy' => ['Resources/PrivacyInfo.xcprivacy'],
   }
-  s.preserve_paths = 'RuntimeSources/**/*', 'PrepareEmbeddedRuntime.sh'
+  s.preserve_paths = 'RuntimeSources/**/*', 'PrepareEmbeddedRuntime.sh', 'Vendor/**/*'
 
   s.pod_target_xcconfig = {
     'DEFINES_MODULE' => 'YES',

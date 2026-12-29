@@ -74,6 +74,9 @@ Future<dynamic> updateMangaDetail(
         page: 1,
         cursor: firstEpisodePage.cursor,
         hasNext: firstEpisodePage.hasNextPage,
+        partial: firstEpisodePage.partial,
+        pagesDone: firstEpisodePage.pagesDone,
+        pagesTotal: firstEpisodePage.pagesTotal,
       );
     }
 

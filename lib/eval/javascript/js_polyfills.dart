@@ -238,13 +238,43 @@ void installJsPolyfills(JavascriptRuntime runtime) {
   if (typeof globalThis.fetch !== "function") {
     globalThis.fetch = async function (url, options) {
       options = options || {};
+      var signal = options.signal;
+      if (signal && signal.aborted) {
+        var aborted = new Error("AbortError");
+        aborted.name = "AbortError";
+        throw aborted;
+      }
       var client = new Client();
       var method = String(options.method || "GET").toUpperCase();
       var headers = options.headers || {};
-      var response;
-      if (method === "GET") response = await client.get(String(url), headers);
-      else if (method === "HEAD") response = await client.head(String(url), headers);
-      else response = await client.post(String(url), headers, options.body);
+      var timeoutMs = options.timeout || 30000;
+      var request;
+      if (method === "GET") request = client.get(String(url), headers, timeoutMs);
+      else if (method === "HEAD") request = client.head(String(url), headers, timeoutMs);
+      else request = client.post(String(url), headers, options.body, timeoutMs);
+      var response = await new Promise(function (resolve, reject) {
+        var settled = false;
+        if (signal) {
+          var previous = signal.onabort;
+          signal.onabort = function () {
+            if (typeof previous === "function") previous();
+            if (settled) return;
+            settled = true;
+            var error = new Error("AbortError");
+            error.name = "AbortError";
+            reject(error);
+          };
+        }
+        request.then(function (value) {
+          if (settled) return;
+          settled = true;
+          resolve(value);
+        }, function (error) {
+          if (settled) return;
+          settled = true;
+          reject(error);
+        });
+      });
       return {
         ok: response.statusCode >= 200 && response.statusCode < 300,
         status: response.statusCode,
