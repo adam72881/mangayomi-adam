@@ -172,7 +172,9 @@ void main() {
     addTearDown(() => debugDefaultTargetPlatformOverride = null);
 
     final router = GoRouter(
-      routes: [GoRoute(path: '/', builder: (context, state) => const SizedBox())],
+      routes: [
+        GoRoute(path: '/', builder: (context, state) => const SizedBox()),
+      ],
     );
     addTearDown(router.dispose);
     final builders = NavDestinationBuilders();
@@ -298,10 +300,10 @@ Future<void> _loadAppFonts() async {
 
   await load(
     'packages/shiori/Figtree',
-    '/workspace/packages/shiori/assets/fonts/Figtree/Figtree-Variable.ttf',
+    'packages/shiori/assets/fonts/Figtree/Figtree-Variable.ttf',
   );
   const symbols =
-      '/workspace/build/unit_test_assets/packages/material_symbols_icons/lib/fonts/MaterialSymbolsRounded.ttf';
+      'build/unit_test_assets/packages/material_symbols_icons/lib/fonts/MaterialSymbolsRounded.ttf';
   await load('MaterialSymbolsRounded', symbols);
   await load('packages/material_symbols_icons/MaterialSymbolsRounded', symbols);
 }

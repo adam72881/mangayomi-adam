@@ -59,6 +59,15 @@ void main() {
       'q=a+b',
     );
     expect(encodeHttpBody('raw', null), 'raw');
+    final legacy = prepareHttpBody({'action': 'favorite'}, {});
+    expect(legacy.body, 'action=favorite');
+    expect(
+      legacy.headers?[HttpHeaders.contentTypeHeader],
+      'application/x-www-form-urlencoded',
+    );
+    final nested = prepareHttpBody({'q': 'a', 'n': 1}, {});
+    expect(nested.body, '{"q":"a","n":1}');
+    expect(nested.headers?[HttpHeaders.contentTypeHeader], 'application/json');
   });
 
   test('cover cache folder is the cover directory', () {
@@ -109,6 +118,22 @@ void main() {
     expect(episodeCursorMayResetToFirstPage(null), isTrue);
     expect(episodeCursorMayResetToFirstPage(1), isTrue);
     expect(episodeCursorMayResetToFirstPage(3), isFalse);
+    expect(
+      episodeCursorShouldAdoptFirstPage(
+        isInit: true,
+        savedPage: 4,
+        savedHasNext: false,
+      ),
+      isFalse,
+    );
+    expect(
+      episodeCursorShouldAdoptFirstPage(
+        isInit: false,
+        savedPage: 4,
+        savedHasNext: false,
+      ),
+      isTrue,
+    );
   });
 
   test('diagnosis redacts a JSON access token', () {

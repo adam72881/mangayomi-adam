@@ -58,6 +58,17 @@ bool episodeCursorMayResetToFirstPage(int? savedPage) {
   return savedPage == null || savedPage <= 1;
 }
 
+/// Manual refresh rechecks from page 1 when the saved list has no next page,
+/// so newly published episodes can appear. Opening the entry keeps a later cursor.
+bool episodeCursorShouldAdoptFirstPage({
+  required bool isInit,
+  required int? savedPage,
+  required bool? savedHasNext,
+}) {
+  if (!isInit && savedHasNext == false) return true;
+  return episodeCursorMayResetToFirstPage(savedPage);
+}
+
 /// Restores a cursor saved before the app was closed.
 Future<void> restoreEpisodePage(int mangaId) async {
   if (episodePageCursors.containsKey(mangaId)) return;

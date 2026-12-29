@@ -61,29 +61,37 @@ class MainMobileBottomNavigation extends StatelessWidget {
     }
 
     final ios = Theme.of(context).platform == TargetPlatform.iOS;
-    // 0.9.7 left the height unset, which is the Material default of 80.
-    // Pinning it on iOS keeps a later theme from growing the bar.
-    const contentHeight = 80.0;
+    // v0.9.5 leaves NavigationBar height and labelBehavior unset, uses a
+    // 30 pt indicator, and lets the bar's own SafeArea add the home inset.
     final bar = NavigationBarTheme(
       data: NavigationBarThemeData(
-        labelTextStyle: WidgetStateProperty.resolveWith((states) {
-          final themed = Theme.of(context).navigationBarTheme.labelTextStyle
-              ?.resolve(states);
-          final base =
-              themed ??
-              Theme.of(context).textTheme.labelMedium ??
-              const TextStyle();
-          return base.copyWith(overflow: TextOverflow.ellipsis);
-        }),
+        labelTextStyle: ios
+            ? const WidgetStatePropertyAll(
+                TextStyle(overflow: TextOverflow.ellipsis),
+              )
+            : WidgetStateProperty.resolveWith((states) {
+                final themed = Theme.of(context)
+                    .navigationBarTheme
+                    .labelTextStyle
+                    ?.resolve(states);
+                final base =
+                    themed ??
+                    Theme.of(context).textTheme.labelMedium ??
+                    const TextStyle();
+                return base.copyWith(overflow: TextOverflow.ellipsis);
+              }),
         indicatorShape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(ShioriShape.sheet),
+          borderRadius: BorderRadius.circular(ios ? 30 : ShioriShape.sheet),
         ),
       ),
       child: NavigationBar(
-        height: ios ? contentHeight : null,
-        animationDuration: ShioriMotion.exitSlow,
+        animationDuration: ios
+            ? const Duration(milliseconds: 500)
+            : ShioriMotion.exitSlow,
         selectedIndex: currentIndex,
-        labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+        labelBehavior: ios
+            ? null
+            : NavigationDestinationLabelBehavior.alwaysShow,
         destinations: buildNavigationWidgetsMobile(ref, dest, context),
         onDestinationSelected: (newIndex) {
           onDestinationSelected(dest[newIndex]);
@@ -91,32 +99,7 @@ class MainMobileBottomNavigation extends StatelessWidget {
       ),
     );
 
-    if (!ios) {
-      return SizedBox(width: context.width(1), height: height, child: bar);
-    }
-
-    // NavigationBar already pads for the home indicator. Strip that inset
-    // before the bar sees it, then add the same inset once underneath, so
-    // the indicator is never counted twice.
-    final inset = MediaQuery.paddingOf(context).bottom;
-    final background =
-        Theme.of(context).navigationBarTheme.backgroundColor ??
-        Theme.of(context).colorScheme.surfaceContainer;
-    return SizedBox(
-      width: context.width(1),
-      height: height ?? contentHeight + inset,
-      child: ColoredBox(
-        color: background,
-        child: Padding(
-          padding: EdgeInsets.only(bottom: inset),
-          child: MediaQuery.removePadding(
-            context: context,
-            removeBottom: true,
-            child: bar,
-          ),
-        ),
-      ),
-    );
+    return SizedBox(width: context.width(1), height: height, child: bar);
   }
 
   static double? _getBottomNavigationHeight(

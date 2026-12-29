@@ -77,10 +77,15 @@ Future<dynamic> updateMangaDetail(
     if (firstEpisodePage != null) {
       getManga.chapters = firstEpisodePage.episodes;
       await restoreEpisodePage(mangaId);
-      final savedPage = episodePageCursors[mangaId]?.page;
+      final saved = episodePageCursors[mangaId];
       // Opening the entry fetches page 1 again. A cursor already past that
-      // page stays, otherwise the next scroll would start over.
-      if (episodeCursorMayResetToFirstPage(savedPage)) {
+      // page stays, otherwise the next scroll would start over. A manual
+      // refresh of a finished list adopts page 1 again so new pages can load.
+      if (episodeCursorShouldAdoptFirstPage(
+        isInit: isInit,
+        savedPage: saved?.page,
+        savedHasNext: saved?.hasNext,
+      )) {
         await rememberEpisodePage(mangaId, (
           page: 1,
           cursor: firstEpisodePage.cursor,

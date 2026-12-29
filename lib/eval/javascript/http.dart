@@ -361,19 +361,25 @@ Future<http.Response> _sendCancellable({
   required Client fallback,
   Map<String, dynamic>? reqcopyWith,
 }) async {
-  final payload = encodeHttpBody(body, headers);
+  final prepared = prepareHttpBody(body, headers);
+  final payload = prepared.body;
+  final sentHeaders = prepared.headers;
   Future<http.Response> sendWith(Client client) {
     final future = switch (method) {
-      'HEAD' => client.head(Uri.parse(url), headers: headers),
-      'GET' => client.get(Uri.parse(url), headers: headers),
-      'POST' => client.post(Uri.parse(url), headers: headers, body: payload),
-      'PUT' => client.put(Uri.parse(url), headers: headers, body: payload),
-      'DELETE' => client.delete(
+      'HEAD' => client.head(Uri.parse(url), headers: sentHeaders),
+      'GET' => client.get(Uri.parse(url), headers: sentHeaders),
+      'POST' => client.post(
         Uri.parse(url),
-        headers: headers,
+        headers: sentHeaders,
         body: payload,
       ),
-      _ => client.patch(Uri.parse(url), headers: headers, body: payload),
+      'PUT' => client.put(Uri.parse(url), headers: sentHeaders, body: payload),
+      'DELETE' => client.delete(
+        Uri.parse(url),
+        headers: sentHeaders,
+        body: payload,
+      ),
+      _ => client.patch(Uri.parse(url), headers: sentHeaders, body: payload),
     };
     return future.timeout(timeout);
   }
@@ -413,29 +419,57 @@ bool _isFormBody(Map<String, String>? headers) {
       false;
 }
 
-/// A map body is JSON, or a form when the content type says so.
+/// Body and headers ready for the HTTP client.
 ///
-/// The HTTP client cannot send a raw map unless every value is a string, and
-/// a nested value used to throw a cast error.
-Object? encodeHttpBody(Object? body, Map<String, String>? headers) {
+/// A string-only map with no content type stays a form body, which is what
+/// `package:http` sent for older extensions. Any other map is JSON. When the
+/// caller set no content type, JSON gets `application/json`.
+({Object? body, Map<String, String>? headers}) prepareHttpBody(
+  Object? body,
+  Map<String, String>? headers,
+) {
+  final nextHeaders = Map<String, String>.from(headers ?? const {});
   if (body is List) {
-    return <int>[
-      for (final item in body)
-        if (item is num) item.toInt(),
-    ];
+    return (
+      body: <int>[
+        for (final item in body)
+          if (item is num) item.toInt(),
+      ],
+      headers: nextHeaders,
+    );
   }
-  if (body is! Map) return body;
-  if (_isFormBody(headers)) {
-    return body.entries
-        .map(
-          (entry) =>
-              '${Uri.encodeQueryComponent('${entry.key}')}='
-              '${Uri.encodeQueryComponent('${entry.value}')}',
-        )
-        .join('&');
+  if (body is! Map) return (body: body, headers: nextHeaders);
+
+  final stringValues = body.values.every((value) => value is String);
+  final form =
+      _isFormBody(nextHeaders) ||
+      (_contentType(nextHeaders) == null && stringValues);
+  if (form) {
+    _setContentType(nextHeaders, 'application/x-www-form-urlencoded');
+    return (
+      body: body.entries
+          .map(
+            (entry) =>
+                '${Uri.encodeQueryComponent('${entry.key}')}='
+                '${Uri.encodeQueryComponent('${entry.value}')}',
+          )
+          .join('&'),
+      headers: nextHeaders,
+    );
   }
-  if (body is String) return body;
-  return json.encode(body);
+  if (_contentType(nextHeaders) == null) {
+    _setContentType(nextHeaders, 'application/json');
+  }
+  return (body: json.encode(body), headers: nextHeaders);
+}
+
+void _setContentType(Map<String, String> headers, String value) {
+  headers[HttpHeaders.contentTypeHeader] = value;
+}
+
+/// Kept for callers that only need the encoded body.
+Object? encodeHttpBody(Object? body, Map<String, String>? headers) {
+  return prepareHttpBody(body, headers).body;
 }
 
 Future<String> _sendHttp(

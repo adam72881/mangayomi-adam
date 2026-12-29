@@ -70,7 +70,7 @@ void main() {
   });
 
   testWidgets(
-    'iOS bar keeps the 0.9.7 height and counts the home indicator once',
+    'iOS bar matches the v0.9.5 NavigationBar height and home inset',
     (tester) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
       addTearDown(() => debugDefaultTargetPlatformOverride = null);
@@ -89,9 +89,15 @@ void main() {
       await tester.pumpWidget(app(useFloatingNav: false));
 
       final host = tester.getRect(find.byType(MainMobileBottomNavigation));
+      final bar = tester.widget<NavigationBar>(find.byType(NavigationBar));
       final label = tester.getRect(find.text('Browse'));
+      // v0.9.5 leaves height unset. Material's default content height is 80,
+      // and the bar's SafeArea adds the 34 pt home indicator once.
+      expect(bar.height, isNull);
+      expect(bar.labelBehavior, isNull);
       expect(host.height, 114);
-      expect(host.bottom - label.bottom, lessThan(60));
+      expect(find.text('Browse'), findsOneWidget);
+      expect(find.text('More'), findsOneWidget);
       expect(label.bottom, lessThanOrEqualTo(host.bottom - 34));
     },
   );

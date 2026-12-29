@@ -97,6 +97,58 @@ void main() {
     expect(bar.value, closeTo(0.5, 0.01));
   });
 
+  test('a failed thumbnail lookup is remembered for the session', () {
+    episodeThumbnailMisses
+      ..clear()
+      ..add('/ep/1');
+    expect(episodeThumbnailMisses.contains('/ep/1'), isTrue);
+    episodeThumbnailMisses.clear();
+  });
+
+  testWidgets('a manga chapter without a thumbnail stays a compact row', (
+    tester,
+  ) async {
+    final chapter = Chapter(
+      mangaId: 1,
+      name: 'Capitolo 12',
+      description: 'Il porto',
+      lastPageRead: '8',
+      isRead: false,
+      itemError: 'unavailable',
+      resolution: '720p',
+    );
+    final manga = Manga(
+      name: 'Serie',
+      source: 'Demo',
+      lang: 'it',
+      itemType: ItemType.manga,
+      author: '',
+      artist: '',
+      genre: const [],
+      imageUrl: '',
+      link: '/serie',
+      status: Status.ongoing,
+      description: '',
+      sourceId: null,
+    );
+    expect(episodeShowsThumbnail(chapter, manga), isFalse);
+    await tester.pumpWidget(
+      _host(
+        CompactChapterRow(
+          chapter: chapter,
+          manga: manga,
+          title: chapter.name!,
+          sourceExist: false,
+        ),
+      ),
+    );
+    expect(find.byType(EpisodeThumbFrame), findsNothing);
+    expect(find.text('Il porto'), findsOneWidget);
+    expect(find.text('720p'), findsOneWidget);
+    expect(find.text('Riprova'), findsOneWidget);
+    expect(find.text('Episodio non disponibile'), findsOneWidget);
+  });
+
   testWidgets('cover card paints a placeholder before any thumbnail arrives', (
     tester,
   ) async {

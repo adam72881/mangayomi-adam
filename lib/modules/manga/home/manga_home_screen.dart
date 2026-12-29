@@ -193,11 +193,17 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
   void initState() {
     super.initState();
     _openOnGenre();
-    if (isLocal) _filtersReady = true;
+    // The listing starts immediately unless a saved filter or a genre has to
+    // be applied first. Waiting on every source blocked the home screen for
+    // the isolate timeout.
+    final waitForFilters =
+        !isLocal &&
+        (widget.genre != null || sourceHasSavedFilters(source.id ?? 0));
+    _filtersReady = !waitForFilters;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _loadHomeSections();
       _reloadFilters().whenComplete(() {
-        if (mounted) setState(() => _filtersReady = true);
+        if (mounted && !_filtersReady) setState(() => _filtersReady = true);
       });
     });
     _scrollController.addListener(_onScroll);

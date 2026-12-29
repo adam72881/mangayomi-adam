@@ -54,22 +54,31 @@ class ChapterListTileWidget extends ConsumerWidget {
       enabled: !isLongPressed,
       // Built again by a swipe, which may have just marked it read.
       builder: (context) {
-        if (coverMode) {
-          return Material(
-            color: chapterList.contains(chapter)
-                ? c.accent.withValues(alpha: Alphas.accentTint)
-                : Colors.transparent,
-            child: InkWell(
-              onTap: () async => _handleInteraction(ref, context),
-              onLongPress: () => _handleInteraction(ref),
-              onSecondaryTap: () => _handleInteraction(ref),
-              child: EpisodeCoverCard(
-                chapter: chapter,
-                manga: manga,
-                title: title,
-                sourceExist: sourceExist,
-              ),
-            ),
+        void retry() => _handleInteraction(ref, context);
+        final Widget row;
+        if (!episodeShowsThumbnail(chapter, manga)) {
+          row = CompactChapterRow(
+            chapter: chapter,
+            manga: manga,
+            title: title,
+            sourceExist: sourceExist,
+            onRetry: retry,
+          );
+        } else if (coverMode) {
+          row = EpisodeCoverCard(
+            chapter: chapter,
+            manga: manga,
+            title: title,
+            sourceExist: sourceExist,
+            onRetry: retry,
+          );
+        } else {
+          row = EpisodeListRow(
+            chapter: chapter,
+            manga: manga,
+            title: title,
+            sourceExist: sourceExist,
+            onRetry: retry,
           );
         }
         return Material(
@@ -82,12 +91,7 @@ class ChapterListTileWidget extends ConsumerWidget {
             onTap: () async => _handleInteraction(ref, context),
             onLongPress: () => _handleInteraction(ref),
             onSecondaryTap: () => _handleInteraction(ref),
-            child: EpisodeListRow(
-              chapter: chapter,
-              manga: manga,
-              title: title,
-              sourceExist: sourceExist,
-            ),
+            child: row,
           ),
         );
       },

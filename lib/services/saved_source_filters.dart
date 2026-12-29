@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:mangayomi/eval/model/filter.dart';
 
+import 'package:mangayomi/repositories/source_preference_repository.dart';
 import 'package:mangayomi/services/extension_preferences_service.dart';
 
 const _filterKey = '__saved_filters';
@@ -13,6 +14,18 @@ Future<void> saveSourceFilters(int sourceId, List<dynamic> filters) {
     _filterKey,
     jsonEncode(filterValuesListToJson(filters)),
   );
+}
+
+/// True when this source already has a saved filter selection.
+///
+/// Reads the stored row directly. The usual getter writes an empty default.
+bool sourceHasSavedFilters(int sourceId) {
+  final raw =
+      sourcePreferenceRepository
+          .findStringValueByKey(sourceId, _filterKey)
+          ?.value ??
+      '';
+  return raw.trim().isNotEmpty;
 }
 
 List<dynamic> restoreSourceFilters(int sourceId, List<dynamic> fresh) {

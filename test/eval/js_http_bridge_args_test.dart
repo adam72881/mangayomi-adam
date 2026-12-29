@@ -102,7 +102,7 @@ void main() {
       ),
       '200',
     );
-    expect(received, 'POST {"action":"favorite"}');
+    expect(received, 'POST action=favorite');
 
     expect(
       await bridge('http_post', [

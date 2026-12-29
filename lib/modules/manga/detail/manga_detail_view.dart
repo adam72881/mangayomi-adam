@@ -388,7 +388,7 @@ class _MangaDetailViewState extends ConsumerState<MangaDetailView>
                                       final partial =
                                           pageState?.pagesDone != null &&
                                               pageState?.pagesTotal != null
-                                          ? 'Pagine lette: ${pageState!.pagesDone} di ${pageState.pagesTotal}'
+                                          ? 'Pagine caricate: ${pageState!.pagesDone} di ${pageState.pagesTotal}'
                                           : pageState?.partial == true
                                           ? 'Elenco parziale$progress'
                                           : progressText;
