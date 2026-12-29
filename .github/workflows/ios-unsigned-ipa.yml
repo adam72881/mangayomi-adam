@@ -23,7 +23,9 @@ env:
 jobs:
   build-unsigned-ipa:
     name: Build unsigned IPA
-    runs-on: macos-26
+    # macos-26 hosted runners were not acquired (macOS arm64 capacity).
+    # CI already builds iOS on macos-15.
+    runs-on: macos-15
     env:
       # Same pin as the upstream release job: newer Rust has crashed the
       # Xcode 26 linker on this project.
@@ -33,6 +35,21 @@ jobs:
         uses: actions/checkout@v4.4.0
         with:
           persist-credentials: false
+
+      - name: Select Xcode
+        run: |
+          # Prefer Xcode 26 when this image has it. Otherwise take the newest
+          # installed Xcode, and leave the image default if none can be selected.
+          if [ -d /Applications/Xcode_26.app ]; then
+            sudo xcode-select --switch /Applications/Xcode_26.app
+          else
+            NEWEST=$(ls -d /Applications/Xcode_*.app 2>/dev/null | sort -V | tail -n 1 || true)
+            if [ -n "${NEWEST}" ]; then
+              sudo xcode-select --switch "${NEWEST}" || true
+            fi
+          fi
+          xcodebuild -version
+          xcode-select -p
 
       - name: Check releases token before the build
         env:
