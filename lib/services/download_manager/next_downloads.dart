@@ -1,5 +1,6 @@
 import 'package:mangayomi/models/chapter.dart';
 import 'package:mangayomi/models/download.dart';
+import 'package:mangayomi/utils/chapter_entry.dart';
 
 /// Selects the next unread entries in reading order. Completed and already
 /// queued downloads do not consume a slot in the requested batch size.
@@ -19,7 +20,9 @@ List<Chapter> selectNextDownloads(
   return chapters
       .where(
         (chapter) =>
-            chapter.isRead != true && !unavailable.contains(chapter.id),
+            isPlayableChapter(chapter) &&
+            chapter.isRead != true &&
+            !unavailable.contains(chapter.id),
       )
       .take(count)
       .toList();

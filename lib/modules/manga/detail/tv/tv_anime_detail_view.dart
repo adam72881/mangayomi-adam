@@ -20,6 +20,7 @@ import 'package:mangayomi/repositories/history_repository.dart';
 import 'package:mangayomi/repositories/manga_repository.dart';
 import 'package:mangayomi/repositories/track_repository.dart';
 import 'package:mangayomi/services/discovery/media_lookup_context.dart';
+import 'package:mangayomi/utils/chapter_entry.dart';
 import 'package:mangayomi/utils/extensions/chapter_extensions.dart';
 import 'package:mangayomi/utils/extensions/manga_extensions.dart';
 import 'package:mangayomi/utils/extensions/string_extensions.dart';
@@ -112,7 +113,7 @@ class _TvAnimeDetailViewState extends ConsumerState<TvAnimeDetailView> {
     if (history.isNotEmpty) {
       history.first.chapter.loadSync();
       final ch = history.first.chapter.value;
-      if (ch != null) return ch;
+      if (ch != null && isPlayableChapter(ch)) return ch;
     }
     for (final c in reading) {
       if (!(c.isRead ?? false)) return c;

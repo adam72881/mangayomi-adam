@@ -33,6 +33,9 @@ abstract class ExtensionService {
     String? cursor,
   ) async => null;
 
+  /// True when this source implements [getForumPosts].
+  bool supportsForumPosts() => false;
+
   /// Optional forum posts. Null means the source has no discussion.
   Future<MForumPage?> getForumPosts(
     String url,

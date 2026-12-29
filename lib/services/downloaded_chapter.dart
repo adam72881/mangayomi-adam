@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:mangayomi/models/chapter.dart';
 import 'package:mangayomi/models/settings.dart';
+import 'package:mangayomi/services/download_storage.dart';
 import 'package:mangayomi/services/local_folders.dart';
 import 'package:mangayomi/providers/storage_provider.dart';
 import 'package:mangayomi/repositories/download_repository.dart';
@@ -88,8 +89,16 @@ Future<DownloadedChapter?> findDownloadedChapter(Chapter chapter) async {
   );
   if (chapterDirectory == null) return null;
 
+  final directories = await downloadedMangaDirectories(chapter);
+  final unique = await findDownloadedChapterIn(
+    directories,
+    chapterName: downloadStem(chapter),
+    chapterDirectoryName: chapterDirectoryName(chapter),
+    isComplete: isComplete,
+  );
+  if (unique != null) return unique;
   return findDownloadedChapterIn(
-    await downloadedMangaDirectories(chapter),
+    directories,
     chapterName: chapter.name!,
     chapterDirectoryName: p.basename(chapterDirectory.path),
     isComplete: isComplete,

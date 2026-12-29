@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mangayomi/models/chapter.dart';
-import 'package:mangayomi/services/episode_identity.dart';
+import 'package:mangayomi/utils/episode_identity.dart';
 
 void main() {
   test('a stable id is the primary key and a missing id falls back to the URL', () {

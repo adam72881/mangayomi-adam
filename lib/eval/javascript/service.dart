@@ -239,6 +239,15 @@ var extention = new DefaultExtension();
   }
 
   @override
+  bool supportsForumPosts() {
+    _init();
+    final custom = runtime.evaluate(
+      'extention.getForumPosts !== MProvider.prototype.getForumPosts',
+    );
+    return custom.stringResult == 'true';
+  }
+
+  @override
   Future<MForumPage?> getForumPosts(
     String url,
     int page,

@@ -9,6 +9,7 @@ import 'package:mangayomi/services/local_folders.dart';
 import 'package:mangayomi/providers/browse_state_provider.dart';
 import 'package:mangayomi/repositories/settings_repository.dart';
 import 'package:mangayomi/providers/storage_provider.dart';
+import 'package:mangayomi/services/download_storage.dart';
 import 'package:mangayomi/services/downloaded_chapter.dart';
 import 'package:mangayomi/services/http/m_client.dart';
 import 'package:mangayomi/services/isolate_service.dart';
@@ -47,14 +48,19 @@ Future<(List<Video>, bool, List<String>, Directory?)> getVideoList(
     // Episodes downloaded on the builds that sent downloads to a local folder
     // are still in that folder, so look there as well as in the downloads
     // directory rather than only where new downloads land.
-    final episodeFileName =
-        "${episode.name!.replaceForbiddenCharacters(' ')}.mp4";
+    final episodeFileName = '${downloadStem(episode)}.mp4';
+    final legacyFileName = '${legacyDownloadStem(episode)}.mp4';
     final candidateDirectories = await downloadedMangaDirectories(episode);
     final downloadedDirectory = candidateDirectories.firstWhere(
-      (directory) => File(p.join(directory.path, episodeFileName)).existsSync(),
+      (directory) =>
+          File(p.join(directory.path, episodeFileName)).existsSync() ||
+          File(p.join(directory.path, legacyFileName)).existsSync(),
       orElse: () => candidateDirectories.first,
     );
-    final mp4animePath = p.join(downloadedDirectory.path, episodeFileName);
+    final uniquePath = p.join(downloadedDirectory.path, episodeFileName);
+    final mp4animePath = File(uniquePath).existsSync()
+        ? uniquePath
+        : p.join(downloadedDirectory.path, legacyFileName);
     final resolvedArchivePath = episode.archivePath?.isNotEmpty ?? false
         ? await resolveLocalArchivePath(episode.archivePath!)
         : null;
@@ -67,14 +73,22 @@ Future<(List<Video>, bool, List<String>, Directory?)> getVideoList(
           resolvedArchivePath != null && episode.manga.value?.source == "local"
           ? Directory(p.dirname(resolvedArchivePath))
           : null;
-      final chapterDirectory = (await storageProvider.getMangaChapterDirectory(
-        episode,
-        mangaMainDirectory: animeDir ?? downloadedDirectory,
-      ))!;
-      final path = isLocalArchive ? resolvedArchivePath : mp4animePath;
-      final subtitlesDir = Directory(
-        p.join('${chapterDirectory.path}_subtitles'),
+      final parent = animeDir ?? downloadedDirectory;
+      final uniqueDirectory = Directory(
+        p.join(parent.path, chapterDirectoryName(episode)),
       );
+      final legacyDirectory = (await storageProvider.getMangaChapterDirectory(
+        episode,
+        mangaMainDirectory: parent,
+      ))!;
+      final chapterDirectory = uniqueDirectory.existsSync()
+          ? uniqueDirectory
+          : legacyDirectory;
+      final path = isLocalArchive ? resolvedArchivePath : mp4animePath;
+      final uniqueSubtitles = Directory('${uniqueDirectory.path}_subtitles');
+      final subtitlesDir = uniqueSubtitles.existsSync()
+          ? uniqueSubtitles
+          : Directory(p.join('${chapterDirectory.path}_subtitles'));
       List<Track> subtitles = [];
       if (subtitlesDir.existsSync()) {
         for (var element in subtitlesDir.listSync()) {

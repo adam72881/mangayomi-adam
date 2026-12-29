@@ -4,6 +4,7 @@ import 'package:mangayomi/models/chapter.dart';
 import 'package:mangayomi/models/manga.dart';
 import 'package:mangayomi/providers/l10n_providers.dart';
 import 'package:mangayomi/repositories/download_repository.dart';
+import 'package:mangayomi/utils/chapter_entry.dart';
 import 'package:mangayomi/services/download_manager/next_downloads.dart';
 import 'package:mangayomi/utils/extensions/manga_extensions.dart';
 
@@ -28,7 +29,10 @@ class DownloadQuickMenu extends StatelessWidget {
     final l10n = context.l10n;
     final anime = itemType == ItemType.anime;
     Future<void> download(int value) async {
-      final chapters = manga.getFilteredChapters();
+      final chapters = [
+        for (final chapter in manga.getFilteredChapters())
+          if (isPlayableChapter(chapter)) chapter,
+      ];
       final chaptersToDownload = value <= 3
           ? selectNextDownloads(
               chapters,

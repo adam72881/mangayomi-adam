@@ -9,7 +9,7 @@ import 'package:mangayomi/models/manga.dart';
 import 'package:mangayomi/models/settings.dart';
 import 'package:mangayomi/models/source.dart';
 import 'package:mangayomi/providers/storage_provider.dart';
-import 'package:mangayomi/services/episode_identity.dart';
+import 'package:mangayomi/utils/episode_identity.dart';
 
 void main() {
   test('a 0.9.5-style library survives close and reopen', () async {

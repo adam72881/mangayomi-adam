@@ -4,10 +4,12 @@ import 'package:mangayomi/src/rust/api/epub.dart';
 import 'package:html/parser.dart';
 import 'package:mangayomi/eval/lib.dart';
 import 'package:mangayomi/models/chapter.dart';
+import 'package:mangayomi/services/download_storage.dart';
 import 'package:mangayomi/services/local_folders.dart';
 import 'package:mangayomi/providers/browse_state_provider.dart';
 import 'package:mangayomi/providers/storage_provider.dart';
 import 'package:mangayomi/utils/utils.dart';
+import 'package:path/path.dart' as p;
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:mangayomi/utils/log/logger.dart';
 part 'get_html_content.g.dart';
@@ -66,10 +68,16 @@ Future<(String, EpubNovel?)> getHtmlContent(
       final mangaMainDirectory = await storageProvider.getMangaMainDirectory(
         chapter,
       );
-      final chapterDirectory = (await storageProvider.getMangaChapterDirectory(
+      final uniqueDirectory = Directory(
+        p.join(mangaMainDirectory!.path, chapterDirectoryName(chapter)),
+      );
+      final legacyDirectory = (await storageProvider.getMangaChapterDirectory(
         chapter,
         mangaMainDirectory: mangaMainDirectory,
       ))!;
+      final chapterDirectory = uniqueDirectory.existsSync()
+          ? uniqueDirectory
+          : legacyDirectory;
 
       // Locate the downloaded file by globbing for the single *.html in the
       // chapter directory rather than reconstructing its name. The downloader

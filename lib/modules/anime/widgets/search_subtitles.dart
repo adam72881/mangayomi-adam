@@ -5,6 +5,7 @@ import 'package:shiori/shiori.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mangayomi/eval/model/m_bridge.dart';
 import 'package:mangayomi/models/chapter.dart';
+import 'package:mangayomi/services/download_storage.dart';
 import 'package:mangayomi/services/local_folders.dart';
 import 'package:mangayomi/modules/widgets/custom_extended_image_provider.dart';
 import 'package:mangayomi/modules/widgets/error_state.dart';
@@ -300,10 +301,18 @@ class _SubtitlesWidgetSearchState extends ConsumerState<SubtitlesWidgetSearch> {
               widget.chapter.manga.value?.source == "local"
           ? Directory(path.dirname(resolvedArchivePath))
           : null;
-      final chapterDirectory = (await storageProvider.getMangaChapterDirectory(
+      final parent =
+          animeDir ?? await storageProvider.getMangaMainDirectory(widget.chapter);
+      final uniqueDirectory = Directory(
+        path.join(parent!.path, chapterDirectoryName(widget.chapter)),
+      );
+      final legacyDirectory = (await storageProvider.getMangaChapterDirectory(
         widget.chapter,
-        mangaMainDirectory: animeDir,
+        mangaMainDirectory: parent,
       ))!;
+      final chapterDirectory = uniqueDirectory.existsSync()
+          ? uniqueDirectory
+          : legacyDirectory;
       final subtitleFile = File(
         path.join(
           '${chapterDirectory.path}_subtitles',

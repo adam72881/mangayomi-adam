@@ -26,7 +26,9 @@ import 'package:mangayomi/services/image_headers.dart';
 import 'package:mangayomi/services/download_manager/download_queue_order.dart';
 import 'package:mangayomi/services/download_manager/m_downloader.dart';
 import 'package:mangayomi/services/get_video_list.dart';
+import 'package:mangayomi/utils/hls_url.dart';
 import 'package:mangayomi/services/chapter_cache.dart';
+import 'package:mangayomi/services/download_storage.dart';
 import 'package:mangayomi/services/get_chapter_pages.dart';
 import 'package:mangayomi/services/http/m_client.dart';
 import 'package:mangayomi/services/download_manager/m3u8/m3u8_downloader.dart';
@@ -143,13 +145,12 @@ Future<void> downloadChapter(
     // Reason the download couldn't be prepared, if any — used to fail loudly
     // instead of hanging in the wait-loop below.
     String? startFailure;
-    final chapterName = chapter.name!.replaceForbiddenCharacters(' ');
+    final chapterName = downloadStem(chapter);
     final chapterDirectory = itemType == ItemType.anime
         ? Directory(p.join(mangaMainDirectory.path, chapterName))
-        : (await storageProvider.getMangaChapterDirectory(
-            chapter,
-            mangaMainDirectory: mangaMainDirectory,
-          ))!;
+        : Directory(
+            p.join(mangaMainDirectory.path, chapterDirectoryName(chapter)),
+          );
     if (itemType != ItemType.anime) {
       await storageProvider.createDirectorySafely(chapterDirectory.path);
     }
@@ -305,10 +306,8 @@ Future<void> downloadChapter(
             final m3u8Urls = value.$1
                 .where(
                   (element) =>
-                      element.originalUrl.endsWith(".m3u8") ||
-                      element.originalUrl.endsWith(".m3u") ||
-                      element.url.endsWith(".m3u8") ||
-                      element.url.endsWith(".m3u"),
+                      isHlsPlaylistUrl(element.originalUrl) ||
+                      isHlsPlaylistUrl(element.url),
                 )
                 .toList();
             final nonM3u8Urls = value.$1

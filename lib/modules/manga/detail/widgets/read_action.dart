@@ -6,6 +6,7 @@ import 'package:mangayomi/modules/manga/detail/providers/state_providers.dart';
 import 'package:mangayomi/modules/more/providers/incognito_mode_state_provider.dart';
 import 'package:mangayomi/providers/l10n_providers.dart';
 import 'package:mangayomi/repositories/history_repository.dart';
+import 'package:mangayomi/utils/chapter_entry.dart';
 import 'package:mangayomi/utils/extensions/chapter_extensions.dart';
 import 'package:mangayomi/utils/extensions/manga_extensions.dart';
 import 'package:shiori/shiori.dart';
@@ -17,7 +18,9 @@ Chapter? resumeChapterFor(Manga manga, {required bool incognito}) {
   final history = historyRepository.findByMangaId(manga.id!);
   if (history == null) return null;
   if (!history.chapter.isLoaded) history.chapter.loadSync();
-  return history.chapter.value;
+  final chapter = history.chapter.value;
+  if (chapter == null || !isPlayableChapter(chapter)) return null;
+  return chapter;
 }
 
 /// The chapter to open when there is no history: the first unread one in
@@ -42,7 +45,10 @@ class ReadActionButton extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     if (ref.watch(isLongPressedStateProvider)) return const SizedBox.shrink();
-    final chapters = manga.chapters.toList();
+    final chapters = [
+      for (final chapter in manga.chapters)
+        if (isPlayableChapter(chapter)) chapter,
+    ];
     if (chapters.isEmpty) return const SizedBox.shrink();
     final l10n = context.l10n;
     final resume = resumeChapterFor(

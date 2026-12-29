@@ -8,6 +8,7 @@ import 'package:mangayomi/repositories/download_repository.dart';
 import 'package:mangayomi/repositories/manga_repository.dart';
 import 'package:mangayomi/repositories/settings_repository.dart';
 import 'package:mangayomi/services/background_work/background_work.dart';
+import 'package:mangayomi/utils/chapter_entry.dart';
 import 'package:mangayomi/services/library_update_rules.dart';
 import 'package:mangayomi/services/update_errors_provider.dart';
 import 'package:mangayomi/services/update_manga_detail_providers.dart';
@@ -146,7 +147,12 @@ class LibraryUpdateNotifier extends Notifier<LibraryUpdateState> {
     final fresh =
         chapterRepository
             .getAllByMangaId(manga.id)
-            .where((c) => !before.contains(c.id) && c.isRead != true)
+            .where(
+              (c) =>
+                  !before.contains(c.id) &&
+                  c.isRead != true &&
+                  isPlayableChapter(c),
+            )
             .toList()
           ..sort((a, b) => a.id!.compareTo(b.id!));
     var queued = 0;

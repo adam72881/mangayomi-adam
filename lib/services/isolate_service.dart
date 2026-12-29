@@ -188,6 +188,8 @@ class GetIsolateService {
                           page ?? 1,
                           query,
                         );
+                      case 'supportsForumPosts':
+                        return service.supportsForumPosts();
                       case 'getForumPosts':
                         return await service.getForumPosts(
                           url ?? '',
@@ -414,6 +416,8 @@ class GetIsolateService {
             case 'getEpisodes':
               return (await service.getEpisodes(url ?? '', page ?? 1, query))
                   as T;
+            case 'supportsForumPosts':
+              return service.supportsForumPosts() as T;
             case 'getForumPosts':
               return (await service.getForumPosts(url ?? '', page ?? 1, query))
                   as T;

@@ -8,7 +8,9 @@ import 'package:mangayomi/models/chapter.dart';
 import 'package:mangayomi/models/manga.dart';
 import 'package:mangayomi/models/track.dart';
 import 'package:mangayomi/providers/track_state_providers.dart';
-import 'package:mangayomi/services/local_folders.dart';
+import 'package:mangayomi/utils/chapter_entry.dart';
+import 'package:mangayomi/services/download_storage.dart';
+import 'package:mangayomi/services/folder_navigation.dart';
 import 'package:mangayomi/router/push_router.dart';
 import 'package:mangayomi/utils/extensions/manga_extensions.dart';
 import 'package:mangayomi/providers/track_providers.dart';
@@ -16,7 +18,6 @@ import 'package:mangayomi/providers/storage_provider.dart';
 import 'package:mangayomi/services/download_manager/download_isolate_pool.dart';
 import 'package:mangayomi/services/download_manager/m_downloader.dart';
 import 'package:mangayomi/utils/chapter_recognition.dart';
-import 'package:mangayomi/utils/extensions/string_extensions.dart';
 import 'package:path/path.dart' as p;
 
 extension ChapterExtension on Chapter {
@@ -24,6 +25,12 @@ extension ChapterExtension on Chapter {
     BuildContext context, {
     bool ignoreIsRead = false,
   }) async {
+    if (isFolderChapter(this)) {
+      await openFolderChapter(context, this);
+      return;
+    }
+    // Legacy Gofile save rows are not videos.
+    if (isLegacySaveChapter(this)) return;
     if (ignoreIsRead || !isRead!) {
       await pushMangaReaderView(context: context, chapter: this);
     } else {
@@ -62,40 +69,34 @@ extension ChapterExtension on Chapter {
     if (download == null) return;
 
     final storageProvider = StorageProvider();
-    final chapterName = name!.replaceForbiddenCharacters(' ');
-
-    final mangaDirList = <Directory>[];
-    final defaultMangaDir = await storageProvider.getMangaMainDirectory(this);
-    if (defaultMangaDir != null) mangaDirList.add(defaultMangaDir);
-
-    final folders = await getAllLocalFolders();
-    for (final folder in folders) {
-      final folderPath = folder.path;
-      if (folderPath == null || folderPath.isEmpty) continue;
-      mangaDirList.add(
-        Directory(
-          p.join(
-            folderPath,
-            manga.value!.name!.replaceForbiddenCharacters('_'),
-          ),
-        ),
+    final mangaDir = await storageProvider.getMangaMainDirectory(this);
+    if (mangaDir != null) {
+      final siblings = manga.value?.chapters.toList() ?? const <Chapter>[];
+      final ownsLegacy = legacyDownloadOwnedBy(this, siblings);
+      final stem = downloadStem(this);
+      final legacyStem = legacyDownloadStem(this);
+      final uniqueDir = Directory(
+        p.join(mangaDir.path, chapterDirectoryName(this)),
       );
-    }
-
-    for (final mangaDir in mangaDirList) {
-      final chapterDir = await storageProvider.getMangaChapterDirectory(
-        this,
-        mangaMainDirectory: mangaDir,
+      final legacyDir = Directory(
+        p.join(mangaDir.path, legacyChapterDirectoryName(this)),
       );
-
-      for (final entity in [
-        File(p.join(mangaDir.path, "$name.cbz")),
-        File(p.join(mangaDir.path, "$chapterName.cbz")),
-        File(p.join(mangaDir.path, "$chapterName.mp4")),
-        File(p.join(mangaDir.path, "$name.html")),
-        File(p.join(chapterDir!.path, "$chapterName.html")),
-        chapterDir,
-      ]) {
+      final entities = <FileSystemEntity>[
+        File(p.join(mangaDir.path, '$stem.cbz')),
+        File(p.join(mangaDir.path, '$stem.mp4')),
+        File(p.join(mangaDir.path, '$stem.html')),
+        File(p.join(uniqueDir.path, '$stem.html')),
+        uniqueDir,
+        if (ownsLegacy) ...[
+          File(p.join(mangaDir.path, '$name.cbz')),
+          File(p.join(mangaDir.path, '$legacyStem.cbz')),
+          File(p.join(mangaDir.path, '$legacyStem.mp4')),
+          File(p.join(mangaDir.path, '$name.html')),
+          File(p.join(legacyDir.path, '$legacyStem.html')),
+          legacyDir,
+        ],
+      ];
+      for (final entity in entities) {
         try {
           if (entity.existsSync()) entity.deleteSync(recursive: true);
         } catch (_) {}

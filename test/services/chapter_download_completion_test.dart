@@ -206,13 +206,13 @@ Future<void> _checkDownload(
       'Fixture',
     ),
   );
-  final pagesDirectory = Directory(p.join(mangaDirectory.path, 'Chapter 1'));
+  final pagesDirectory = Directory(p.join(mangaDirectory.path, 'Chapter 1 [1]'));
   await pagesDirectory.create(recursive: true);
   for (var i = 0; i < cachedPages; i++) {
     await File(p.join(pagesDirectory.path, '${padIndex(i)}.png'))
         .writeAsBytes(image);
   }
-  final cbz = File(p.join(mangaDirectory.path, 'Chapter 1.cbz'));
+  final cbz = File(p.join(mangaDirectory.path, 'Chapter 1 [1].cbz'));
   DownloadIsolatePool.configureForTesting();
   addTearDown(() => DownloadIsolatePool.instance.dispose());
   final container = ProviderContainer(

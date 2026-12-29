@@ -3,6 +3,7 @@ import 'package:mangayomi/models/manga.dart';
 import 'package:mangayomi/models/settings.dart';
 import 'package:mangayomi/repositories/download_repository.dart';
 import 'package:mangayomi/repositories/settings_repository.dart';
+import 'package:mangayomi/utils/chapter_entry.dart';
 import 'package:mangayomi/utils/chapter_gaps.dart';
 import 'package:mangayomi/utils/chapter_recognition.dart';
 
@@ -222,6 +223,10 @@ extension MangaExtensions on Manga {
     var list = (settings.skipFilteredChapters ?? true)
         ? getFilteredChapters(settings)
         : _chaptersByNumber();
+    list = [
+      for (final c in list)
+        if (isPlayableChapter(c)) c,
+    ];
     if (current != null && (settings.skipReadChapters ?? false)) {
       list = [
         for (final c in list)
@@ -239,6 +244,7 @@ extension MangaExtensions on Manga {
         ? 1
         : 0;
     for (final c in list) {
+      if (chapterHasExplicitIdentity(c)) continue;
       final key = sortKeys[c.id];
       if (key == null) continue;
       final previous = kept[key];
@@ -248,6 +254,10 @@ extension MangaExtensions on Manga {
     final seen = <double>{};
     final result = <Chapter>[];
     for (final c in list) {
+      if (chapterHasExplicitIdentity(c)) {
+        result.add(c);
+        continue;
+      }
       final key = sortKeys[c.id];
       if (key == null) {
         result.add(c);

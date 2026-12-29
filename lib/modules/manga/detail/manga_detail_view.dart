@@ -27,6 +27,7 @@ import 'package:mangayomi/repositories/chapter_repository.dart';
 import 'package:mangayomi/repositories/download_repository.dart';
 import 'package:mangayomi/providers/browse_state_provider.dart';
 import 'package:mangayomi/repositories/manga_repository.dart';
+import 'package:mangayomi/utils/chapter_entry.dart';
 import 'package:mangayomi/services/photo_filter.dart';
 import 'package:mangayomi/services/episode_pages.dart';
 import 'package:mangayomi/utils/utils.dart';
@@ -183,7 +184,10 @@ class _MangaDetailViewState extends ConsumerState<MangaDetailView>
   }
 
   void _openRandomEpisode() {
-    final chapters = _visibleChapters;
+    final chapters = [
+      for (final chapter in _visibleChapters)
+        if (isPlayableChapter(chapter)) chapter,
+    ];
     if (chapters.isEmpty) return;
     final pick =
         chapters[DateTime.now().millisecondsSinceEpoch % chapters.length];
@@ -304,6 +308,7 @@ class _MangaDetailViewState extends ConsumerState<MangaDetailView>
     List<Chapter> chapters,
   ) async {
     final chaptersToDownload = chapters.where((chapter) {
+      if (!isPlayableChapter(chapter)) return false;
       final entry = downloadRepository.getByChapterId(chapter.id);
       return entry == null || !entry.isDownload!;
     }).toList();

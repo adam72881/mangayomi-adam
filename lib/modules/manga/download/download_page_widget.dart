@@ -7,11 +7,11 @@ import 'package:mangayomi/models/chapter.dart';
 import 'package:mangayomi/models/download.dart';
 import 'package:mangayomi/providers/l10n_providers.dart';
 import 'package:mangayomi/providers/storage_provider.dart';
+import 'package:mangayomi/services/download_storage.dart';
 import 'package:mangayomi/modules/manga/download/providers/download_gate.dart';
 import 'package:mangayomi/modules/manga/download/providers/download_provider.dart';
 import 'package:mangayomi/repositories/download_repository.dart';
 import 'package:mangayomi/utils/extensions/chapter_extensions.dart';
-import 'package:mangayomi/utils/extensions/string_extensions.dart';
 import 'package:mangayomi/utils/share.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:path/path.dart' as p;
@@ -67,23 +67,32 @@ class ChapterPageDownload extends ConsumerWidget {
     final name = chapter.name;
     if (name == null || name.isEmpty) return const [];
     final storageProvider = StorageProvider();
-    final chapterName = name.replaceForbiddenCharacters(' ');
+    final chapterName = downloadStem(chapter);
+    final legacyName = legacyDownloadStem(chapter);
     final candidates = <FileSystemEntity>[];
 
     final mangaDir = await storageProvider.getMangaMainDirectory(chapter);
     if (mangaDir != null) {
       candidates.addAll([
-        File(p.join(mangaDir.path, "$name.cbz")),
-        File(p.join(mangaDir.path, "$chapterName.cbz")),
-        File(p.join(mangaDir.path, "$chapterName.mp4")),
-        File(p.join(mangaDir.path, "$name.html")),
+        File(p.join(mangaDir.path, '$chapterName.cbz')),
+        File(p.join(mangaDir.path, '$chapterName.mp4')),
+        File(p.join(mangaDir.path, '$chapterName.html')),
+        File(p.join(mangaDir.path, '$name.cbz')),
+        File(p.join(mangaDir.path, '$legacyName.cbz')),
+        File(p.join(mangaDir.path, '$legacyName.mp4')),
+        File(p.join(mangaDir.path, '$name.html')),
       ]);
+      final uniqueDir = Directory(
+        p.join(mangaDir.path, chapterDirectoryName(chapter)),
+      );
+      candidates.add(File(p.join(uniqueDir.path, '$chapterName.html')));
+      candidates.add(uniqueDir);
       final chapterDir = await storageProvider.getMangaChapterDirectory(
         chapter,
         mangaMainDirectory: mangaDir,
       );
       if (chapterDir != null) {
-        candidates.add(File(p.join(chapterDir.path, "$chapterName.html")));
+        candidates.add(File(p.join(chapterDir.path, '$legacyName.html')));
         candidates.add(chapterDir);
       }
     }

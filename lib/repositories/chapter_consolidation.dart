@@ -7,6 +7,7 @@ import 'package:mangayomi/models/history.dart';
 import 'package:mangayomi/models/settings.dart';
 import 'package:mangayomi/models/update.dart';
 import 'package:mangayomi/repositories/db_write_queue.dart';
+import 'package:mangayomi/utils/episode_identity.dart';
 import 'package:mangayomi/utils/chapter_recognition.dart';
 import 'package:mangayomi/utils/extensions/string_extensions.dart';
 import 'package:path/path.dart' as p;
@@ -175,22 +176,25 @@ Future<ChapterConsolidation> consolidateChapterDuplicates(
     return target;
   }
 
-  final urls = <String, int>{};
-  final labels = <String, int>{};
   final recognition = ChapterRecognition();
-  for (final c in chapters) {
-    final url = c.url?.trim();
-    final label = c.name == null
-        ? null
-        : recognition.chapterIdentityKey(mangaName, c.name!, c.scanlator ?? '');
-    for (final (key, map) in [
-      (url == null || url.isEmpty ? null : url.getUrlWithoutDomain, urls),
-      (label, labels),
-    ]) {
-      if (key == null) continue;
-      final prior = map[key];
-      if (prior != null) parents[root(c.id!)] = root(prior);
-      map[key] = c.id!;
+  String? titleKey(Chapter chapter) {
+    if (chapter.name == null) return null;
+    return recognition.chapterIdentityKey(
+      mangaName,
+      chapter.name!,
+      chapter.scanlator ?? '',
+    );
+  }
+
+  // Stable ids first. A URL match only migrates a row that has no id.
+  // Title numbers never join folders or rows that already have an identity.
+  for (var i = 0; i < chapters.length; i++) {
+    for (var j = i + 1; j < chapters.length; j++) {
+      final a = chapters[i];
+      final b = chapters[j];
+      if (chaptersAreSameEpisode(a, b, titleKey: titleKey)) {
+        parents[root(a.id!)] = root(b.id!);
+      }
     }
   }
   final groups = <int, List<Chapter>>{};

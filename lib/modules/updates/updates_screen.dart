@@ -14,6 +14,7 @@ import 'package:mangayomi/modules/updates/providers/updates_last_seen_provider.d
 import 'package:mangayomi/modules/updates/widgets/series_updates.dart';
 import 'package:mangayomi/modules/updates/widgets/update_chapter_list_tile_widget.dart';
 import 'package:mangayomi/modules/updates/update_errors_screen.dart';
+import 'package:mangayomi/utils/chapter_entry.dart';
 import 'package:mangayomi/services/update_errors_provider.dart';
 import 'package:mangayomi/modules/history/providers/isar_providers.dart';
 import 'package:mangayomi/modules/library/widgets/library_update_runner.dart';
@@ -200,6 +201,7 @@ class _UpdateTabState extends ConsumerState<UpdateTab>
   Future<void> _downloadDay(List<Chapter> chapters) async {
     final l10n = l10nLocalizations(context)!;
     final pending = chapters.where((chapter) {
+      if (!isPlayableChapter(chapter)) return false;
       final entry = downloadRepository.getByChapterId(chapter.id);
       return entry == null || !(entry.isDownload ?? false);
     }).toList();

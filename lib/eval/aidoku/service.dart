@@ -442,6 +442,9 @@ class AidokuExtensionService implements ExtensionService {
       null;
 
   @override
+  bool supportsForumPosts() => false;
+
+  @override
   Future<MForumPage?> getForumPosts(
     String url,
     int page,

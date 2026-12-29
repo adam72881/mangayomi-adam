@@ -6,7 +6,7 @@ import 'package:mangayomi/models/source.dart';
 import 'package:mangayomi/repositories/chapter_repository.dart';
 import 'package:mangayomi/services/episode_page_store.dart';
 import 'package:mangayomi/services/isolate_service.dart';
-import 'package:mangayomi/services/episode_identity.dart';
+import 'package:mangayomi/utils/episode_identity.dart';
 import 'package:mangayomi/services/photo_filter.dart';
 import 'package:mangayomi/utils/extensions/string_extensions.dart';
 
@@ -150,8 +150,11 @@ Future<bool> loadNextEpisodePage({
     if (url == null || url.isEmpty) continue;
     final id = episode.id?.trim() ?? '';
     final key = url.getUrlWithoutDomain;
-    if (id.isNotEmpty && !seen.add('id:$id')) continue;
-    if (!seen.add(key)) continue;
+    if (id.isNotEmpty) {
+      if (!seen.add('id:$id')) continue;
+    } else if (!seen.add(key)) {
+      continue;
+    }
     final stored = matchStoredEpisode(
       existing,
       extensionId: episode.id,

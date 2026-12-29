@@ -14,7 +14,8 @@ import 'package:mangayomi/services/get_detail.dart';
 import 'package:mangayomi/services/data_image.dart';
 import 'package:mangayomi/services/episode_pages.dart';
 import 'package:mangayomi/services/isolate_service.dart';
-import 'package:mangayomi/services/episode_identity.dart';
+import 'package:mangayomi/utils/chapter_entry.dart';
+import 'package:mangayomi/utils/episode_identity.dart';
 import 'package:mangayomi/services/forum/forum_entry_store.dart';
 import 'package:mangayomi/services/photo_filter.dart';
 import 'package:mangayomi/utils/extensions/string_extensions.dart';
@@ -138,7 +139,19 @@ Future<dynamic> updateMangaDetail(
 
     // Persist the discussion flag only. Posts load when Discussione opens.
     await forumEntryStore.load();
-    await forumEntryStore.setHasDiscussion(mangaId, getManga.hasDiscussion);
+    var hasDiscussion = getManga.hasDiscussion;
+    if (!hasDiscussion) {
+      try {
+        hasDiscussion = await getIsolateService.get<bool>(
+          source: source,
+          serviceType: 'supportsForumPosts',
+          proxyServer: ref.read(androidProxyServerStateProvider),
+        );
+      } catch (_) {
+        hasDiscussion = false;
+      }
+    }
+    await forumEntryStore.setHasDiscussion(mangaId, hasDiscussion);
 
     final returnedChapters = getManga.chapters ?? const <MChapter>[];
     final chaps = visibleFolderEntries(returnedChapters);
@@ -206,6 +219,8 @@ Future<dynamic> updateMangaDetail(
       // all answer 12 and two of the three are dropped the same way.
       String? identityOf(Chapter c, {bool withScanlator = true}) {
         if (c.name == null) return null;
+        // Folders and rows with a stable id are not numbered episodes.
+        if (chapterHasExplicitIdentity(c)) return null;
         return recognition.chapterIdentityKey(
           manga.name ?? '',
           c.name!,
@@ -259,18 +274,28 @@ Future<dynamic> updateMangaDetail(
         if (url == null || url.isEmpty) continue;
         final key = url.getUrlWithoutDomain;
 
-        final compositeKey = chap.name == null
+        final incomingExplicit = hasExplicitEpisodeIdentity(
+          extensionId: chap.id,
+          kind: chap.kind,
+          url: url,
+        );
+        final compositeKey = chap.name == null || incomingExplicit
             ? null
             : recognition.chapterIdentityKey(
                 manga.name!,
                 chap.name!,
                 chap.scanlator ?? '',
               );
-        final episodeKey = chap.name == null
+        final episodeKey = chap.name == null || incomingExplicit
             ? null
             : recognition.chapterIdentityKey(manga.name!, chap.name!);
 
-        if (!seenKeys.add(key)) continue;
+        final incomingId = chap.id?.trim() ?? '';
+        if (incomingId.isNotEmpty) {
+          if (!seenKeys.add('id:$incomingId')) continue;
+        } else if (!seenKeys.add(key)) {
+          continue;
+        }
         if (compositeKey != null && !seenKeys.add('c:$compositeKey')) {
           continue;
         }
@@ -282,11 +307,16 @@ Future<dynamic> updateMangaDetail(
         );
         // A duplicate removed above still matches by URL. Follow it to the
         // chapter that was kept, otherwise the deleted row is written back.
+        final urlMatch = existingByUrl[key];
+        final urlMatchId = (urlMatch?.extensionId ?? '').trim();
+        final urlUsable =
+            urlMatch != null &&
+            (urlMatchId.isEmpty || urlMatchId == incomingId);
         final existing =
             (matched == null
                 ? null
                 : consolidated.canonicalById[matched.id] ?? matched) ??
-            existingByUrl[key] ??
+            (urlUsable ? urlMatch : null) ??
             (compositeKey != null ? existingByComposite[compositeKey] : null);
 
         if (existing == null) {
@@ -348,7 +378,9 @@ Future<dynamic> updateMangaDetail(
             ..thumbnailUrl = chap.thumbnailUrl
             ..description = chap.description
             ..downloadSize = chap.downloadSize
-            ..duration = chap.duration;
+            ..duration = chap.duration
+            ..kind = chap.kind ?? existing.kind
+            ..mediaType = chap.mediaType ?? existing.mediaType;
           chaptersToUpdate.add(existing);
         }
       }
