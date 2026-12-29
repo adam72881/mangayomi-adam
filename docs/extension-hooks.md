@@ -186,6 +186,9 @@ For `get`, `head`, `post`, `put`, `delete`, and `patch`:
 
 - A response is retried only after a thrown error or timeout, HTTP **429**,
   or HTTP **5xx**. A cancelled request is not retried.
+- A Cloudflare or DDoS-Guard challenge is solved in the hidden engine, then
+  the same request is retried once with the clearance cookie and matching
+  User-Agent. That retry is separate from the 429/5xx loop.
 - `GET` and `HEAD` retry unless `retry` is false. `POST`, `PUT`, `PATCH`, and
   `DELETE` retry only when `retry` is true.
 - At most **3** attempts. A successful first response returns immediately.
@@ -226,9 +229,31 @@ Headers values are converted to strings.
 - Cookies already stored for that host.
 - The login session for that source, when one exists. See section 6.
 
-Cloudflare challenge pages are detected by the HTTP client and solved in the
-hidden web view, then the request is retried by that policy. The extension
-does not need to open a web view for that.
+Cloudflare challenge pages are detected by the HTTP client (`cf-mitigated:
+challenge`, or the interstitial body) and solved in the hidden web view,
+then the original request is retried once. The extension does not need to
+open a web view for that.
+
+A JSON API host such as `api.iwara.tv` is not loaded in the hidden engine.
+The solve runs on the extension `baseUrl` (or `www.` plus the registrable
+domain). `cf_clearance` is stored for that registrable domain, so
+`www.iwara.tv` and `api.iwara.tv` share it, and the retried request uses the
+same User-Agent as the hidden engine.
+
+If the challenge still cannot be solved, `Client` rejects with an `Error`
+whose `message` is the readable text, and whose `statusCode`, `status`, and
+`response.statusCode` are the HTTP status (usually 403). Do not expect a
+bare string.
+
+### Source-call timeout
+
+Each `getPopular`, `getLatestUpdates`, `search`, `getDetail`, and other
+source method may run for **120 seconds**. That matches the maximum
+`Client` `timeoutMs` (120000). A first HTTP attempt of 55 seconds is
+allowed. The app disposes the runtime when that limit is hit, so a later
+call is not stuck behind the timed-out one.
+
+`Client` itself still defaults to 30 seconds per HTTP request.
 
 ## 3. Schemas
 
@@ -702,6 +727,11 @@ Pull to refresh bypasses that listing cache.
 Throw from the function that failed. The reader sees the extension name and
 the message. A JavaScript stack of the form `at name (file:line)` adds the
 function and line.
+
+HTTP failures from `Client` are `Error` objects. Read `error.message` and
+`error.statusCode` (also `error.status` and `error.response.statusCode`).
+A Cloudflare challenge that the hidden engine could not clear uses status
+403 and a message that names the source.
 
 ```javascript
 throw new Error("NOT_LOGGED_IN");

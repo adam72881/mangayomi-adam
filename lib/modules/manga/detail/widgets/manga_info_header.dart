@@ -317,16 +317,18 @@ class _MangaInfoHeaderState extends ConsumerState<MangaInfoHeader> {
                   widget.manga.imageUrl ??
                   "",
             ),
-            headers: widget.manga.isLocalArchive!
+            headers: (widget.manga.isLocalArchive ?? false)
                 ? null
                 : ref.watch(
                     headersProvider(
-                      source: widget.manga.source!,
-                      lang: widget.manga.lang!,
+                      source: widget.manga.source ?? '',
+                      lang: widget.manga.lang ?? '',
                       sourceId: widget.manga.sourceId,
                     ),
                   ),
-            sourceId: widget.manga.isLocalArchive! ? null : widget.manga.sourceId,
+            sourceId: (widget.manga.isLocalArchive ?? false)
+                ? null
+                : widget.manga.sourceId,
             sourceName: widget.manga.source,
             sourceLang: widget.manga.lang,
           );

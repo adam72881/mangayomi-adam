@@ -12,6 +12,7 @@ import 'package:mangayomi/services/diagnostics/diagnosis_log.dart';
 import 'package:mangayomi/eval/http_response_extensions.dart';
 import 'package:mangayomi/eval/javascript/extractors.dart';
 import 'package:mangayomi/eval/javascript/http.dart';
+
 import 'package:mangayomi/eval/javascript/preferences.dart';
 import 'package:mangayomi/eval/javascript/utils.dart';
 import 'package:mangayomi/eval/model/filter.dart';
@@ -158,6 +159,7 @@ var extention = new DefaultExtension();
   @override
   void dispose() {
     if (!_isInitialized) return;
+    cancelAllExtensionHttp();
     _jsDomSelector.dispose();
     disposeJsPolyfills(runtime);
     runtime.dispose();

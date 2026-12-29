@@ -115,12 +115,15 @@ SourcePreference getSourcePreferenceEntry(
         ? source!
         : sourceRepository.getById(sourceId)!;
     if (!_preferenceLoads.add(sourceId)) {
-      throw 'Preference "$key" was read while settings were still loading';
+      throw StateError(
+        'Preference "$key" was read while settings were still loading',
+      );
     }
     try {
       sourcePreference = getSourcePreference(source: withCode).firstWhere(
         (element) => element.key == key,
-        orElse: () => throw "Error when getting source preference",
+        orElse: () =>
+            throw StateError('Error when getting source preference'),
       );
       unawaited(setPreferenceSetting(sourcePreference, withCode));
     } finally {

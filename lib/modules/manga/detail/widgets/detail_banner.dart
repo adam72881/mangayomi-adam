@@ -42,12 +42,12 @@ class DetailBanner extends ConsumerWidget {
                     // decode it resized instead of at full cover
                     // resolution.
                     : cachedCompressedNetworkImage(
-                        headers: manga.isLocalArchive!
+                        headers: (manga.isLocalArchive ?? false)
                             ? null
                             : ref.watch(
                                 headersProvider(
-                                  source: manga.source!,
-                                  lang: manga.lang!,
+                                  source: manga.source ?? '',
+                                  lang: manga.lang ?? '',
                                   sourceId: manga.sourceId,
                                 ),
                               ),
@@ -58,7 +58,9 @@ class DetailBanner extends ConsumerWidget {
                         height: 300,
                         fit: BoxFit.cover,
                         maxBytes: 512 << 10,
-                        sourceId: manga.isLocalArchive! ? null : manga.sourceId,
+                        sourceId: (manga.isLocalArchive ?? false)
+                            ? null
+                            : manga.sourceId,
                         sourceName: manga.source,
                         sourceLang: manga.lang,
                       ),

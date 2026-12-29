@@ -13,6 +13,7 @@ import 'package:mangayomi/modules/manga/detail/manga_detail_main.dart';
 import 'package:mangayomi/repositories/manga_repository.dart';
 import 'package:mangayomi/repositories/settings_repository.dart';
 import 'package:mangayomi/services/data_image.dart';
+import 'package:mangayomi/utils/error_toast.dart';
 import 'package:mangayomi/utils/cached_network.dart';
 import 'package:mangayomi/router/router.dart';
 import 'package:mangayomi/utils/extensions/build_context_extensions.dart';
@@ -248,37 +249,113 @@ Future<void> pushToMangaReaderDetail({
   bool useMaterialRoute = false,
   bool addToFavourite = false,
 }) async {
+  try {
+    await _pushToMangaReaderDetail(
+      getManga: getManga,
+      ref: ref,
+      lang: lang,
+      context: context,
+      source: source,
+      sourceId: sourceId,
+      archiveId: archiveId,
+      mangaM: mangaM,
+      itemType: itemType,
+      useMaterialRoute: useMaterialRoute,
+      addToFavourite: addToFavourite,
+    );
+  } catch (error, stack) {
+    toastError(error, stack: stack, source: 'open_detail');
+  }
+}
+
+Future<void> _pushToMangaReaderDetail({
+  MManga? getManga,
+  required WidgetRef ref,
+  required String lang,
+  required BuildContext context,
+  required String source,
+  required int? sourceId,
+  int? archiveId,
+  Manga? mangaM,
+  ItemType? itemType,
+  bool useMaterialRoute = false,
+  bool addToFavourite = false,
+}) async {
+  // Only the database work is timed. Waiting for the detail route to close
+  // must not be treated as a stuck open.
+  final mangaId = await _resolveMangaIdForOpen(
+    getManga: getManga,
+    lang: lang,
+    source: source,
+    sourceId: sourceId,
+    archiveId: archiveId,
+    mangaM: mangaM,
+    itemType: itemType,
+  ).timeout(const Duration(seconds: 8));
+  if (!addToFavourite) {
+    if (context.mounted) {
+      if (useMaterialRoute) {
+        await Navigator.push(
+          context,
+          createRoute(page: MangaReaderDetail(mangaId: mangaId)),
+        );
+      } else {
+        await context.push('/manga-reader/detail', extra: mangaId);
+      }
+    }
+  } else {
+    final stored = await mangaRepository.findByIdAsync(mangaId);
+    if (stored == null) return;
+    await mangaRepository.save(
+      stored..favorite = !(stored.favorite ?? false),
+    );
+  }
+}
+
+Future<int> _resolveMangaIdForOpen({
+  MManga? getManga,
+  required String lang,
+  required String source,
+  required int? sourceId,
+  int? archiveId,
+  Manga? mangaM,
+  ItemType? itemType,
+}) async {
   int? mangaId;
   if (archiveId != null) {
     mangaId = archiveId;
   } else if (mangaM?.id != null) {
-    mangaId = mangaM!.id;
+    mangaId = mangaM?.id;
   } else if (source == "local") {
     mangaId = (await mangaRepository.findLocalArchiveByName(getManga?.name))
         ?.id;
   }
 
   if (mangaId == null) {
+    final incoming = getManga;
     final manga =
         mangaM ??
         Manga(
-          customCoverImage: decodeDataImage(getManga!.imageUrl),
-          imageUrl: decodeDataImage(getManga.imageUrl) == null
-              ? getManga.imageUrl
+          customCoverImage: decodeDataImage(incoming?.imageUrl),
+          imageUrl: decodeDataImage(incoming?.imageUrl) == null
+              ? incoming?.imageUrl
               : null,
-          name: getManga.name!.trim(),
-          genre: getManga.genre?.map((e) => e.toString()).toList() ?? [],
-          author: getManga.author ?? "",
-          status: getManga.status ?? Status.unknown,
-          description: getManga.description ?? "",
-          link: getManga.link,
+          name: (incoming?.name ?? '').trim(),
+          genre: incoming?.genre?.map((e) => e.toString()).toList() ?? [],
+          author: incoming?.author ?? "",
+          status: incoming?.status ?? Status.unknown,
+          description: incoming?.description ?? "",
+          link: incoming?.link,
           source: source,
           lang: lang,
           lastUpdate: 0,
           itemType: itemType ?? ItemType.manga,
-          artist: getManga.artist ?? '',
+          artist: incoming?.artist ?? '',
           sourceId: sourceId,
         );
+    if ((manga.name ?? '').isEmpty) {
+      throw StateError('This item has no title to open');
+    }
     final empty = await mangaRepository.isEmptyByLangNameSource(
       lang,
       manga.name,
@@ -304,17 +381,23 @@ Future<void> pushToMangaReaderDetail({
       await mangaRepository.save(manga);
       matchedManga = manga;
     }
-    mangaId = matchedManga.id!;
+    mangaId = matchedManga.id;
+    if (mangaId == null) {
+      throw StateError('Could not save this item');
+    }
   }
 
   final mang = await mangaRepository.findByIdAsync(mangaId);
-  if (mang!.sourceId == null && !(mang.isLocalArchive ?? false)) {
+  if (mang == null) {
+    throw StateError('Could not open this item');
+  }
+  if (mang.sourceId == null && !(mang.isLocalArchive ?? false)) {
     await mangaRepository.save(mang..sourceId = sourceId);
   }
   final settings = await settingsRepository.currentAsync;
   final exists =
-      settings!.sortChapterList?.any((e) => e.mangaId == mangaId) ?? false;
-  if (!exists) {
+      settings?.sortChapterList?.any((e) => e.mangaId == mangaId) ?? false;
+  if (!exists && settings != null) {
     await settingsRepository.update(
       (s) => s
         ..sortChapterList = [
@@ -335,19 +418,5 @@ Future<void> pushToMangaReaderDetail({
         ],
     );
   }
-  if (!addToFavourite) {
-    if (context.mounted) {
-      if (useMaterialRoute) {
-        await Navigator.push(
-          context,
-          createRoute(page: MangaReaderDetail(mangaId: mangaId)),
-        );
-      } else {
-        await context.push('/manga-reader/detail', extra: mangaId);
-      }
-    }
-  } else {
-    final getManga = await mangaRepository.findByIdAsync(mangaId);
-    await mangaRepository.save(getManga!..favorite = !getManga.favorite!);
-  }
+  return mangaId;
 }

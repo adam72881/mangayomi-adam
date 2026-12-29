@@ -7,7 +7,8 @@ import 'package:mangayomi/repositories/settings_repository.dart';
 /// app's preferences.
 class CfProxyStore {
   /// The saved proxy URL, or an empty string if none.
-  static String get url => settingsRepository.current.cfProxyUrl ?? '';
+  static String get url =>
+      settingsRepository.currentOrNull?.cfProxyUrl ?? '';
 
   /// Persists [value] as the proxy URL.
   static void setUrl(String value) {

@@ -6,6 +6,7 @@ import 'package:mangayomi/models/source.dart';
 import 'package:mangayomi/modules/manga/home/widget/manga_home_image_card.dart';
 import 'package:mangayomi/services/home_section_pages.dart';
 import 'package:mangayomi/services/isolate_service.dart';
+import 'package:mangayomi/services/missing_cover_fetcher.dart';
 import 'package:mangayomi/services/photo_filter.dart';
 import 'package:shiori/shiori.dart';
 
@@ -46,6 +47,12 @@ class _HomeSectionsViewState extends State<HomeSectionsView> {
         _loadSection(state, refresh: true);
       }
     }
+  }
+
+  @override
+  void dispose() {
+    missingCoverFetcher.cancelPending();
+    super.dispose();
   }
 
   @override
