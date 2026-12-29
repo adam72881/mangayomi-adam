@@ -58,6 +58,45 @@ void main() {
     );
   });
 
+  testWidgets('default row uses a 150 by 84 thumbnail and a duration badge', (
+    tester,
+  ) async {
+    final chapter = Chapter(
+      mangaId: 1,
+      name: 'Episodio molto lungo che deve stare su due righe al massimo',
+      duration: '24:10',
+      downloadSize: '120 MB',
+      scanlator: 'Host',
+      dateUpload: '',
+      isRead: false,
+      lastPageRead: '725000',
+    );
+    final manga = _manga();
+    await tester.pumpWidget(
+      _host(
+        EpisodeListRow(
+          chapter: chapter,
+          manga: manga,
+          title: chapter.name!,
+          sourceExist: false,
+        ),
+      ),
+    );
+
+    final thumb = tester.getSize(find.byType(EpisodeThumbFrame));
+    expect(thumb.width, episodeListThumbWidth);
+    expect(thumb.height, episodeListThumbHeight);
+    expect(find.text('24:10'), findsOneWidget);
+    expect(find.text('Host · 120 MB'), findsOneWidget);
+    expect(tester.widget<Text>(find.text(chapter.name!)).maxLines, 2);
+    expect(find.byIcon(Symbols.image_rounded), findsOneWidget);
+    final bar = tester.widget<LinearProgressIndicator>(
+      find.byType(LinearProgressIndicator),
+    );
+    expect(bar.color, Colors.red);
+    expect(bar.value, closeTo(0.5, 0.01));
+  });
+
   testWidgets('cover card paints a placeholder before any thumbnail arrives', (
     tester,
   ) async {
@@ -110,13 +149,40 @@ void main() {
     );
 
     expect(find.byIcon(Symbols.image_rounded), findsOneWidget);
-    expect(find.text('24:10'), findsOneWidget);
+    expect(find.text('24:10 · 120 MB'), findsOneWidget);
     expect(find.text(chapter.name!), findsOneWidget);
-    expect(find.textContaining('Host'), findsOneWidget);
-    expect(find.textContaining('120 MB'), findsOneWidget);
+    expect(find.text('Host'), findsOneWidget);
     final title = tester.widget<Text>(find.text(chapter.name!));
     expect(title.maxLines, 2);
-    final image = tester.getSize(find.byType(AspectRatio));
-    expect(image.width / image.height, closeTo(16 / 9, 0.01));
+    final image = tester.getSize(find.byType(EpisodeThumbFrame));
+    expect(image.height, episodeCoverThumbHeight);
   });
 }
+
+Manga _manga() => Manga(
+  name: 'Serie',
+  source: 'Demo',
+  lang: 'it',
+  itemType: ItemType.anime,
+  author: '',
+  artist: '',
+  genre: const [],
+  imageUrl: '',
+  link: '/serie',
+  status: Status.ongoing,
+  description: '',
+  sourceId: null,
+);
+
+Widget _host(Widget child) => ProviderScope(
+  child: MaterialApp(
+    theme: buildShioriTheme(
+      brightness: Brightness.light,
+      colors: FlexColor.schemesList[2].light,
+      tintSurfaces: false,
+      blendLevel: 10,
+      density: ShioriDensity.phone,
+    ),
+    home: Scaffold(body: child),
+  ),
+);

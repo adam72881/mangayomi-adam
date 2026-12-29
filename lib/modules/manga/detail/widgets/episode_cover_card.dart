@@ -14,10 +14,109 @@ import 'package:shiori/shiori.dart';
 /// Thumbnail URLs already resolved by getThumbnail, keyed by episode url.
 final episodeThumbnailCache = <String, String>{};
 
-/// Full-width episode card for the Copertine list.
-///
-/// The row paints immediately with a placeholder. A missing thumbnail is
-/// requested only after that first paint, and only for a row the list built.
+const episodeListThumbWidth = 150.0;
+const episodeListThumbHeight = 84.0;
+const episodeCoverThumbHeight = 118.0;
+
+/// Default episode row: a 16:9 thumbnail on the left and the title beside it.
+class EpisodeListRow extends ConsumerWidget {
+  const EpisodeListRow({
+    super.key,
+    required this.chapter,
+    required this.manga,
+    required this.title,
+    required this.sourceExist,
+  });
+
+  final Chapter chapter;
+  final Manga manga;
+  final String title;
+  final bool sourceExist;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tokens = context.shiori;
+    final hostSize = [
+      if ((chapter.scanlator ?? '').trim().isNotEmpty)
+        chapter.scanlator!.trim(),
+      if ((chapter.downloadSize ?? '').trim().isNotEmpty)
+        chapter.downloadSize!.trim(),
+    ].join(' · ');
+    final date = (chapter.dateUpload ?? '').trim().isEmpty
+        ? ''
+        : dateFormat(chapter.dateUpload!, ref: ref, context: context);
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(
+        horizontal: ShioriSpace.s16,
+        vertical: ShioriSpace.s8,
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          EpisodeThumbFrame(
+            chapter: chapter,
+            manga: manga,
+            width: episodeListThumbWidth,
+            height: episodeListThumbHeight,
+            radius: 10, // shiori: episode thumbnail corner from the list spec
+            badge: (chapter.duration ?? '').trim(),
+          ),
+          const SizedBox(width: ShioriSpace.s12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: tokens.text.row.copyWith(
+                    color: chapter.isRead == true
+                        ? tokens.color.fgMuted
+                        : tokens.color.fg,
+                  ),
+                ),
+                if (hostSize.isNotEmpty)
+                  Text(
+                    hostSize,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: tokens.text.meta.copyWith(
+                      color: tokens.color.fgMuted,
+                    ),
+                  ),
+                if (date.isNotEmpty)
+                  Text(
+                    date,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: tokens.text.meta.copyWith(
+                      color: tokens.color.fgMuted,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          if (chapter.isBookmarked == true)
+            Padding(
+              padding: const EdgeInsetsDirectional.only(end: ShioriSpace.s4),
+              child: Icon(
+                Symbols.bookmark_rounded,
+                fill: 1,
+                size: tokens.scaled(16),
+                color: tokens.color.accentInk,
+              ),
+            ),
+          if (!isTv && sourceExist && !(manga.isLocalArchive ?? false))
+            ChapterPageDownload(chapter: chapter),
+        ],
+      ),
+    );
+  }
+}
+
+/// Full-width Copertine card with a medium thumbnail.
 class EpisodeCoverCard extends ConsumerWidget {
   const EpisodeCoverCard({
     super.key,
@@ -35,15 +134,14 @@ class EpisodeCoverCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final tokens = context.shiori;
-    final badge = (chapter.duration ?? '').trim().isNotEmpty
-        ? chapter.duration!.trim()
-        : (chapter.downloadSize ?? '').trim();
-    final progress = episodeWatchFraction(chapter);
+    final badge = [
+      if ((chapter.duration ?? '').trim().isNotEmpty) chapter.duration!.trim(),
+      if ((chapter.downloadSize ?? '').trim().isNotEmpty)
+        chapter.downloadSize!.trim(),
+    ].join(' · ');
     final meta = [
       if ((chapter.scanlator ?? '').trim().isNotEmpty)
         chapter.scanlator!.trim(),
-      if ((chapter.downloadSize ?? '').trim().isNotEmpty)
-        chapter.downloadSize!.trim(),
       if ((chapter.dateUpload ?? '').trim().isNotEmpty)
         dateFormat(chapter.dateUpload!, ref: ref, context: context),
     ].join(' · ');
@@ -58,56 +156,12 @@ class EpisodeCoverCard extends ConsumerWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          ClipRRect(
-            borderRadius: BorderRadius.circular(ShioriShape.card),
-            child: AspectRatio(
-              aspectRatio: 16 / 9,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  EpisodeCoverThumbnail(chapter: chapter, manga: manga),
-                  if (badge.isNotEmpty)
-                    Positioned(
-                      right: ShioriSpace.s8,
-                      bottom: progress == null
-                          ? ShioriSpace.s8
-                          : ShioriSpace.s12,
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: Theme.of(context).colorScheme.scrim,
-                          borderRadius: BorderRadius.circular(
-                            ShioriShape.badge,
-                          ),
-                        ),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: ShioriSpace.s8,
-                            vertical: ShioriSpace.s4,
-                          ),
-                          child: Text(
-                            badge,
-                            style: tokens.text.meta.copyWith(
-                              color: Colors.white, // shiori: badge sits on the thumbnail scrim
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  if (progress != null)
-                    Positioned(
-                      left: 0,
-                      right: 0,
-                      bottom: 0,
-                      child: LinearProgressIndicator(
-                        value: progress,
-                        minHeight: 3,
-                        color: tokens.color.accent,
-                        backgroundColor: tokens.color.hairline,
-                      ),
-                    ),
-                ],
-              ),
-            ),
+          EpisodeThumbFrame(
+            chapter: chapter,
+            manga: manga,
+            height: episodeCoverThumbHeight,
+            radius: 10, // shiori: episode thumbnail corner from the list spec
+            badge: badge,
           ),
           const SizedBox(height: ShioriSpace.s8),
           Row(
@@ -157,6 +211,81 @@ class EpisodeCoverCard extends ConsumerWidget {
             ],
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Thumbnail with the duration badge and the watched progress bar.
+class EpisodeThumbFrame extends StatelessWidget {
+  const EpisodeThumbFrame({
+    super.key,
+    required this.chapter,
+    required this.manga,
+    required this.height,
+    required this.radius,
+    required this.badge,
+    this.width,
+  });
+
+  final Chapter chapter;
+  final Manga manga;
+  final double? width;
+  final double height;
+  final double radius;
+  final String badge;
+
+  @override
+  Widget build(BuildContext context) {
+    final progress = episodeWatchFraction(chapter);
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(radius),
+      child: SizedBox(
+        width: width ?? double.infinity,
+        height: height,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            EpisodeCoverThumbnail(chapter: chapter, manga: manga),
+            if (badge.isNotEmpty)
+              Positioned(
+                right: ShioriSpace.s4,
+                bottom: progress == null ? ShioriSpace.s4 : ShioriSpace.s8,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: Theme.of(context).colorScheme.scrim,
+                    borderRadius: BorderRadius.circular(ShioriShape.badge),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: ShioriSpace.s4,
+                      vertical: 2,
+                    ),
+                    child: Text(
+                      badge,
+                      style: context.shiori.text.meta.copyWith(
+                        color: Colors
+                            .white, // shiori: badge sits on the thumbnail scrim
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            if (progress != null)
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: LinearProgressIndicator(
+                  value: progress,
+                  minHeight: 3,
+                  color:
+                      Colors.red, // shiori: watched progress on the thumbnail
+                  backgroundColor: context.shiori.color.hairline,
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }
