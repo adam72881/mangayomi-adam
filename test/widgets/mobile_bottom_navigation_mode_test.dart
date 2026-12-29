@@ -70,45 +70,68 @@ void main() {
     expect(find.byType(NavigationBar), findsNothing);
   });
 
-  testWidgets(
-    'iOS glass capsule is compact, inset, and clears the home indicator',
-    (tester) async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
-      addTearDown(() => debugDefaultTargetPlatformOverride = null);
-      tester.view.physicalSize = const Size(393 * 3, 852 * 3);
-      tester.view.devicePixelRatio = 3;
-      tester.view.padding = const FakeViewPadding(top: 59 * 3, bottom: 34 * 3);
-      tester.view.viewPadding = const FakeViewPadding(
-        top: 59 * 3,
-        bottom: 34 * 3,
-      );
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      addTearDown(tester.view.resetPadding);
-      addTearDown(tester.view.resetViewPadding);
+  testWidgets('iOS glass capsule matches the measured Tachimanga proportions', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    tester.view.physicalSize = const Size(393 * 3, 852 * 3);
+    tester.view.devicePixelRatio = 3;
+    tester.view.padding = const FakeViewPadding(top: 59 * 3, bottom: 34 * 3);
+    tester.view.viewPadding = const FakeViewPadding(
+      top: 59 * 3,
+      bottom: 34 * 3,
+    );
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPadding);
+    addTearDown(tester.view.resetViewPadding);
 
-      await tester.pumpWidget(app(useFloatingNav: true));
-      await tester.pumpAndSettle();
+    await tester.pumpWidget(app(useFloatingNav: true));
+    await tester.pumpAndSettle();
 
-      final host = tester.getRect(find.byType(MainMobileBottomNavigation));
-      final capsule = tester.getRect(
-        find.descendant(
-          of: find.byType(FloatingNavBar),
-          matching: find.byType(ClipRRect),
-        ),
-      );
-      final label = tester.getRect(find.text('Browse'));
-      expect(find.byType(NavigationBar), findsNothing);
-      expect(find.text('Browse'), findsOneWidget);
-      expect(find.text('More'), findsOneWidget);
-      expect(capsule.height, FloatingNavBar.iosCapsuleHeight);
-      expect(capsule.left, FloatingNavBar.iosMargin);
-      expect(393 - capsule.right, FloatingNavBar.iosMargin);
-      expect(capsule.bottom, lessThanOrEqualTo(host.bottom - 34));
-      expect(label.bottom, lessThanOrEqualTo(capsule.bottom));
-      expect(find.byType(BackdropFilter), findsOneWidget);
-    },
-  );
+    final host = tester.getRect(find.byType(MainMobileBottomNavigation));
+    final capsule = tester.getRect(
+      find.descendant(
+        of: find.byType(FloatingNavBar),
+        matching: find.byType(ClipRRect),
+      ),
+    );
+    final label = tester.getRect(find.text('Browse'));
+    expect(find.byType(NavigationBar), findsNothing);
+    expect(find.text('Browse'), findsOneWidget);
+    expect(find.text('More'), findsOneWidget);
+    expect(capsule.height, FloatingNavBar.iosCapsuleHeight);
+    expect(capsule.left, closeTo(FloatingNavBar.iosMargin, 0.5));
+    expect(393 - capsule.right, closeTo(FloatingNavBar.iosMargin, 0.5));
+    expect(host.bottom - capsule.bottom, FloatingNavBar.iosBottomGap);
+    expect(label.bottom, lessThanOrEqualTo(capsule.bottom));
+    expect(find.byType(BackdropFilter), findsOneWidget);
+    final icon = tester.widget<IconTheme>(
+      find
+          .descendant(
+            of: find.byType(FloatingNavBar),
+            matching: find.byType(IconTheme),
+          )
+          .first,
+    );
+    expect(icon.data.size, FloatingNavBar.iosIconSize);
+    final labelStyle = tester.widget<Text>(find.text('Browse')).style;
+    expect(labelStyle?.fontSize, FloatingNavBar.iosLabelSize);
+    expect(labelStyle?.fontWeight, FontWeight.w600);
+    final pill = tester.getRect(
+      find.descendant(
+        of: find.byType(AnimatedPositioned),
+        matching: find.byType(AnimatedContainer),
+      ),
+    );
+    expect(pill.width, FloatingNavBar.iosPillWidth);
+    expect(pill.top - capsule.top, closeTo(FloatingNavBar.iosPillInset, 0.5));
+    expect(
+      capsule.bottom - pill.bottom,
+      closeTo(FloatingNavBar.iosPillInset, 0.5),
+    );
+  });
 
   testWidgets('content scrolled to the end stays above the iOS capsule', (
     tester,
@@ -181,5 +204,11 @@ void main() {
       ),
     );
     expect(last.bottom, lessThanOrEqualTo(capsule.top));
+    expect(
+      FloatingNavBar.iosContentPadding,
+      FloatingNavBar.iosCapsuleHeight +
+          FloatingNavBar.iosBottomGap +
+          FloatingNavBar.iosContentGap,
+    );
   });
 }

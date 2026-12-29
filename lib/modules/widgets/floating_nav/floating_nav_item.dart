@@ -90,7 +90,9 @@ class FloatingNavItem extends StatelessWidget {
         : destination.icon;
     // Each selected icon uses the foreground paired with its pill. Unselected
     // icons stay neutral and remain readable while the pill crosses them.
-    final color = light
+    final color = stackedLabel
+        ? (selected ? scheme.primary : scheme.onSurface)
+        : light
         ? (selected ? scheme.onPrimaryContainer : scheme.onSurfaceVariant)
         : (selected ? scheme.onSecondaryContainer : scheme.onSurface);
     Widget themedItem(double size, Color resolvedColor) => IconTheme(
@@ -110,15 +112,16 @@ class FloatingNavItem extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 icon,
-                const SizedBox(height: 2),
+                const SizedBox(height: 1),
                 Text(
                   label!,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: (labelStyle ?? const TextStyle()).copyWith(
                     color: resolvedColor,
-                    fontSize: 10,
-                    height: 1.1,
+                    fontSize: FloatingNavBar.iosLabelSize,
+                    fontWeight: FontWeight.w600,
+                    height: 1.05,
                   ),
                 ),
               ],

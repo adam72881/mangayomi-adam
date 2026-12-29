@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter/services.dart';
+import 'package:mangayomi/modules/widgets/floating_nav_bar.dart';
 
 /// macOS, Linux or Windows
 final bool isDesktop =
@@ -162,11 +163,15 @@ EdgeInsets tvOverscanHorizontalInsets(BuildContext context) =>
 ///
 /// Where a Scaffold's bottom bar already took that room, the padding here is
 /// zero and so is this.
-EdgeInsets pageBottomInsets(BuildContext context) => EdgeInsets.only(
-  bottom:
-      MediaQuery.paddingOf(context).bottom +
-      (FloatingNavigationScope.enabledOf(context) ? 8 : 0),
-);
+EdgeInsets pageBottomInsets(BuildContext context) {
+  final floating = FloatingNavigationScope.enabledOf(context);
+  if (floating && defaultTargetPlatform == TargetPlatform.iOS) {
+    return const EdgeInsets.only(bottom: FloatingNavBar.iosContentPadding);
+  }
+  return EdgeInsets.only(
+    bottom: MediaQuery.paddingOf(context).bottom + (floating ? 8 : 0),
+  );
+}
 
 /// The padding of a page's scroll view: [tvPageInsets] at the sides, and
 /// [pageBottomInsets] below the last row.
