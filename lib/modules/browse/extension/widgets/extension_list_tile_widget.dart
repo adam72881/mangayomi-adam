@@ -10,7 +10,8 @@ import 'package:mangayomi/modules/widgets/tv_row_button.dart';
 import 'package:mangayomi/services/fetch_item_sources.dart';
 import 'package:mangayomi/providers/l10n_providers.dart';
 import 'package:mangayomi/services/extension_update.dart';
-import 'package:mangayomi/services/fetch_sources_list.dart';
+import 'package:mangayomi/providers/extension_update_index_provider.dart';
+import 'package:mangayomi/services/extension_update_index.dart';
 import 'package:mangayomi/utils/error_toast.dart';
 import 'package:mangayomi/utils/language.dart';
 import 'package:mangayomi/utils/platform_utils.dart';
@@ -28,14 +29,7 @@ class _ExtensionListTileWidgetState
     extends ConsumerState<ExtensionListTileWidget> {
   bool _isLoading = false;
 
-  bool get _updateAvailable =>
-      (widget.source.isAdded ?? false) &&
-      !(widget.source.isObsolete ?? false) &&
-      compareVersions(
-            widget.source.version ?? '',
-            widget.source.versionLast ?? '',
-          ) <
-          0;
+  bool get _updateAvailable => sourceHasPendingUpdate(widget.source);
 
   bool get _sourceNotEmpty =>
       widget.source.sourceCode != null && widget.source.sourceCode!.isNotEmpty;
@@ -137,7 +131,7 @@ class _ExtensionListTileWidgetState
           Text(
             [
               languageName(context, widget.source.lang!.toLowerCase()),
-              widget.source.version!,
+              extensionVersionLabel(widget.source),
               ?repo,
             ].join(' · '),
             style: tokens.caption,
@@ -254,6 +248,7 @@ class _ExtensionListTileWidgetState
 
   @override
   Widget build(BuildContext context) {
+    ref.watch(extensionUpdateIndexRevisionProvider);
     final l10n = l10nLocalizations(context)!;
     final buttonLabel = !_sourceNotEmpty
         ? l10n.install

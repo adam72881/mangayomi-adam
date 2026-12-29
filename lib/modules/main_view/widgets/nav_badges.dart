@@ -5,7 +5,8 @@ import 'package:mangayomi/providers/show_updates_badge_state_provider.dart';
 import 'package:mangayomi/repositories/source_repository.dart';
 import 'package:mangayomi/repositories/update_repository.dart';
 import 'package:mangayomi/providers/reader_state_provider.dart';
-import 'package:mangayomi/services/fetch_sources_list.dart';
+import 'package:mangayomi/providers/extension_update_index_provider.dart';
+import 'package:mangayomi/services/extension_update_index.dart';
 
 class ExtensionBadgeWidget extends ConsumerWidget {
   const ExtensionBadgeWidget({
@@ -20,6 +21,7 @@ class ExtensionBadgeWidget extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final hideItems = ref.watch(hideItemsStateProvider);
+    ref.watch(extensionUpdateIndexRevisionProvider);
 
     return StreamBuilder(
       stream: sourceRepository.watchActiveExcludingHiddenItemTypes(
@@ -32,18 +34,7 @@ class ExtensionBadgeWidget extends ConsumerWidget {
           return icon;
         }
 
-        final entries = snapshot.data!
-            .where(
-              (element) =>
-                  (element.isAdded ?? false) &&
-                  !(element.isObsolete ?? false) &&
-                  compareVersions(
-                        element.version ?? '',
-                        element.versionLast ?? '',
-                      ) <
-                      0,
-            )
-            .toList();
+        final entries = snapshot.data!.where(sourceHasPendingUpdate).toList();
 
         if (entries.isEmpty) {
           return icon;

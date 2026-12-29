@@ -2,6 +2,7 @@ import 'package:mangayomi/models/manga.dart';
 import 'package:mangayomi/providers/browse_state_provider.dart';
 import 'package:mangayomi/repositories/source_repository.dart';
 import 'package:mangayomi/services/extension_update.dart';
+import 'package:mangayomi/services/extension_update_index.dart';
 import 'package:mangayomi/services/fetch_sources_list.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:mangayomi/utils/log/logger.dart';
@@ -17,7 +18,10 @@ Future<void> fetchItemSourcesList(
   required bool reFresh,
   required ItemType itemType,
 }) async {
-  if (!(ref.watch(checkForExtensionsUpdateStateProvider) || reFresh)) return;
+  if (!(ref.watch(checkForExtensionsUpdateStateProvider) || reFresh)) {
+    if (id == null) _publishInstalledIndex(itemType);
+    return;
+  }
   final repos = ref.watch(extensionsRepoStateProvider(itemType));
   final androidProxyServer = ref.watch(androidProxyServerStateProvider);
 
@@ -30,6 +34,7 @@ Future<void> fetchItemSourcesList(
         androidProxyServer: androidProxyServer,
         itemType: itemType,
       );
+      _publishInstalledIndex(itemType);
       return;
     }
     if (existingSource != null &&
@@ -42,6 +47,7 @@ Future<void> fetchItemSourcesList(
         existingSource.repo,
         itemType,
       );
+      _publishInstalledIndex(itemType);
       return;
     }
     // Not known here yet: the first repository that lists it.
@@ -52,10 +58,15 @@ Future<void> fetchItemSourcesList(
       )).where((s) => s.id == id).firstOrNull;
       if (listing == null || (listing.sourceCodeUrl ?? '').isEmpty) continue;
       await updateSource(listing, androidProxyServer, repo, itemType);
+      _publishInstalledIndex(itemType);
       return;
     }
     return;
   }
+
+  // Hide pending rows until the installed versions and this index agree.
+  extensionUpdateIndex.begin(itemType);
+  var published = false;
 
   // Every repository is read before any update is chosen, so the choice is
   // made among all of them rather than by whichever was read first.
@@ -78,17 +89,70 @@ Future<void> fetchItemSourcesList(
       );
     }
   }
-  await followMovedRepos(repos: repos, offers: offers, itemType: itemType);
-  await removeListingsOfRemovedRepos(
-    repos: repos,
-    offeredIds: offers.keys.toSet(),
-    itemType: itemType,
-  );
-  await applyExtensionUpdates(
-    offers: offers,
-    readRepos: readRepos,
-    autoUpdate: ref.watch(autoUpdateExtensionsStateProvider),
-    androidProxyServer: androidProxyServer,
-    itemType: itemType,
-  );
+  try {
+    await followMovedRepos(repos: repos, offers: offers, itemType: itemType);
+    await removeListingsOfRemovedRepos(
+      repos: repos,
+      offeredIds: offers.keys.toSet(),
+      itemType: itemType,
+    );
+    await applyExtensionUpdates(
+      offers: offers,
+      readRepos: readRepos,
+      autoUpdate: ref.watch(autoUpdateExtensionsStateProvider),
+      androidProxyServer: androidProxyServer,
+      itemType: itemType,
+    );
+    _publishReconciledIndex(
+      itemType: itemType,
+      offers: offers,
+      readRepos: readRepos,
+    );
+    published = true;
+  } finally {
+    // A failed refresh must not leave the pending list hidden for good.
+    if (!published) _publishInstalledIndex(itemType);
+  }
+}
+
+/// Publishes the latest index version for each installed extension, using
+/// the installed version just re-read from the database.
+void _publishReconciledIndex({
+  required ItemType itemType,
+  required Map<int, List<ExtensionOffer>> offers,
+  required Set<String> readRepos,
+}) {
+  final latest = <int, String>{};
+  for (final snapshot in sourceRepository.getAddedByItemType(itemType)) {
+    final installed = sourceRepository.getById(snapshot.id!) ?? snapshot;
+    final id = installed.id;
+    if (id == null || (installed.isLocal ?? false)) continue;
+    final offer = chooseUpdate(installed, offers[id] ?? const []);
+    if (offer != null) {
+      latest[id] = offer.listing.version ?? installed.version ?? '';
+      continue;
+    }
+    final from = (installed.updateRepo ?? installed.repo)?.jsonUrl;
+    final unread = from != null && from.isNotEmpty && !readRepos.contains(from);
+    final storedNewer =
+        compareVersions(installed.version ?? '', installed.versionLast ?? '') <
+        0;
+    latest[id] = unread && storedNewer
+        ? (installed.versionLast ?? installed.version ?? '')
+        : (installed.version ?? '');
+  }
+  extensionUpdateIndex.publish(itemType, latest);
+}
+
+/// No index was fetched. The installed rows are re-read and their stored
+/// latest version is used only after that read.
+void _publishInstalledIndex(ItemType itemType) {
+  final latest = <int, String>{};
+  for (final snapshot in sourceRepository.getAddedByItemType(itemType)) {
+    final installed = sourceRepository.getById(snapshot.id!) ?? snapshot;
+    final id = installed.id;
+    if (id == null) continue;
+    latest[id] = installed.versionLast ?? installed.version ?? '';
+  }
+  extensionUpdateIndex.publish(itemType, latest);
 }

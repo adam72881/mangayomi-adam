@@ -216,7 +216,9 @@ Future<void> applyExtensionUpdates({
   required String androidProxyServer,
   required ItemType itemType,
 }) async {
-  for (final installed in sourceRepository.getAddedByItemType(itemType)) {
+  for (final snapshot in sourceRepository.getAddedByItemType(itemType)) {
+    // Re-read: the list above can be older than an update that just landed.
+    final installed = sourceRepository.getById(snapshot.id!) ?? snapshot;
     if (installed.isLocal ?? false) continue;
     final offer = chooseUpdate(installed, offers[installed.id] ?? const []);
     if (offer == null) {

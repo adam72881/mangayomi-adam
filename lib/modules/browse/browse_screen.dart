@@ -17,7 +17,8 @@ import 'package:mangayomi/modules/widgets/entry_badge_chip.dart';
 import 'package:mangayomi/modules/widgets/tv_row_button.dart';
 import 'package:mangayomi/modules/main_view/providers/tv_mode_provider.dart';
 import 'package:mangayomi/modules/library/widgets/search_text_form_field.dart';
-import 'package:mangayomi/services/fetch_sources_list.dart';
+import 'package:mangayomi/providers/extension_update_index_provider.dart';
+import 'package:mangayomi/services/extension_update_index.dart';
 import 'package:mangayomi/utils/item_type_localization.dart';
 import 'package:mangayomi/utils/platform_utils.dart';
 import 'package:mangayomi/modules/browse/providers/browse_initial_tab_provider.dart';
@@ -606,22 +607,10 @@ final extensionUpdateCountProvider = StreamProvider.family<int, ItemType>((
   ref,
   itemType,
 ) {
+  ref.watch(extensionUpdateIndexRevisionProvider);
   return sourceRepository
       .watchActiveByItemType(itemType)
-      .map(
-        (list) => list
-            .where(
-              (element) =>
-                  (element.isAdded ?? false) &&
-                  !(element.isObsolete ?? false) &&
-                  compareVersions(
-                        element.version ?? '',
-                        element.versionLast ?? '',
-                      ) <
-                      0,
-            )
-            .length,
-      );
+      .map((list) => list.where(sourceHasPendingUpdate).length);
 });
 
 class ExtensionUpdateNumbersBadge extends ConsumerWidget {

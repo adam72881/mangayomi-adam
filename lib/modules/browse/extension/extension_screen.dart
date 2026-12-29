@@ -12,7 +12,8 @@ import 'package:mangayomi/providers/l10n_providers.dart';
 import 'package:mangayomi/modules/browse/extension/widgets/foreign_updates_dialog.dart';
 import 'package:mangayomi/services/extension_update.dart';
 import 'package:mangayomi/utils/error_toast.dart';
-import 'package:mangayomi/services/fetch_sources_list.dart';
+import 'package:mangayomi/providers/extension_update_index_provider.dart';
+import 'package:mangayomi/services/extension_update_index.dart';
 import 'package:mangayomi/utils/language.dart';
 import 'package:mangayomi/modules/browse/extension/widgets/extension_list_tile_widget.dart';
 import 'package:mangayomi/modules/browse/widgets/extension_server_warning_banner.dart';
@@ -111,6 +112,7 @@ class _ExtensionScreenState extends ConsumerState<ExtensionScreen> {
       extensionsRepoStateProvider(widget.itemType),
     );
     final showNSFW = ref.watch(showNSFWStateProvider);
+    ref.watch(extensionUpdateIndexRevisionProvider);
 
     final l10n = l10nLocalizations(context)!;
     final tvHorizontalInset = tvHorizontalSafeInset(context);
@@ -157,14 +159,7 @@ class _ExtensionScreenState extends ConsumerState<ExtensionScreen> {
                 showWarning = true;
               }
               final isInstalled = element.isAdded ?? false;
-              final hasUpdate =
-                  isInstalled &&
-                  !(element.isObsolete ?? false) &&
-                  compareVersions(
-                        element.version ?? '',
-                        element.versionLast ?? '',
-                      ) <
-                      0;
+              final hasUpdate = sourceHasPendingUpdate(element);
 
               if (hasUpdate) {
                 updateEntries.add(element);
