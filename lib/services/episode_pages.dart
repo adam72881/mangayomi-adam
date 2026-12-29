@@ -5,6 +5,7 @@ import 'package:mangayomi/models/manga.dart';
 import 'package:mangayomi/models/source.dart';
 import 'package:mangayomi/repositories/chapter_repository.dart';
 import 'package:mangayomi/services/isolate_service.dart';
+import 'package:mangayomi/services/episode_identity.dart';
 import 'package:mangayomi/services/photo_filter.dart';
 import 'package:mangayomi/utils/extensions/string_extensions.dart';
 
@@ -43,17 +44,34 @@ Future<bool> loadNextEpisodePage({
 
   final existing = await chapterRepository.getAllByMangaIds([mangaId]);
   final seen = {
-    for (final chapter in existing)
+    for (final chapter in existing) ...[
+      if ((chapter.extensionId ?? '').trim().isNotEmpty)
+        'id:${chapter.extensionId!.trim()}',
       if ((chapter.url ?? '').trim().isNotEmpty)
         chapter.url!.trim().getUrlWithoutDomain,
+    ],
   };
   final now = DateTime.now().millisecondsSinceEpoch;
   final added = <Chapter>[];
   for (final MChapter episode in visibleFolderEntries(next.episodes)) {
     final url = episode.url?.trim();
     if (url == null || url.isEmpty) continue;
+    final id = episode.id?.trim() ?? '';
     final key = url.getUrlWithoutDomain;
+    if (id.isNotEmpty && !seen.add('id:$id')) continue;
     if (!seen.add(key)) continue;
+    final stored = matchStoredEpisode(
+      existing,
+      extensionId: episode.id,
+      url: url,
+    );
+    if (stored != null) {
+      if (id.isNotEmpty && (stored.extensionId ?? '').isEmpty) {
+        stored.extensionId = id;
+        await chapterRepository.putAllAsync([stored]);
+      }
+      continue;
+    }
     added.add(
       Chapter(
         name: episode.name ?? url,

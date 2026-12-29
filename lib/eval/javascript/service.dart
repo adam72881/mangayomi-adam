@@ -260,6 +260,23 @@ var extention = new DefaultExtension();
     return null;
   }
 
+  Future<String?> generatedCover(String url) async {
+    _init();
+    final custom = runtime.evaluate(
+      'extention.getCover !== MProvider.prototype.getCover',
+    );
+    if (custom.stringResult != 'true') return null;
+    try {
+      final raw = await _extensionCallAsync<dynamic>(
+        'getCover(${jsonEncode(url)})',
+      );
+      final text = raw?.toString().trim() ?? '';
+      return text.isEmpty ? null : text;
+    } catch (_) {
+      return null;
+    }
+  }
+
   @override
   Map<String, String> getImageHeaders(String url) {
     try {

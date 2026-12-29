@@ -173,6 +173,11 @@ class GetIsolateService {
                         );
                       case 'getRelated':
                         return await service.getRelated(url!);
+                      case 'getCover':
+                        if (service is JsExtensionService) {
+                          return await service.generatedCover(url!);
+                        }
+                        return null;
                       case 'getImageHeaders':
                         return service.getImageHeaders(url ?? '');
                       case 'onPreferenceChanged':
@@ -321,6 +326,11 @@ class GetIsolateService {
                   as T;
             case 'getRelated':
               return (await service.getRelated(url!)) as T;
+            case 'getCover':
+              if (service is JsExtensionService) {
+                return (await service.generatedCover(url!)) as T;
+              }
+              return null as T;
             case 'getImageHeaders':
               return service.getImageHeaders(url ?? '') as T;
             case 'onPreferenceChanged':

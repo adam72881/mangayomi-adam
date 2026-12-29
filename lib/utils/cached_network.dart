@@ -1,6 +1,5 @@
-import 'dart:convert';
-
 import 'package:extended_image/extended_image.dart';
+import 'package:mangayomi/services/data_image.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shiori/shiori.dart';
 import 'package:mangayomi/services/http/custom_extended_image_provider.dart';
@@ -35,14 +34,8 @@ ImageProvider coverProvider(
   bool cache = true,
   Duration? cacheMaxAge,
 }) {
-  if (url.startsWith('data:image')) {
-    final comma = url.indexOf(',');
-    if (comma > 0) {
-      try {
-        return MemoryImage(base64Decode(url.substring(comma + 1)));
-      } catch (_) {}
-    }
-  }
+  final embedded = decodeDataImage(url);
+  if (embedded != null) return MemoryImage(embedded);
   return ExtendedResizeImage(
     CustomExtendedNetworkImageProvider(
       url,

@@ -82,6 +82,14 @@ class _CoverJob {
 }
 
 Future<String?> _loadCoverFromDetail(Source source, String link) async {
+  try {
+    final generated = await getIsolateService.get<String?>(
+      url: link,
+      source: source,
+      serviceType: 'getCover',
+    );
+    if (generated != null && generated.trim().isNotEmpty) return generated;
+  } catch (_) {}
   final detail = await getIsolateService.get<MManga>(
     url: link,
     source: source,

@@ -71,6 +71,8 @@ class _MangaDetailViewState extends ConsumerState<MangaDetailView>
   String _entryQuery = '';
   bool _unwatchedOnly = false;
   bool _episodeLoadPaused = false;
+  bool _newestFirst = true;
+  bool _gridView = false;
   @override
   void initState() {
     super.initState();
@@ -174,6 +176,12 @@ class _MangaDetailViewState extends ConsumerState<MangaDetailView>
               })
               .where((chapter) => !_unwatchedOnly || !(chapter.isRead ?? false))
               .toList()
+            ..sort((a, b) {
+              final left = int.tryParse(a.dateUpload ?? '') ?? 0;
+              final right = int.tryParse(b.dateUpload ?? '') ?? 0;
+              return _newestFirst ? right.compareTo(left) : left.compareTo(right);
+            });
+          chapters = chapters
              
               .where(
                 (chapter) =>
@@ -288,32 +296,63 @@ class _MangaDetailViewState extends ConsumerState<MangaDetailView>
                     children: [
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 12),
-                        child: Row(
+                        child: Column(
                           children: [
-                            Expanded(
-                              child: TextField(
-                                decoration: const InputDecoration(
-                                  hintText: 'Cerca in questa voce',
+                            TextField(
+                              decoration: const InputDecoration(
+                                hintText: 'Cerca in questa voce',
+                              ),
+                              onChanged: (value) =>
+                                  setState(() => _entryQuery = value),
+                            ),
+                            Wrap(
+                              spacing: 4,
+                              children: [
+                                TextButton(
+                                  onPressed: () => setState(
+                                    () => _unwatchedOnly = !_unwatchedOnly,
+                                  ),
+                                  child: Text(
+                                    _unwatchedOnly ? 'Tutti' : 'Solo non visti',
+                                  ),
                                 ),
-                                onChanged: (value) =>
-                                    setState(() => _entryQuery = value),
-                              ),
-                            ),
-                            TextButton(
-                              onPressed: () => setState(
-                                () => _unwatchedOnly = !_unwatchedOnly,
-                              ),
-                              child: Text(
-                                _unwatchedOnly ? 'Tutti' : 'Solo non visti',
-                              ),
-                            ),
-                            TextButton(
-                              onPressed: () => setState(
-                                () => _episodeLoadPaused = !_episodeLoadPaused,
-                              ),
-                              child: Text(
-                                _episodeLoadPaused ? 'Riprendi' : 'Pausa',
-                              ),
+                                TextButton(
+                                  onPressed: () => setState(
+                                    () =>
+                                        _episodeLoadPaused = !_episodeLoadPaused,
+                                  ),
+                                  child: Text(
+                                    _episodeLoadPaused ? 'Riprendi' : 'Pausa',
+                                  ),
+                                ),
+                                TextButton(
+                                  onPressed: () => setState(
+                                    () => _newestFirst = !_newestFirst,
+                                  ),
+                                  child: Text(
+                                    _newestFirst ? 'Più recenti' : 'Più vecchi',
+                                  ),
+                                ),
+                                TextButton(
+                                  onPressed: () {
+                                    if (chapters.isEmpty) return;
+                                    final pick =
+                                        chapters[DateTime.now()
+                                                .millisecondsSinceEpoch %
+                                            chapters.length];
+                                    pick.pushToReaderView(
+                                      context,
+                                      ignoreIsRead: true,
+                                    );
+                                  },
+                                  child: const Text('Casuale'),
+                                ),
+                                TextButton(
+                                  onPressed: () =>
+                                      setState(() => _gridView = !_gridView),
+                                  child: Text(_gridView ? 'Lista' : 'Griglia'),
+                                ),
+                              ],
                             ),
                           ],
                         ),
@@ -332,7 +371,9 @@ class _MangaDetailViewState extends ConsumerState<MangaDetailView>
                           sliver: SuperSliverList.builder(
                             listController: _listController,
                             itemCount:
-                                chapters.length +
+                                (_gridView
+                                    ? (chapters.length / 2).ceil()
+                                    : chapters.length) +
                                 1 +
                                 ((episodePageCursors[widget.manga!.id]?.hasNext ??
                                         false)
@@ -341,7 +382,10 @@ class _MangaDetailViewState extends ConsumerState<MangaDetailView>
                             itemBuilder: (context, index) {
                               final l10n = l10nLocalizations(context)!;
                               int finalIndex = index - 1;
-                              if (index == chapters.length + 1) {
+                              final chapterSlots = _gridView
+                                  ? (chapters.length / 2).ceil()
+                                  : chapters.length;
+                              if (index == chapterSlots + 1) {
                                 return Padding(
                                   padding: const EdgeInsets.all(ShioriSpace.s12),
                                   child: ShioriButton.secondary(
@@ -488,12 +532,29 @@ class _MangaDetailViewState extends ConsumerState<MangaDetailView>
                                         ),
                                       );
                               }
-                              return ChapterListTileWidget(
-                                chapter: chapters[finalIndex],
-                                manga: widget.manga!,
-                                chapterList: chapterList,
-                                allChapters: chapters,
-                                sourceExist: widget.sourceExist,
+                              ChapterListTileWidget tileFor(int chapterIndex) {
+                                return ChapterListTileWidget(
+                                  chapter: chapters[chapterIndex],
+                                  manga: widget.manga!,
+                                  chapterList: chapterList,
+                                  allChapters: chapters,
+                                  sourceExist: widget.sourceExist,
+                                );
+                              }
+
+                              if (!_gridView) return tileFor(finalIndex);
+                              final left = finalIndex * 2;
+                              final right = left + 1;
+                              return Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Expanded(child: tileFor(left)),
+                                  Expanded(
+                                    child: right < chapters.length
+                                        ? tileFor(right)
+                                        : const SizedBox.shrink(),
+                                  ),
+                                ],
                               );
                             },
                           ),

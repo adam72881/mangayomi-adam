@@ -103,6 +103,8 @@ jobs:
           path: build/ios/iphoneos/Mangayomi-adam-unsigned.ipa
           if-no-files-found: error
 
+      # Runs for workflow_dispatch and version tags. One manual run builds the
+      # IPA and, when RELEASES_REPO_TOKEN is set, publishes it and apps.json.
       - name: Publish IPA and SideStore source
         env:
           RELEASES_REPO_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN }}

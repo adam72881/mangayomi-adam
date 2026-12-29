@@ -234,6 +234,27 @@ class DefaultExtension extends MProvider {
 }
 ```
 
+## Network retry
+
+The app retries a timeout, HTTP 429, or HTTP 5xx up to three times. A
+successful first response is returned immediately. `Retry-After` is honored.
+
+## Torrent status
+
+When playback resolved a magnet or torrent info hash, the player shows peers,
+speed, buffer percent, and the file count. Normal HTTP videos do not show it.
+
+## Nested folders
+
+A folder, album, or category row opens another page of the same kind. The app
+loads that page only when it is opened. Photo rows are removed from the page
+already returned.
+
+## Settings import and export
+
+Export writes the preference list as JSON. Import accepts that same JSON and
+asks before overwriting the current settings.
+
 ## Diagnosis upload
 
 The app can send a redacted report to a private GitHub repository. The user

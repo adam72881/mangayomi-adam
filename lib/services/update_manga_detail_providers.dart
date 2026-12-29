@@ -14,6 +14,7 @@ import 'package:mangayomi/services/get_detail.dart';
 import 'package:mangayomi/services/data_image.dart';
 import 'package:mangayomi/services/episode_pages.dart';
 import 'package:mangayomi/services/isolate_service.dart';
+import 'package:mangayomi/services/episode_identity.dart';
 import 'package:mangayomi/services/photo_filter.dart';
 import 'package:mangayomi/utils/extensions/string_extensions.dart';
 import 'package:mangayomi/utils/fetch_interval.dart';
@@ -249,6 +250,11 @@ Future<dynamic> updateMangaDetail(
         }
 
         final existing =
+            matchStoredEpisode(
+              originalChapters,
+              extensionId: chap.id,
+              url: url,
+            ) ??
             existingByUrl[key] ??
             (compositeKey != null ? existingByComposite[compositeKey] : null);
 
@@ -300,6 +306,9 @@ Future<dynamic> updateMangaDetail(
             ChapterCache().remove(existing);
           }
           existing
+            ..extensionId = (chap.id ?? '').trim().isEmpty
+                ? existing.extensionId
+                : chap.id
             ..name = stored ? existing.name : chap.name
             ..url = active ? existing.url : url
             ..scanlator = stored ? existing.scanlator : chap.scanlator

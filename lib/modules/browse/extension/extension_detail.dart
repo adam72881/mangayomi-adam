@@ -16,6 +16,7 @@ import 'package:mangayomi/modules/browse/sources/widgets/source_list_tile.dart';
 import 'package:mangayomi/modules/widgets/entry_badge_chip.dart';
 import 'package:mangayomi/modules/browse/widgets/extension_server_warning_banner.dart';
 import 'package:mangayomi/providers/l10n_providers.dart';
+import 'package:mangayomi/services/extension_preferences_service.dart';
 import 'package:mangayomi/services/get_source_preference.dart';
 import 'package:mangayomi/modules/more/settings/browse/providers/browse_state_provider.dart';
 import 'package:mangayomi/services/http/m_client.dart';
@@ -87,6 +88,45 @@ class _ExtensionDetailState extends ConsumerState<ExtensionDetail> {
       botToast('Logged in');
     } catch (error) {
       botToast(describeSourceError(error, sourceName: source.name).reason);
+    }
+  }
+
+  Future<void> _importSettings() async {
+    final pasted = await showShioriPrompt(
+      context,
+      title: 'Importa impostazioni',
+      message: 'Incolla le impostazioni esportate.',
+      confirmLabel: 'Importa',
+      allowEmpty: false,
+      maxLines: 8,
+    );
+    if (pasted == null || !mounted) return;
+    final confirmed = await showShioriConfirm(
+      context,
+      title: 'Sovrascrivere le impostazioni?',
+      message: 'Le impostazioni attuali di questa estensione verranno sostituite.',
+      confirmLabel: 'Sovrascrivi',
+    );
+    if (!confirmed || !mounted) return;
+    try {
+      final decoded = jsonDecode(pasted);
+      if (decoded is! List) throw const FormatException('formato');
+      final imported = [
+        for (final item in decoded)
+          if (item is Map)
+            SourcePreference.fromJson(Map<String, dynamic>.from(item))
+              ..sourceId = source.id,
+      ];
+      for (final preference in imported) {
+        await setPreferenceSetting(preference, source);
+      }
+      if (!mounted) return;
+      setState(() => sourcePreference = imported);
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Importazione non riuscita')),
+      );
     }
   }
 
@@ -228,6 +268,11 @@ class _ExtensionDetailState extends ConsumerState<ExtensionDetail> {
                   SourcePreferenceWidget(
                     sourcePreference: sourcePreference!,
                     source: source,
+                  ),
+                  ShioriSettingRow(
+                    icon: Symbols.download_rounded,
+                    title: 'Importa impostazioni',
+                    onTap: _importSettings,
                   ),
                   ShioriSettingRow(
                     icon: Symbols.upload_rounded,
