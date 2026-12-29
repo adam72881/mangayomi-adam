@@ -1,5 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mangayomi/eval/model/m_episode_page.dart';
+import 'package:mangayomi/services/saved_source_filters.dart';
+import 'package:mangayomi/eval/model/filter.dart';
 import 'package:mangayomi/services/playback_error.dart';
 import 'package:mangayomi/services/torrent_status.dart';
 
@@ -15,6 +17,21 @@ void main() {
     expect(page.episodes.single.name, 'Episodio 1');
     expect(page.hasNextPage, isTrue);
     expect(page.cursor, 'next-2');
+  });
+
+  test('a partial episode page keeps its cursor and page counts', () {
+    final page = MEpisodePage.fromJson({
+      'episodes': [
+        {'id': 'ep-1', 'name': 'Uno', 'url': '/1', 'duration': '24 min'},
+      ],
+      'partial': true,
+      'pagesDone': 1,
+      'pagesTotal': 4,
+      'cursor': '2',
+    });
+    expect(page.partial, isTrue);
+    expect(page.pagesTotal, 4);
+    expect(page.episodes.single.id, 'ep-1');
   });
 
   test('playback errors name the playlist, the link, and a timeout', () {
@@ -34,6 +51,22 @@ void main() {
       describePlaybackError('connection timeout').reason,
       contains('troppo tempo'),
     );
+  });
+
+  test('a dependent filter stays hidden until its parent matches', () {
+    final parent = SelectFilter(null, 'Tipo', 1, const [], 'SelectFilter');
+    final child = SelectFilter(
+      null,
+      'Stato',
+      0,
+      const [],
+      'SelectFilter',
+      dependsOn: 'Tipo',
+      showWhen: '1',
+    );
+    expect(filterIsVisible(child, [parent, child]), isTrue);
+    parent.state = 0;
+    expect(filterIsVisible(child, [parent, child]), isFalse);
   });
 
   test('torrent status reports peers and buffer percent', () {

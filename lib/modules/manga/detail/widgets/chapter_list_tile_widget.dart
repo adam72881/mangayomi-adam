@@ -141,6 +141,18 @@ class ChapterListTileWidget extends ConsumerWidget {
                                 : Expanded(child: _buildTitle(title, context)),
                           ],
                         ),
+                        if (_metadataLine(chapter).isNotEmpty)
+                          Text(
+                            _metadataLine(chapter),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: tokens.text.meta.copyWith(color: metaColor),
+                          ),
+                        if ((chapter.itemError ?? '').isNotEmpty)
+                          TextButton(
+                            onPressed: () => _handleInteraction(ref, context),
+                            child: const Text('Riprova'),
+                          ),
                         const SizedBox(height: 2),
                         DefaultTextStyle(
                           style: tokens.text.meta.copyWith(color: metaColor),
@@ -293,6 +305,16 @@ class ChapterListTileWidget extends ConsumerWidget {
     }
     if (!context.mounted || folder.id == null) return;
     await context.push('/manga-reader/detail', extra: folder.id);
+  }
+
+  String _metadataLine(Chapter chapter) {
+    return [
+      if ((chapter.duration ?? '').isNotEmpty) chapter.duration,
+      if ((chapter.resolution ?? '').isNotEmpty) chapter.resolution,
+      if ((chapter.downloadSize ?? '').isNotEmpty) chapter.downloadSize,
+      if ((chapter.format ?? '').isNotEmpty) chapter.format,
+      if ((chapter.author ?? '').isNotEmpty) chapter.author,
+    ].whereType<String>().join(' · ');
   }
 
   Widget _buildTitle(String text, BuildContext context) {

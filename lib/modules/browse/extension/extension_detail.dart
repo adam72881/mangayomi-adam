@@ -25,6 +25,7 @@ import 'package:mangayomi/services/source_login_store.dart';
 import 'package:mangayomi/utils/language.dart';
 import 'package:mangayomi/utils/platform_utils.dart';
 import 'package:mangayomi/services/external_browser.dart';
+import 'package:share_plus/share_plus.dart';
 
 class ExtensionDetail extends ConsumerStatefulWidget {
   final Source source;
@@ -227,6 +228,18 @@ class _ExtensionDetailState extends ConsumerState<ExtensionDetail> {
                   SourcePreferenceWidget(
                     sourcePreference: sourcePreference!,
                     source: source,
+                  ),
+                  ShioriSettingRow(
+                    icon: Symbols.upload_rounded,
+                    title: 'Esporta impostazioni',
+                    onTap: () async {
+                      final payload = jsonEncode([
+                        for (final pref in sourcePreference!) pref.toJson(),
+                      ]);
+                      await SharePlus.instance.share(
+                        ShareParams(text: payload, subject: source.name),
+                      );
+                    },
                   ),
                   ShioriSettingRow(
                     icon: Symbols.refresh_rounded,

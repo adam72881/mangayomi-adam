@@ -42,7 +42,14 @@ abstract class ExtensionService {
   Future<List<MHomeSection>?> getHomeSections() async => null;
 
   /// Optional page of one home row.
-  Future<MHomeSection?> getSection(String id, int page) async => null;
+  Future<MHomeSection?> getSection(
+    String id,
+    int page, {
+    List<dynamic> filters = const [],
+  }) async => null;
+
+  /// Optional related titles for one entry. Empty when the source has none.
+  Future<List<MManga>> getRelated(String url) async => const [];
 
   /// Optional headers for one image URL.
   Map<String, String> getImageHeaders(String url) => const {};

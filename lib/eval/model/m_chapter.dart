@@ -29,6 +29,19 @@ class MChapter {
 
   int? imageCount;
 
+  /// Optional stable id from the extension. History falls back to the URL.
+  String? id;
+
+  String? resolution;
+
+  String? format;
+
+  String? author;
+
+  /// deleted, unavailable, unreachable, session, unauthorized, rateLimited,
+  /// notLoaded, or unsupported.
+  String? error;
+
   MChapter({
     this.name,
     this.url,
@@ -43,6 +56,11 @@ class MChapter {
     this.mediaType,
     this.videoCount,
     this.imageCount,
+    this.id,
+    this.resolution,
+    this.format,
+    this.author,
+    this.error,
   });
   factory MChapter.fromJson(Map<String, dynamic> json) {
     return MChapter(
@@ -59,6 +77,11 @@ class MChapter {
       mediaType: json['mediaType']?.toString() ?? json['type']?.toString(),
       videoCount: (json['videoCount'] as num?)?.toInt(),
       imageCount: (json['imageCount'] as num?)?.toInt(),
+      id: json['id']?.toString(),
+      resolution: json['resolution']?.toString(),
+      format: json['format']?.toString(),
+      author: json['author']?.toString(),
+      error: json['error']?.toString(),
     );
   }
   Map<String, dynamic> toJson() => {
@@ -75,5 +98,10 @@ class MChapter {
     'mediaType': mediaType,
     'videoCount': videoCount,
     'imageCount': imageCount,
+    'id': id,
+    'resolution': resolution,
+    'format': format,
+    'author': author,
+    'error': error,
   };
 }

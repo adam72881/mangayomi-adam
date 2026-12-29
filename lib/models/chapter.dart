@@ -49,6 +49,17 @@ class Chapter {
 
   String? mediaType;
 
+  /// Stable id supplied by the extension. Empty means use the URL.
+  String? extensionId;
+
+  String? resolution;
+
+  String? format;
+
+  String? author;
+
+  String? itemError;
+
   int? updatedAt;
 
   final manga = IsarLink<Manga>();
@@ -72,6 +83,11 @@ class Chapter {
     this.duration,
     this.kind,
     this.mediaType,
+    this.extensionId,
+    this.resolution,
+    this.format,
+    this.author,
+    this.itemError,
     this.updatedAt = 0,
   });
 
@@ -92,6 +108,13 @@ class Chapter {
     description = json['description'];
     downloadSize = json['downloadSize'];
     duration = json['duration'];
+    kind = json['kind'];
+    mediaType = json['mediaType'];
+    extensionId = json['extensionId'];
+    resolution = json['resolution'];
+    format = json['format'];
+    author = json['author'];
+    itemError = json['itemError'];
     updatedAt = json['updatedAt'];
   }
 
@@ -112,6 +135,13 @@ class Chapter {
     'description': description,
     'downloadSize': downloadSize,
     'duration': duration,
+    'kind': kind,
+    'mediaType': mediaType,
+    'extensionId': extensionId,
+    'resolution': resolution,
+    'format': format,
+    'author': author,
+    'itemError': itemError,
     'updatedAt': updatedAt ?? 0,
   };
 }

@@ -272,6 +272,11 @@ Future<dynamic> updateMangaDetail(
             duration: chap.duration,
             kind: chap.kind,
             mediaType: chap.mediaType,
+            extensionId: chap.id,
+            resolution: chap.resolution,
+            format: chap.format,
+            author: chap.author,
+            itemError: chap.error,
           )..manga.value = manga;
 
           if (alreadyRead) {

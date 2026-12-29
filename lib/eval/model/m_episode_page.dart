@@ -6,11 +6,17 @@ class MEpisodePage {
     required this.episodes,
     this.hasNextPage = false,
     this.cursor,
+    this.partial = false,
+    this.pagesDone,
+    this.pagesTotal,
   });
 
   final List<MChapter> episodes;
   final bool hasNextPage;
   final String? cursor;
+  final bool partial;
+  final int? pagesDone;
+  final int? pagesTotal;
 
   factory MEpisodePage.fromJson(Map<String, dynamic> json) {
     final raw = json['episodes'] ?? json['chapters'] ?? json['list'];
@@ -23,6 +29,9 @@ class MEpisodePage {
           : const [],
       hasNextPage: json['hasNextPage'] == true,
       cursor: json['cursor']?.toString(),
+      partial: json['partial'] == true,
+      pagesDone: (json['pagesDone'] as num?)?.toInt(),
+      pagesTotal: (json['pagesTotal'] as num?)?.toInt(),
     );
   }
 }

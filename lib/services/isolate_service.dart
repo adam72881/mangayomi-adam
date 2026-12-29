@@ -166,7 +166,13 @@ class GetIsolateService {
                       case 'getHomeSections':
                         return await service.getHomeSections();
                       case 'getSection':
-                        return await service.getSection(query ?? '', page ?? 1);
+                        return await service.getSection(
+                          query ?? '',
+                          page ?? 1,
+                          filters: filterList ?? const [],
+                        );
+                      case 'getRelated':
+                        return await service.getRelated(url!);
                       case 'getImageHeaders':
                         return service.getImageHeaders(url ?? '');
                       case 'onPreferenceChanged':
@@ -307,7 +313,14 @@ class GetIsolateService {
             case 'getHomeSections':
               return (await service.getHomeSections()) as T;
             case 'getSection':
-              return (await service.getSection(query ?? '', page ?? 1)) as T;
+              return (await service.getSection(
+                    query ?? '',
+                    page ?? 1,
+                    filters: filterList ?? const [],
+                  ))
+                  as T;
+            case 'getRelated':
+              return (await service.getRelated(url!)) as T;
             case 'getImageHeaders':
               return service.getImageHeaders(url ?? '') as T;
             case 'onPreferenceChanged':

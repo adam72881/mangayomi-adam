@@ -401,7 +401,14 @@ const extension = exports.default;
   Future<List<MHomeSection>?> getHomeSections() async => null;
 
   @override
-  Future<MHomeSection?> getSection(String id, int page) async => null;
+  Future<MHomeSection?> getSection(
+    String id,
+    int page, {
+    List<dynamic> filters = const [],
+  }) async => null;
+
+  @override
+  Future<List<MManga>> getRelated(String url) async => const [];
 
   @override
   Map<String, String> getImageHeaders(String url) => const {};

@@ -67,6 +67,18 @@ PlaybackErrorMessage describePlaybackError(String error) {
       detail: detail,
     );
   }
+  if (lower.contains('server') || lower.contains('502') || lower.contains('503')) {
+    return PlaybackErrorMessage(
+      reason: 'Il server del video non ha risposto.',
+      detail: detail,
+    );
+  }
+  if (lower.contains('stall') || lower.contains('buffer')) {
+    return PlaybackErrorMessage(
+      reason: 'Il video si è fermato e non riparte.',
+      detail: detail,
+    );
+  }
   if (lower.contains('torrent') || lower.contains('peer')) {
     return PlaybackErrorMessage(
       reason: 'Il torrent non ha trovato abbastanza fonti.',

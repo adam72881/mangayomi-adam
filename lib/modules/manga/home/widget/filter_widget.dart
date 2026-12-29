@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:shiori/shiori.dart';
 import 'package:mangayomi/eval/model/filter.dart';
+import 'package:mangayomi/services/saved_source_filters.dart';
 import 'package:mangayomi/modules/manga/detail/widgets/chapter_filter_list_tile_widget.dart';
 import 'package:mangayomi/modules/manga/detail/widgets/chapter_sort_list_tile_widget.dart';
 import 'package:super_sliver_list/super_sliver_list.dart';
@@ -94,6 +95,9 @@ class FilterWidget extends StatelessWidget {
       shrinkWrap: true,
       itemBuilder: (context, idx) {
         final filterState = filterList[idx];
+        if (!filterIsVisible(filterState, filterList)) {
+          return const SizedBox.shrink();
+        }
         Widget? widget;
         if (filterState is TextFilter) {
           widget = SeachFormTextFieldWidget(

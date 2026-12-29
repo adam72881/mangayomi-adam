@@ -67,6 +67,13 @@ Future<bool> loadNextEpisodePage({
         description: episode.description,
         downloadSize: episode.downloadSize,
         duration: episode.duration,
+        kind: episode.kind,
+        mediaType: episode.mediaType,
+        extensionId: episode.id,
+        resolution: episode.resolution,
+        format: episode.format,
+        author: episode.author,
+        itemError: episode.error,
       )..manga.value = manga,
     );
   }

@@ -40,10 +40,7 @@ import 'package:mangayomi/modules/more/settings/player/providers/player_decoder_
 import 'package:mangayomi/modules/more/settings/player/providers/player_state_provider.dart';
 import 'package:mangayomi/repositories/settings_repository.dart';
 import 'package:mangayomi/modules/widgets/error_state.dart';
-import 'package:go_router/go_router.dart';
 import 'package:mangayomi/modules/reader_common/widgets/chapter_bar_title.dart';
-import 'package:mangayomi/modules/reader_common/widgets/reader_app_bar.dart'
-    show buildWebViewData;
 import 'package:mangayomi/modules/widgets/progress_center.dart';
 import 'package:mangayomi/providers/l10n_providers.dart';
 import 'package:mangayomi/services/aniskip.dart';
@@ -127,12 +124,7 @@ class _AnimePlayerViewState extends riv.ConsumerState<AnimePlayerView> {
 
   /// The source's own page for the episode, where a viewer can see why it
   /// gives no video; local files have none.
-  VoidCallback? get _openWebView {
-    if (episode.manga.value?.isLocalArchive ?? true) return null;
-    final data = buildWebViewData(episode);
-    if (data == null) return null;
-    return () => context.push("/mangawebview", extra: data);
-  }
+  VoidCallback? get _openWebView => null;
 
   @override
   Widget build(BuildContext context) {
@@ -1270,7 +1262,9 @@ class _AnimeStreamPageState extends riv.ConsumerState<AnimeStreamPage>
               ),
             ),
           ),
-        if (widget.isTorrent && _torrentStatus != null)
+        if (widget.isTorrent &&
+            _torrentStatus != null &&
+            widget.infoHashList.isNotEmpty)
           Positioned(
             left: insets.left + ShioriSpace.s12,
             top: insets.top + ShioriSpace.s48,

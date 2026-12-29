@@ -68,12 +68,20 @@ class MangaDetailView extends ConsumerStatefulWidget {
 
 class _MangaDetailViewState extends ConsumerState<MangaDetailView>
     with TickerProviderStateMixin {
+  String _entryQuery = '';
+  bool _unwatchedOnly = false;
+  bool _episodeLoadPaused = false;
   @override
   void initState() {
     super.initState();
     _scrollController = ScrollController()
       ..addListener(() {
         ref.read(offetProvider.notifier).state = _scrollController.offset;
+        final position = _scrollController.position;
+        if (!_episodeLoadPaused &&
+            position.pixels >= position.maxScrollExtent - 400) {
+          _loadMoreEpisodes();
+        }
       });
   }
 
@@ -156,6 +164,17 @@ class _MangaDetailViewState extends ConsumerState<MangaDetailView>
         data: (_) {
           List<Chapter> chapters = widget.manga!
               .getSortedFilteredChapters()
+              .where((chapter) {
+                final query = _entryQuery.trim().toLowerCase();
+                if (query.isEmpty) return true;
+                return (chapter.name ?? '').toLowerCase().contains(query) ||
+                    (chapter.duration ?? '').toLowerCase().contains(query) ||
+                    (chapter.downloadSize ?? '').toLowerCase().contains(query) ||
+                    (chapter.resolution ?? '').toLowerCase().contains(query);
+              })
+              .where((chapter) => !_unwatchedOnly || !(chapter.isRead ?? false))
+              .toList()
+             
               .where(
                 (chapter) =>
                     !photoOnlyFolderLinks.contains(chapter.url ?? '') &&
@@ -197,6 +216,26 @@ class _MangaDetailViewState extends ConsumerState<MangaDetailView>
     if (!mounted) return;
     ref.invalidate(processDownloadsProvider());
     ref.read(processDownloadsProvider());
+  }
+
+  Future<void> _loadMoreEpisodes() async {
+    final manga = widget.manga;
+    if (manga == null || _episodeLoadPaused) return;
+    final state = episodePageCursors[manga.id];
+    if (state == null || !state.hasNext) return;
+    final source = getSource(
+      manga.lang!,
+      manga.source!,
+      manga.sourceId,
+      installedOnly: true,
+    );
+    if (source == null) return;
+    await loadNextEpisodePage(
+      manga: manga,
+      source: source,
+      proxyServer: ref.read(androidProxyServerStateProvider),
+    );
+    if (mounted) setState(() {});
   }
 
   Widget _buildWidget({required List<Chapter> chapters}) {
@@ -245,7 +284,42 @@ class _MangaDetailViewState extends ConsumerState<MangaDetailView>
                     ),
                   ),
                 Expanded(
-                  child: Scrollbar(
+                  child: Column(
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: TextField(
+                                decoration: const InputDecoration(
+                                  hintText: 'Cerca in questa voce',
+                                ),
+                                onChanged: (value) =>
+                                    setState(() => _entryQuery = value),
+                              ),
+                            ),
+                            TextButton(
+                              onPressed: () => setState(
+                                () => _unwatchedOnly = !_unwatchedOnly,
+                              ),
+                              child: Text(
+                                _unwatchedOnly ? 'Tutti' : 'Solo non visti',
+                              ),
+                            ),
+                            TextButton(
+                              onPressed: () => setState(
+                                () => _episodeLoadPaused = !_episodeLoadPaused,
+                              ),
+                              child: Text(
+                                _episodeLoadPaused ? 'Riprendi' : 'Pausa',
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Expanded(
+                        child: Scrollbar(
                     interactive: true,
                     thickness: 12,
                     radius: const Radius.circular(ShioriShape.card),
@@ -272,23 +346,7 @@ class _MangaDetailViewState extends ConsumerState<MangaDetailView>
                                   padding: const EdgeInsets.all(ShioriSpace.s12),
                                   child: ShioriButton.secondary(
                                     label: 'Carica altri episodi',
-                                    onPressed: () async {
-                                      final source = getSource(
-                                        widget.manga!.lang!,
-                                        widget.manga!.source!,
-                                        widget.manga!.sourceId,
-                                        installedOnly: true,
-                                      );
-                                      if (source == null) return;
-                                      await loadNextEpisodePage(
-                                        manga: widget.manga!,
-                                        source: source,
-                                        proxyServer: ref.read(
-                                          androidProxyServerStateProvider,
-                                        ),
-                                      );
-                                      if (mounted) setState(() {});
-                                    },
+                                    onPressed: _loadMoreEpisodes,
                                   ),
                                 );
                               }
@@ -442,6 +500,9 @@ class _MangaDetailViewState extends ConsumerState<MangaDetailView>
                         ),
                       ],
                     ),
+                  ),
+                      ),
+                    ],
                   ),
                 ),
               ],

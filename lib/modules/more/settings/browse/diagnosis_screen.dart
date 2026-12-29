@@ -5,6 +5,7 @@ import 'package:flutter_qjs/flutter_qjs.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mangayomi/eval/javascript/js_api_self_test.dart';
 import 'package:mangayomi/eval/javascript/js_polyfills.dart';
+import 'package:mangayomi/services/diagnosis_upload.dart';
 import 'package:mangayomi/services/diagnostics/diagnosis_log.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:shiori/shiori.dart';
@@ -36,6 +37,21 @@ class _DiagnosisScreenState extends State<DiagnosisScreen> {
     );
   }
 
+  Future<void> _upload() async {
+    try {
+      final name = await uploadDiagnosisReport();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Diagnosi inviata: $name')),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('$error')),
+      );
+    }
+  }
+
   void _runSelfTest() {
     final runtime = QuickJsRuntime2(stackSize: 4 * 1024 * 1024);
     try {
@@ -63,6 +79,22 @@ class _DiagnosisScreenState extends State<DiagnosisScreen> {
       body: ListView(
         padding: const EdgeInsets.all(ShioriSpace.s16),
         children: [
+          TextField(
+            decoration: const InputDecoration(
+              labelText: 'Repository diagnosi',
+              hintText: defaultDiagnosisRepo,
+            ),
+            onSubmitted: (value) => saveDiagnosisTarget(repo: value, token: ''),
+          ),
+          TextField(
+            decoration: const InputDecoration(labelText: 'Token GitHub'),
+            obscureText: true,
+            onSubmitted: (value) => saveDiagnosisTarget(
+              repo: defaultDiagnosisRepo,
+              token: value,
+            ),
+          ),
+          const SizedBox(height: ShioriSpace.s8),
           Wrap(
             spacing: ShioriSpace.s8,
             runSpacing: ShioriSpace.s8,
@@ -75,6 +107,10 @@ class _DiagnosisScreenState extends State<DiagnosisScreen> {
               ShioriButton.secondary(
                 onPressed: _runSelfTest,
                 label: 'Test API JS',
+              ),
+              ShioriButton.secondary(
+                onPressed: _upload,
+                label: 'Invia diagnosi',
               ),
             ],
           ),

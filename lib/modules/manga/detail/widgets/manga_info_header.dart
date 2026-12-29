@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:mangayomi/eval/model/m_bridge.dart';
 import 'package:mangayomi/l10n/generated/app_localizations.dart';
+import 'package:mangayomi/eval/model/m_manga.dart';
 import 'package:mangayomi/models/manga.dart';
 import 'package:mangayomi/models/track.dart';
 import 'package:mangayomi/models/track_preference.dart';
@@ -27,7 +28,6 @@ import 'package:mangayomi/providers/l10n_providers.dart';
 import 'package:mangayomi/repositories/track_repository.dart';
 import 'package:mangayomi/utils/constant.dart';
 import 'package:mangayomi/utils/extensions/build_context_extensions.dart';
-import 'package:mangayomi/utils/extensions/string_extensions.dart';
 import 'package:mangayomi/utils/headers.dart';
 import 'package:mangayomi/services/isolate_service.dart';
 import 'package:mangayomi/utils/utils.dart';
@@ -176,6 +176,8 @@ class _MangaInfoHeaderState extends ConsumerState<MangaInfoHeader> {
                             ),
                           ),
                   ),
+                  const SizedBox(height: ShioriSpace.s8),
+                  _RelatedTitles(manga: widget.manga),
                   const SizedBox(height: ShioriSpace.s16),
                   if (!context.isTablet)
                     Column(
@@ -412,51 +414,6 @@ class _MangaInfoHeaderState extends ConsumerState<MangaInfoHeader> {
           if (!widget.isLocalArchive) Expanded(child: _smartUpdateDays()),
           _action(),
           Expanded(child: DetailExploreButton(manga: widget.manga)),
-          if (!widget.isLocalArchive)
-            Expanded(
-              child: DetailHeaderAction(
-                icon: Symbols.public_rounded,
-                label: context.l10n.webview,
-                onPressed: () async {
-                  final manga = widget.manga;
-
-                  final source = getSource(
-                    widget.manga.lang!,
-                    widget.manga.source!,
-                    widget.manga.sourceId,
-                  );
-                  if (source == null) return;
-                  String url = "";
-                  final baseUrl = source.baseUrl;
-                  final link = widget.manga.link!.getUrlWithoutDomain;
-                  if (baseUrl == null) return;
-                  if (baseUrl.endsWith("/") && link.startsWith("/")) {
-                    url = baseUrl + link.substring(1);
-                  } else if (!baseUrl.endsWith("/") && !link.startsWith("/")) {
-                    url = "$baseUrl/$link";
-                  } else {
-                    url = "$baseUrl$link";
-                  }
-
-                  Map<String, dynamic> data = {
-                    'url': url,
-                    'sourceId': source.id.toString(),
-                    'title': manga.name!,
-                  };
-                  try {
-                    final resolved = await getIsolateService.get<String>(
-                      url: url,
-                      source: source,
-                      serviceType: 'getWebViewUrl',
-                      proxyServer: '',
-                    );
-                    if (resolved.trim().isNotEmpty) data['url'] = resolved;
-                  } catch (_) {}
-                  if (!mounted) return;
-                  context.push("/mangawebview", extra: data);
-                },
-              ),
-            ),
         ],
       ),
     );
@@ -522,6 +479,70 @@ class _MangaInfoHeaderState extends ConsumerState<MangaInfoHeader> {
       context: context,
       manga: widget.manga,
       entries: entries ?? const [],
+    );
+  }
+}
+
+class _RelatedTitles extends StatefulWidget {
+  const _RelatedTitles({required this.manga});
+  final Manga manga;
+
+  @override
+  State<_RelatedTitles> createState() => _RelatedTitlesState();
+}
+
+class _RelatedTitlesState extends State<_RelatedTitles> {
+  List<MManga> _items = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final manga = widget.manga;
+    if (manga.link == null || manga.lang == null || manga.source == null) {
+      return;
+    }
+    final source = getSource(manga.lang!, manga.source!, manga.sourceId);
+    if (source == null) return;
+    try {
+      final items = await getIsolateService.get<List<MManga>>(
+        url: manga.link,
+        source: source,
+        serviceType: 'getRelated',
+        proxyServer: '',
+      );
+      if (mounted) setState(() => _items = items);
+    } catch (_) {}
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final author = widget.manga.author?.trim() ?? '';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (author.isNotEmpty)
+          TextButton(
+            onPressed: () {
+              final source = getSource(
+                widget.manga.lang!,
+                widget.manga.source!,
+                widget.manga.sourceId,
+              );
+              if (source == null) return;
+              context.push('/mangaHomeGenre', extra: (source, author));
+            },
+            child: const Text('Altro di questo autore'),
+          ),
+        if (_items.isNotEmpty) ...[
+          const Text('Correlati'),
+          for (final item in _items.take(8))
+            Text(item.name ?? '', maxLines: 1, overflow: TextOverflow.ellipsis),
+        ],
+      ],
     );
   }
 }

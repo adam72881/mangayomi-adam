@@ -33,7 +33,7 @@ void installJsAdvancedApi(JavascriptRuntime runtime, Source source) {
   final os = Platform.operatingSystem;
   runtime.evaluate('''
 globalThis.mangayomi = {
-  apiVersion: 3,
+  apiVersion: 4,
   appVersion: "0.9.98",
   os: ${jsonEncode(os)},
   features: [
@@ -45,7 +45,11 @@ globalThis.mangayomi = {
     "homeSections",
     "cache",
     "imageHeaders",
-    "login"
+    "login",
+    "related",
+    "partialEpisodes",
+    "stableEpisodeIds",
+    "dependentFilters"
   ],
   has: function (name) {
     return this.features.indexOf(name) >= 0;

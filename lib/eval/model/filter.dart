@@ -15,8 +15,18 @@ class SelectFilter {
   int state;
   List<dynamic> values;
   String? typeName;
+  String? dependsOn;
+  String? showWhen;
 
-  SelectFilter(this.type, this.name, this.state, this.values, this.typeName);
+  SelectFilter(
+    this.type,
+    this.name,
+    this.state,
+    this.values,
+    this.typeName, {
+    this.dependsOn,
+    this.showWhen,
+  });
   factory SelectFilter.fromJson(Map<String, dynamic> json) {
     return SelectFilter(
       json['type'],
@@ -24,6 +34,8 @@ class SelectFilter {
       json['state'] ?? 0,
       fromJsonFilterValuesToList(json['values']),
       json['type_name'],
+      dependsOn: json['dependsOn']?.toString(),
+      showWhen: json['showWhen']?.toString(),
     );
   }
   Map<String, dynamic> toJson() => {
@@ -32,6 +44,8 @@ class SelectFilter {
     'state': state,
     'values': filterValuesListToJson(values),
     'type_name': "SelectFilter",
+    if (dependsOn != null) 'dependsOn': dependsOn,
+    if (showWhen != null) 'showWhen': showWhen,
   };
 }
 

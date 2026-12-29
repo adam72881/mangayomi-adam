@@ -28,7 +28,7 @@ import 'package:mangayomi/services/isolate_service.dart';
 import 'package:mangayomi/services/listing_filters.dart';
 import 'package:mangayomi/services/listing_page_cache.dart';
 import 'package:mangayomi/services/photo_filter.dart';
-import 'package:mangayomi/services/get_source_baseurl.dart';
+import 'package:mangayomi/services/saved_source_filters.dart';
 import 'package:mangayomi/services/missing_cover_fetcher.dart';
 import 'package:mangayomi/services/search.dart';
 import 'package:mangayomi/services/source_error_message.dart';
@@ -87,7 +87,9 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
       : 0;
   late Source source = widget.source;
   late bool isLocal = source.name == "local" && source.lang == "";
-  late List<dynamic> filters = isLocal ? [] : getFilterList(source: source);
+  late List<dynamic> filters = isLocal
+      ? []
+      : restoreSourceFilters(source.id ?? 0, getFilterList(source: source));
   final List<MManga> _mangaList = [];
   late StreamSubscription<List<Manga>> _mangaStreamSub;
   Map<String, Manga> _libraryIndex = {};
@@ -320,18 +322,8 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
       : ref.watch(supportsLatestProvider(source: source));
   late final filterList = isLocal ? [] : getFilterList(source: source);
   Future<void> _onSourceOverflow(int value) async {
-    if (value == 0) {
-      final baseUrl = ref.read(sourceBaseUrlProvider(source: source));
-      final data = {
-        'url': baseUrl,
-        'sourceId': source.id.toString(),
-        'title': '',
-      };
-      if (mounted) context.push("/mangawebview", extra: data);
-    } else {
-      final res = await context.push('/extension_detail', extra: source);
-      if (res != null && mounted) setState(() => source = res as Source);
-    }
+    final res = await context.push('/extension_detail', extra: source);
+    if (res != null && mounted) setState(() => source = res as Source);
   }
 
   @override
@@ -533,7 +525,6 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
                     context,
                     title: source.name ?? '',
                     options: [
-                      TvMenuOption(context.l10n.open_in_browser),
                       TvMenuOption(context.l10n.settings),
                     ],
                   );
@@ -545,14 +536,9 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
                 tooltip: MaterialLocalizations.of(context).moreButtonTooltip,
                 items: [
                   ShioriMenuItem(
-                    label: l10n.open_in_browser,
-                    icon: Symbols.public_rounded,
-                    onSelected: () => _onSourceOverflow(0),
-                  ),
-                  ShioriMenuItem(
                     label: l10n.settings,
                     icon: Symbols.settings_rounded,
-                    onSelected: () => _onSourceOverflow(1),
+                    onSelected: () => _onSourceOverflow(0),
                   ),
                 ],
               ),
@@ -582,7 +568,10 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
                       onPressed: () async {
                         // Reload when the sheet opens so a source can refresh
                         // categories without the reader pressing Reset.
-                        filters = getFilterList(source: source);
+                        filters = restoreSourceFilters(
+                          source.id ?? 0,
+                          getFilterList(source: source),
+                        );
                         if (index == 2) {
                           final result = await showShioriSheet<String>(
                             context,
@@ -623,6 +612,7 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
                             }
                             if (source.id != null) {
                               activeListingFilters[source.id!] = filters;
+                              saveSourceFilters(source.id!, filters);
                             }
                             if (_selectedIndex == 0) {
                               _getManga = ref.refresh(
@@ -681,35 +671,35 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
           SourceCodeErrorBanner(source: source),
           if (_homeSections.isNotEmpty)
             SizedBox(
-              height: 168,
+              height: 210,
               child: ListView(
-                scrollDirection: Axis.horizontal,
                 children: [
-                  for (final section in _homeSections)
+                  for (final section in _homeSections) ...[
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+                      child: Text(section.title),
+                    ),
                     SizedBox(
-                      width: 220,
-                      child: Padding(
-                        padding: const EdgeInsets.all(ShioriSpace.s8),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(section.title),
-                            Expanded(
-                              child: ListView(
-                                children: [
-                                  for (final item in section.items.take(6))
-                                    Text(
-                                      item.name ?? '',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                ],
-                              ),
+                      height: 160,
+                      child: ListView.builder(
+                        scrollDirection: Axis.horizontal,
+                        itemCount: section.items.length,
+                        itemBuilder: (context, index) {
+                          final item = section.items[index];
+                          return SizedBox(
+                            width: section.layout == 'grid' ? 110 : 140,
+                            child: MangaHomeImageCard(
+                              manga: item,
+                              source: source,
+                              itemType: source.itemType,
+                              isComfortableGrid: true,
+                              libraryManga: _libraryIndex[item.name],
                             ),
-                          ],
-                        ),
+                          );
+                        },
                       ),
                     ),
+                  ],
                 ],
               ),
             ),
@@ -883,22 +873,6 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
                               sourceName: source.name,
                             ).detail,
                       onRetry: _retry,
-                      secondaryLabel: l10n.webview,
-                      secondaryIcon: Symbols.public_rounded,
-                      onSecondary: () {
-                        final baseUrl = ref.read(
-                          sourceBaseUrlProvider(source: source),
-                        );
-                        context.push(
-                          "/mangawebview",
-                          extra: {
-                            'url': baseUrl,
-                            'sourceId': source.id.toString(),
-                            'title': '',
-                            "hasCloudFlare": source.hasCloudflare ?? false,
-                          },
-                        );
-                      },
                     ),
                     loading: () => const ShioriLoading(),
                   ),

@@ -72,8 +72,14 @@ class MProvider {
     async getHomeSections() {
         throw new Error("getHomeSections not implemented");
     }
-    async getSection(id, page) {
+    async getSection(id, page, filters) {
         throw new Error("getSection not implemented");
+    }
+    async getRelated(url) {
+        throw new Error("getRelated not implemented");
+    }
+    async getFilterList(context) {
+        throw new Error("getFilterList not implemented");
     }
     getImageHeaders(url) {
         return {};
@@ -235,14 +241,18 @@ var extention = new DefaultExtension();
   }
 
   @override
-  Future<MHomeSection?> getSection(String id, int page) async {
+  Future<MHomeSection?> getSection(
+    String id,
+    int page, {
+    List<dynamic> filters = const [],
+  }) async {
     _init();
     final custom = runtime.evaluate(
       'extention.getSection !== MProvider.prototype.getSection',
     );
     if (custom.stringResult != 'true') return null;
     final raw = await _extensionCallAsync<dynamic>(
-      'getSection(${jsonEncode(id)},$page)',
+      'getSection(${jsonEncode(id)},$page,${jsonEncode(filterValuesListToJson(filters))})',
     );
     if (raw is Map) {
       return MHomeSection.fromJson(Map<String, dynamic>.from(raw));
@@ -374,6 +384,37 @@ var extention = new DefaultExtension();
     }
 
     return FilterList(list);
+  }
+
+  Future<FilterList> getFilterListAsync({Map<String, dynamic>? context}) async {
+    try {
+      final raw = await _extensionCallAsync<dynamic>(
+        'getFilterList(${jsonEncode(context ?? {})})',
+      );
+      if (raw is List) return FilterList(fromJsonFilterValuesToList(raw));
+    } catch (_) {}
+    return getFilterList();
+  }
+
+  @override
+  Future<List<MManga>> getRelated(String url) async {
+    _init();
+    final custom = runtime.evaluate(
+      'extention.getRelated !== MProvider.prototype.getRelated',
+    );
+    if (custom.stringResult != 'true') return const [];
+    try {
+      final raw = await _extensionCallAsync<dynamic>(
+        'getRelated(${jsonEncode(url)})',
+      );
+      if (raw is! List) return const [];
+      return [
+        for (final item in raw)
+          if (item is Map) MManga.fromJson(Map<String, dynamic>.from(item)),
+      ];
+    } catch (_) {
+      return const [];
+    }
   }
 
   @override
