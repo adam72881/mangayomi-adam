@@ -28,6 +28,22 @@ public class HeadlessInAppWebView: Disposable {
     public func onWebViewCreated() {
         channelDelegate?.onWebViewCreated()
     }
+
+    /// `UIApplication.keyWindow` is often nil once the app uses scenes, and a
+    /// headless WKWebView that never joins the window does not run the
+    /// JavaScript a Cloudflare browser check needs.
+    private static func activeWindow() -> UIWindow? {
+        if let keyWindow = UIApplication.shared.keyWindow {
+            return keyWindow
+        }
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        for scene in scenes where scene.activationState == .foregroundActive {
+            if let window = scene.windows.first(where: { $0.isKeyWindow }) ?? scene.windows.first {
+                return window
+            }
+        }
+        return scenes.first?.windows.first
+    }
     
     public func prepare(params: NSDictionary) {
         if let view = flutterWebView?.view() {
@@ -38,7 +54,7 @@ public class HeadlessInAppWebView: Disposable {
             } else {
                 view.frame = CGRect(x: 0.0, y: 0.0, width: UIScreen.main.bounds.width, height: UIScreen.main.bounds.height)
             }
-            if let keyWindow = UIApplication.shared.keyWindow {
+            if let keyWindow = Self.activeWindow() {
                 /// Note: The WKWebView behaves very unreliable when rendering offscreen
                 /// on a device. This is especially true with JavaScript, which simply
                 /// won't be executed sometimes.

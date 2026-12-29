@@ -38,7 +38,7 @@ class MihonExtensionService implements ExtensionService {
   late String androidProxyServer;
   @override
   late Source source;
-  late final InterceptedClient client = MClient.init();
+  late final InterceptedClient client = MClient.init(source: source.toMSource());
 
   MihonExtensionService(this.source, this.androidProxyServer);
 
