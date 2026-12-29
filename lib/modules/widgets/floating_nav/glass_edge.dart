@@ -106,3 +106,89 @@ class FloatingNavGlassEdgePainter extends CustomPainter {
   bool shouldRepaint(FloatingNavGlassEdgePainter old) =>
       old.color != color || old.light != light || old.radius != radius;
 }
+
+/// Specular rim of the iOS capsule: brighter at the top-left, faint at the
+/// bottom. Drawn as a stroke so it does not cover the glass.
+class FloatingNavSpecularRim extends StatelessWidget {
+  const FloatingNavSpecularRim({
+    super.key,
+    required this.radius,
+    required this.light,
+  });
+
+  final double radius;
+  final bool light;
+
+  static const strokeWidth = 0.75;
+
+  @override
+  Widget build(BuildContext context) {
+    return CustomPaint(
+      painter: _SpecularRimPainter(radius: radius, light: light),
+    );
+  }
+}
+
+class _SpecularRimPainter extends CustomPainter {
+  const _SpecularRimPainter({required this.radius, required this.light});
+
+  final double radius;
+  final bool light;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = Offset.zero & size;
+    final paint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = FloatingNavSpecularRim.strokeWidth
+      ..shader = LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [
+          Colors.white.withValues(alpha: light ? 0.60 : 0.42),
+          Colors.white.withValues(alpha: light ? 0.10 : 0.08),
+        ],
+      ).createShader(rect);
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        rect.deflate(FloatingNavSpecularRim.strokeWidth / 2),
+        Radius.circular(radius),
+      ),
+      paint,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_SpecularRimPainter old) =>
+      old.radius != radius || old.light != light;
+}
+
+/// Saturation boost used with the iOS backdrop blur.
+List<double> iosGlassSaturationMatrix([double saturation = 1.6]) {
+  const r = 0.213;
+  const g = 0.715;
+  const b = 0.072;
+  final inv = 1 - saturation;
+  return <double>[
+    r * inv + saturation,
+    g * inv,
+    b * inv,
+    0,
+    0,
+    r * inv,
+    g * inv + saturation,
+    b * inv,
+    0,
+    0,
+    r * inv,
+    g * inv,
+    b * inv + saturation,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    0,
+  ];
+}

@@ -85,13 +85,18 @@ class FloatingNavItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final icon = selected
+    final rawIcon = selected
         ? (destination.selectedIcon ?? destination.icon)
         : destination.icon;
+    // iOS keeps every glyph filled, selected or not, the way the system bar
+    // does. Other platforms keep the outline / fill pair.
+    final icon = stackedLabel ? filledNavGlyph(rawIcon) : rawIcon;
     // Each selected icon uses the foreground paired with its pill. Unselected
     // icons stay neutral and remain readable while the pill crosses them.
     final color = stackedLabel
-        ? (selected ? scheme.primary : scheme.onSurface)
+        ? (selected
+              ? scheme.primary
+              : (light ? Colors.black : scheme.onSurface))
         : light
         ? (selected ? scheme.onPrimaryContainer : scheme.onSurfaceVariant)
         : (selected ? scheme.onSecondaryContainer : scheme.onSurface);
@@ -120,7 +125,7 @@ class FloatingNavItem extends StatelessWidget {
                   style: (labelStyle ?? const TextStyle()).copyWith(
                     color: resolvedColor,
                     fontSize: FloatingNavBar.iosLabelSize,
-                    fontWeight: FontWeight.w600,
+                    fontWeight: FontWeight.w700,
                     height: 1.05,
                   ),
                 ),
@@ -173,4 +178,30 @@ class FloatingNavItem extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Fills a navigation glyph, including one wrapped in a badge or tooltip.
+Widget filledNavGlyph(Widget icon) {
+  if (icon is Icon && icon.icon != null) {
+    return Icon(
+      icon.icon,
+      fill: 1,
+      size: icon.size,
+      color: icon.color,
+      weight: icon.weight ?? 600,
+    );
+  }
+  if (icon is Badge) {
+    return Badge(
+      label: icon.label,
+      child: icon.child == null ? null : filledNavGlyph(icon.child!),
+    );
+  }
+  if (icon is Tooltip) {
+    return Tooltip(
+      message: icon.message,
+      child: icon.child == null ? null : filledNavGlyph(icon.child!),
+    );
+  }
+  return icon;
 }

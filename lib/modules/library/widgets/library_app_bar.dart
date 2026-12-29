@@ -23,6 +23,7 @@ import 'package:mangayomi/utils/item_type_localization.dart';
 import 'package:mangayomi/modules/manga/widgets/manga_image_card_widget.dart';
 import 'package:mangayomi/modules/widgets/tv_menu.dart';
 import 'package:mangayomi/modules/library/widgets/library_entry_utils.dart';
+import 'package:mangayomi/modules/library/widgets/library_glass_actions.dart';
 import 'package:shiori/shiori.dart';
 
 /// AppBar for the library screen.
@@ -191,28 +192,29 @@ class LibraryAppBar extends ConsumerWidget implements PreferredSizeWidget {
                 ref.read(libraryUpdateProvider.notifier).requestCancel(),
             icon: const Icon(Symbols.stop_circle_rounded),
           ),
-        isSearch
-            ? SeachFormTextField(
-                onChanged: (_) => onSearchClear(),
-                onPressed: () {
-                  textEditingController.clear();
-                  onSearchToggle();
-                },
-                controller: textEditingController,
-                onSuffixPressed: () {
-                  textEditingController.clear();
-                  onSearchClear();
-                },
-              )
-            : IconButton(
-                splashRadius: 20,
-                onPressed: () {
-                  textEditingController.clear();
-                  onSearchToggle();
-                },
-                tooltip: MaterialLocalizations.of(context).searchFieldLabel,
-                icon: const Icon(Symbols.search_rounded),
-              ),
+        if (isSearch)
+          SeachFormTextField(
+            onChanged: (_) => onSearchClear(),
+            onPressed: () {
+              textEditingController.clear();
+              onSearchToggle();
+            },
+            controller: textEditingController,
+            onSuffixPressed: () {
+              textEditingController.clear();
+              onSearchClear();
+            },
+          )
+        else if (Theme.of(context).platform != TargetPlatform.iOS)
+          IconButton(
+            splashRadius: 20,
+            onPressed: () {
+              textEditingController.clear();
+              onSearchToggle();
+            },
+            tooltip: MaterialLocalizations.of(context).searchFieldLabel,
+            icon: const Icon(Symbols.search_rounded),
+          ),
         // Checkbox when searching library to ignore filters
         if (isSearch)
           Row(
@@ -232,24 +234,28 @@ class LibraryAppBar extends ConsumerWidget implements PreferredSizeWidget {
               ),
             ],
           ),
-        IconButton(
-          splashRadius: 20,
-          onPressed: () {
-            showLibrarySettingsSheet(
-              context: context,
-              vsync: vsync,
-              settings: settings,
-              itemType: itemType,
-              entries: libraryEntries,
-            );
-          },
-          tooltip: l10n.filter,
-          // An active filter is the accent, filled, so a library that looks
-          // short is never a mystery.
-          icon: Icon(
-            Symbols.filter_list_rounded,
-            fill: isNotFiltering ? 0 : 1,
-            color: isNotFiltering ? null : context.shiori.color.accentInk,
+        _glassIfIos(
+          context,
+          circle: true,
+          child: IconButton(
+            splashRadius: 20,
+            onPressed: () {
+              showLibrarySettingsSheet(
+                context: context,
+                vsync: vsync,
+                settings: settings,
+                itemType: itemType,
+                entries: libraryEntries,
+              );
+            },
+            tooltip: l10n.filter,
+            // An active filter is the accent, filled, so a library that looks
+            // short is never a mystery.
+            icon: Icon(
+              Symbols.filter_list_rounded,
+              fill: isNotFiltering ? 0 : 1,
+              color: isNotFiltering ? null : context.shiori.color.accentInk,
+            ),
           ),
         ),
         // Torrent stream is anime-only, so the menu's values are not its
@@ -278,6 +284,52 @@ class LibraryAppBar extends ConsumerWidget implements PreferredSizeWidget {
                 },
               );
             },
+          )
+        else if (Theme.of(context).platform == TargetPlatform.iOS)
+          _glassIfIos(
+            context,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (!isSearch)
+                  IconButton(
+                    splashRadius: 20,
+                    onPressed: () {
+                      textEditingController.clear();
+                      onSearchToggle();
+                    },
+                    tooltip: MaterialLocalizations.of(context).searchFieldLabel,
+                    icon: const Icon(Symbols.search_rounded),
+                  ),
+                ShioriMenuButton(
+                  tooltip: MaterialLocalizations.of(context).moreButtonTooltip,
+                  items: [
+                    ShioriMenuItem(
+                      label: l10n.update_library,
+                      icon: Symbols.refresh_rounded,
+                      onSelected: () => _onLibraryMenu(context, ref, 0, manga),
+                    ),
+                    ShioriMenuItem(
+                      label: l10n.open_random_entry,
+                      icon: Symbols.shuffle_rounded,
+                      onSelected: () => _onLibraryMenu(context, ref, 1, manga),
+                    ),
+                    ShioriMenuItem(
+                      label: l10n.import,
+                      icon: Symbols.file_open_rounded,
+                      onSelected: () => _onLibraryMenu(context, ref, 2, manga),
+                    ),
+                    if (itemType == ItemType.anime)
+                      ShioriMenuItem(
+                        label: l10n.torrent_stream,
+                        icon: Symbols.podcasts_rounded,
+                        onSelected: () =>
+                            _onLibraryMenu(context, ref, 3, manga),
+                      ),
+                  ],
+                ),
+              ],
+            ),
           )
         else
           ShioriMenuButton(
@@ -309,6 +361,15 @@ class LibraryAppBar extends ConsumerWidget implements PreferredSizeWidget {
       ],
     );
   }
+}
+
+Widget _glassIfIos(
+  BuildContext context, {
+  required Widget child,
+  bool circle = false,
+}) {
+  if (Theme.of(context).platform != TargetPlatform.iOS) return child;
+  return LibraryGlassActions(circle: circle, child: child);
 }
 
 /// AppBar shown when items are long-pressed for bulk selection.

@@ -1658,6 +1658,73 @@ void _wakeTests() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('the iOS capsule stays clear glass with a frosted pill', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(brightness: Brightness.light),
+        home: Scaffold(
+          body: Align(
+            alignment: Alignment.bottomCenter,
+            child: SizedBox(
+              width: 360,
+              child: FloatingNavBar(
+                destinations: _destinations,
+                currentIndex: 1,
+                showLabels: true,
+                stackedLabels: true,
+                onSelected: (_) {},
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(FloatingNavBar.iosCapsuleHeight, 62);
+    expect(FloatingNavBar.iosMargin, 22);
+    expect(FloatingNavBar.iosBlurSigma, inInclusiveRange(6, 10));
+    expect(FloatingNavBar.iosLightTint, inInclusiveRange(0.15, 0.25));
+    expect(find.byType(BackdropFilter), findsOneWidget);
+    expect(find.byType(RepaintBoundary), findsWidgets);
+
+    final fill = tester
+        .widgetList<Container>(
+          find.descendant(
+            of: find.byType(FloatingNavBar),
+            matching: find.byType(Container),
+          ),
+        )
+        .map((c) => c.decoration)
+        .whereType<BoxDecoration>()
+        .firstWhere((d) => d.color != null)
+        .color!;
+    expect(fill.a, closeTo(FloatingNavBar.iosLightTint, 0.01));
+    expect(fill.r, closeTo(1, 0.01));
+
+    final pill =
+        (tester
+                    .widget<AnimatedContainer>(
+                      find.descendant(
+                        of: find.byType(AnimatedPositioned),
+                        matching: find.byType(AnimatedContainer),
+                      ),
+                    )
+                    .decoration
+                as ShapeDecoration)
+            .color!;
+    expect(pill.a, closeTo(FloatingNavBar.iosPillLight, 0.01));
+
+    final icon = tester.widget<Icon>(find.byIcon(Icons.video_library_rounded));
+    expect(icon.fill, 1);
+    final unselected = tester.widget<Icon>(find.byIcon(Icons.explore_outlined));
+    expect(unselected.fill, 1);
+    final label = tester.widget<Text>(find.text('Anime'));
+    expect(label.style?.fontWeight, FontWeight.w700);
+  });
+
   testWidgets('shrinking never puts the bar in its own layer', (tester) async {
     // Transform applies its scale as a bitmap operation when given a
     // filterQuality, which paints the subtree into an offscreen layer. The

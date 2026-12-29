@@ -119,8 +119,8 @@ void main() {
     );
     expect(icon.data.size, 27);
     final labelStyle = tester.widget<Text>(find.text('Browse')).style;
-    expect(labelStyle?.fontSize, 12.5);
-    expect(labelStyle?.fontWeight, FontWeight.w600);
+    expect(labelStyle?.fontSize, 12);
+    expect(labelStyle?.fontWeight, FontWeight.w700);
     final pill = tester.getRect(
       find.descendant(
         of: find.byType(AnimatedPositioned),

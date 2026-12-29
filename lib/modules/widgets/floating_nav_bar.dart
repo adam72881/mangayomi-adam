@@ -159,14 +159,17 @@ class FloatingNavBar extends StatefulWidget {
   static const iosCapsuleHeight = 62.0;
   static const iosBottomGap = 22.0;
   static const iosIconSize = 27.0;
-  static const iosLabelSize = 12.5;
+  static const iosLabelSize = 12.0;
   static const iosPillWidth = 75.0;
   static const iosPillInset = 5.0;
-  static const iosBlurSigma = 25.0;
-  static const iosLightTint = 0.60;
-  static const iosDarkTint = 0.45;
+  static const iosBlurSigma = 8.0;
+  static const iosLightTint = 0.20;
+  static const iosDarkTint = 0.25;
   static const iosBorderWidth = 0.75;
   static const iosContentGap = 8.0;
+  static const iosPillLight = 0.40;
+  static const iosPillDark = 0.15;
+  static const iosSaturation = 1.6;
 
   /// Room a scrolling page leaves under the iOS capsule.
   static const iosContentPadding = iosFloatingNavContentPadding;
@@ -614,14 +617,16 @@ class _FloatingNavBarState extends State<FloatingNavBar> {
     final barColor = glass
         ? (light
               ? Colors.white.withValues(alpha: FloatingNavBar.iosLightTint)
-              // shiori: measured dark glass tint from the Tachimanga capsule
-              : const Color(0xFF1C1C1E)
-                    .withValues(alpha: FloatingNavBar.iosDarkTint))
+              : Colors.black.withValues(alpha: FloatingNavBar.iosDarkTint))
         : light
         ? scheme.surfaceContainerHigh.withValues(alpha: 0.98)
         : scheme.surface.withValues(alpha: 0.62);
     final pillColor = glass
-        ? scheme.primary.withValues(alpha: light ? 0.18 : 0.28)
+        ? Colors.white.withValues(
+            alpha: light
+                ? FloatingNavBar.iosPillLight
+                : FloatingNavBar.iosPillDark,
+          )
         : light
         ? (dragging
               ? Color.alphaBlend(
@@ -644,242 +649,261 @@ class _FloatingNavBarState extends State<FloatingNavBar> {
             borderRadius: BorderRadius.circular(height / 2),
             boxShadow: [
               BoxShadow(
-                color: (light ? scheme.shadow : Colors.black).withValues(
-                  alpha: light ? 0.18 : 0.34,
+                color: Colors.black.withValues(
+                  alpha: glass ? (light ? 0.15 : 0.18) : (light ? 0.18 : 0.34),
                 ),
                 blurRadius: 20,
-                offset: const Offset(0, 6),
+                offset: Offset(0, glass ? 7 : 6),
               ),
             ],
           ),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(height / 2),
-            child: BackdropFilter(
-              filter: ImageFilter.blur(
-                sigmaX: glass ? FloatingNavBar.iosBlurSigma : 30,
-                sigmaY: glass ? FloatingNavBar.iosBlurSigma : 30,
-              ),
-              child: Container(
-                decoration: BoxDecoration(
-                  // A medium container tone separates the light capsule from
-                  // the page without turning it into the heavy grey dock made
-                  // by the highest container tone. It stays nearly opaque so
-                  // icons remain stable over cover art. Dark mode keeps the
-                  // more translucent glass treatment.
-                  color: barColor,
-                  borderRadius: BorderRadius.circular(height / 2),
-                ),
-                // Painted over the fill so the hairline does not inset the
-                // pill or the labels.
-                foregroundDecoration: glass
-                    ? BoxDecoration(
-                        borderRadius: BorderRadius.circular(height / 2),
-                        border: Border.all(
-                          color: Colors.white.withValues(
-                            alpha: light ? 0.55 : 0.28,
+          child: RepaintBoundary(
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(height / 2),
+              child: BackdropFilter(
+                filter: glass
+                    ? ImageFilter.compose(
+                        outer: ImageFilter.blur(
+                          sigmaX: FloatingNavBar.iosBlurSigma,
+                          sigmaY: FloatingNavBar.iosBlurSigma,
+                        ),
+                        inner: ColorFilter.matrix(
+                          iosGlassSaturationMatrix(
+                            FloatingNavBar.iosSaturation,
                           ),
-                          width: FloatingNavBar.iosBorderWidth,
                         ),
                       )
-                    : null,
+                    : ImageFilter.blur(sigmaX: 30, sigmaY: 30),
+                child: Container(
+                  decoration: BoxDecoration(
+                    // A medium container tone separates the light capsule from
+                    // the page without turning it into the heavy grey dock made
+                    // by the highest container tone. It stays nearly opaque so
+                    // icons remain stable over cover art. Dark mode keeps the
+                    // more translucent glass treatment.
+                    color: barColor,
+                    borderRadius: BorderRadius.circular(height / 2),
+                  ),
 
-                child: Builder(
-                  builder: (context) {
-                    final count = widget.destinations.length;
-                    final resting = _droppedIndex ?? widget.currentIndex;
-                    _syncKeys(count);
+                  child: Builder(
+                    builder: (context) {
+                      final count = widget.destinations.length;
+                      final resting = _droppedIndex ?? widget.currentIndex;
+                      _syncKeys(count);
 
-                    // Icon-only items share the bar evenly, so their slots are
-                    // exact without measuring. Labelled ones are each as wide
-                    // as their own content, which only the layout knows.
-                    final width = fixedWidth ?? _barWidth;
-                    if (!widget.showLabels || widget.stackedLabels) {
-                      const gap = FloatingNavBar._pillSlotInset;
-                      _slotL = [
-                        for (var i = 0; i < count; i++) width / count * i + gap,
-                      ];
-                      _slotR = [
-                        for (var i = 1; i <= count; i++)
-                          width / count * i - gap,
-                      ];
-                      _barWidth = width;
-                      _slot = width / count;
-                    } else {
-                      _remeasure();
-                    }
-                    final slot = _slot;
+                      // Icon-only items share the bar evenly, so their slots are
+                      // exact without measuring. Labelled ones are each as wide
+                      // as their own content, which only the layout knows.
+                      final width = fixedWidth ?? _barWidth;
+                      if (!widget.showLabels || widget.stackedLabels) {
+                        const gap = FloatingNavBar._pillSlotInset;
+                        _slotL = [
+                          for (var i = 0; i < count; i++)
+                            width / count * i + gap,
+                        ];
+                        _slotR = [
+                          for (var i = 1; i <= count; i++)
+                            width / count * i - gap,
+                        ];
+                        _barWidth = width;
+                        _slot = width / count;
+                      } else {
+                        _remeasure();
+                      }
+                      final slot = _slot;
 
-                    // Fill and weight belong to the selected tab, never to
-                    // whichever slot the pill happens to be over. The pill
-                    // alone shows where a drag currently is.
-                    var (left, right) = _pillEdges(slot, width, resting);
-                    if (widget.stackedLabels && _dragX == null) {
-                      final centre = (left + right) / 2;
-                      final pillWidth = math.min(
-                        FloatingNavBar.iosPillWidth,
-                        math.max(0.0, _slotWidth(resting) - 4),
-                      );
-                      left = centre - pillWidth / 2;
-                      right = centre + pillWidth / 2;
-                    }
+                      // Fill and weight belong to the selected tab, never to
+                      // whichever slot the pill happens to be over. The pill
+                      // alone shows where a drag currently is.
+                      var (left, right) = _pillEdges(slot, width, resting);
+                      if (widget.stackedLabels && _dragX == null) {
+                        final centre = (left + right) / 2;
+                        final pillWidth = math.min(
+                          FloatingNavBar.iosPillWidth,
+                          math.max(0.0, _slotWidth(resting) - 4),
+                        );
+                        left = centre - pillWidth / 2;
+                        right = centre + pillWidth / 2;
+                      }
 
-                    // Thinner the harder it is straining, so the stretch reads
-                    // as a stretch rather than as the pill simply growing.
-                    final squash =
-                        _reachAmount(resting) * FloatingNavBar._reachSquash;
+                      // Thinner the harder it is straining, so the stretch reads
+                      // as a stretch rather than as the pill simply growing.
+                      final squash =
+                          _reachAmount(resting) * FloatingNavBar._reachSquash;
 
-                    return Listener(
-                      // Any contact with the bar brings it back to full size,
-                      // whether or not it becomes a tap or a drag. A raw
-                      // Listener never joins the gesture arena, so this cannot
-                      // take the drag below away from its recognizer.
-                      onPointerDown: (_) => widget.onWake?.call(),
-                      behavior: HitTestBehavior.translucent,
-                      child: GestureDetector(
-                        // Picking the pill up anywhere along the bar is more
-                        // forgiving than having to grab it exactly.
-                        onHorizontalDragStart: (d) =>
-                            _startDrag(d.localPosition.dx),
-                        onHorizontalDragUpdate: (d) =>
-                            _updateDrag(d.localPosition.dx),
-                        onHorizontalDragEnd: (_) => _endDrag(slot),
-                        onHorizontalDragCancel: _cancelDrag,
-                        child: Stack(
-                          key: _interiorKey,
-                          alignment: Alignment.centerLeft,
-                          children: [
-                            // One pill that travels, rather than a highlight
-                            // fading in and out under each icon in turn.
-                            AnimatedPositioned(
-                              // A dragged pill has to track the finger exactly;
-                              // easing here would make it lag behind.
-                              // Eases while it travels to the finger, then
-                              // tracks it exactly. Easing throughout would
-                              // make it lag behind; never easing would make
-                              // it teleport to whichever tab was grabbed.
-                              duration: dragging && !_catchingUp
-                                  ? Duration.zero
-                                  : FloatingNavBar._duration,
-                              curve: FloatingNavBar._curve,
-                              left: left,
-                              width: right - left,
-                              top:
-                                  (widget.stackedLabels
-                                      ? FloatingNavBar.iosPillInset
-                                      : FloatingNavBar._pillInset) +
-                                  squash,
-                              bottom:
-                                  (widget.stackedLabels
-                                      ? FloatingNavBar.iosPillInset
-                                      : FloatingNavBar._pillInset) +
-                                  squash,
-                              // Grows from the middle on every side, so it
-                              // keeps its shape. Scaling only the height
-                              // would just make it rounder.
-                              child: AnimatedScale(
-                                duration: FloatingNavBar._duration,
+                      return Listener(
+                        // Any contact with the bar brings it back to full size,
+                        // whether or not it becomes a tap or a drag. A raw
+                        // Listener never joins the gesture arena, so this cannot
+                        // take the drag below away from its recognizer.
+                        onPointerDown: (_) => widget.onWake?.call(),
+                        behavior: HitTestBehavior.translucent,
+                        child: GestureDetector(
+                          // Picking the pill up anywhere along the bar is more
+                          // forgiving than having to grab it exactly.
+                          onHorizontalDragStart: (d) =>
+                              _startDrag(d.localPosition.dx),
+                          onHorizontalDragUpdate: (d) =>
+                              _updateDrag(d.localPosition.dx),
+                          onHorizontalDragEnd: (_) => _endDrag(slot),
+                          onHorizontalDragCancel: _cancelDrag,
+                          child: Stack(
+                            key: _interiorKey,
+                            alignment: Alignment.centerLeft,
+                            children: [
+                              // One pill that travels, rather than a highlight
+                              // fading in and out under each icon in turn.
+                              AnimatedPositioned(
+                                // A dragged pill has to track the finger exactly;
+                                // easing here would make it lag behind.
+                                // Eases while it travels to the finger, then
+                                // tracks it exactly. Easing throughout would
+                                // make it lag behind; never easing would make
+                                // it teleport to whichever tab was grabbed.
+                                duration: dragging && !_catchingUp
+                                    ? Duration.zero
+                                    : FloatingNavBar._duration,
                                 curve: FloatingNavBar._curve,
-                                scale: lifted ? FloatingNavBar._pillZoom : 1.0,
-                                child: AnimatedContainer(
+                                left: left,
+                                width: right - left,
+                                top:
+                                    (widget.stackedLabels
+                                        ? FloatingNavBar.iosPillInset
+                                        : FloatingNavBar._pillInset) +
+                                    squash,
+                                bottom:
+                                    (widget.stackedLabels
+                                        ? FloatingNavBar.iosPillInset
+                                        : FloatingNavBar._pillInset) +
+                                    squash,
+                                // Grows from the middle on every side, so it
+                                // keeps its shape. Scaling only the height
+                                // would just make it rounder.
+                                child: AnimatedScale(
                                   duration: FloatingNavBar._duration,
                                   curve: FloatingNavBar._curve,
-                                  decoration: ShapeDecoration(
-                                    // Light mode uses Material's paired tonal
-                                    // container so the selected icon has a
-                                    // guaranteed foreground. Dark mode keeps
-                                    // its existing secondary pairing.
-                                    color: pillColor,
-                                    // A stadium is a full capsule at any
-                                    // size, so the pill stays as round as the
-                                    // bar's own caps however it scales.
-                                    shape: const StadiumBorder(),
-                                  ),
-                                ),
-                              ),
-                            ),
-                            // A lit top and bottom edge instead of an
-                            // outline. Drawn over everything, since it is the
-                            // surface catching light, not a frame behind it.
-                            if (!widget.stackedLabels)
-                              Positioned.fill(
-                                child: IgnorePointer(
-                                  child: FloatingNavGlassEdge(
-                                    color: light
-                                        ? scheme.outline
-                                        : scheme.onSurface,
-                                    light: light,
-                                    radius: height / 2,
-                                  ),
-                                ),
-                              ),
-                            Padding(
-                              // The same spacing at each end as between the
-                              // items, whatever width they happen to be.
-                              padding: EdgeInsets.symmetric(
-                                horizontal:
-                                    widget.showLabels && !widget.stackedLabels
-                                    ? FloatingNavBar._itemSpacing
-                                    : 0,
-                              ),
-                              child: Row(
-                                // Labelled items take their own width, evenly
-                                // spaced and centred; icon-only ones share the
-                                // bar equally. Stacked iOS labels stay in equal
-                                // slots so every tab keeps its name.
-                                mainAxisSize:
-                                    widget.showLabels && !widget.stackedLabels
-                                    ? MainAxisSize.min
-                                    : MainAxisSize.max,
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                spacing:
-                                    widget.showLabels && !widget.stackedLabels
-                                    ? FloatingNavBar._itemSpacing
-                                    : 0,
-                                children: [
-                                  for (var i = 0; i < count; i++)
-                                    FloatingNavSized(
-                                      key: _itemKeys[i],
-                                      expand:
-                                          !widget.showLabels ||
-                                          widget.stackedLabels,
-                                      child: FloatingNavItem(
-                                        destination: widget.destinations[i],
-                                        selected: i == resting,
-                                        iconSize: widget.stackedLabels
-                                            ? FloatingNavBar.iosIconSize
-                                            : height *
-                                                  FloatingNavBar._iconRatio,
-                                        label: widget.showLabels
-                                            ? widget.destinations[i].label
-                                            : null,
-                                        stackedLabel: widget.stackedLabels,
-                                        labelStyle: labelStyle,
-                                        light: light,
-                                        // Only the icon-only layout nudges: there
-                                        // the pill is clamped inwards at the ends
-                                        // and the icon follows it. Labelled slots
-                                        // are measured from the items themselves,
-                                        // so they already agree.
-                                        nudge:
-                                            widget.showLabels &&
-                                                !widget.stackedLabels
-                                            ? 0
-                                            : _restingCentre(slot, width, i) -
-                                                  slot * (i + 0.5),
-                                        onTap: () {
-                                          _flashTap();
-                                          widget.onSelected(i);
-                                        },
+                                  scale: lifted
+                                      ? FloatingNavBar._pillZoom
+                                      : 1.0,
+                                  child: AnimatedContainer(
+                                    duration: FloatingNavBar._duration,
+                                    curve: FloatingNavBar._curve,
+                                    decoration: ShapeDecoration(
+                                      // Light mode uses Material's paired tonal
+                                      // container so the selected icon has a
+                                      // guaranteed foreground. Dark mode keeps
+                                      // its existing secondary pairing.
+                                      color: pillColor,
+                                      // A stadium is a full capsule at any
+                                      // size, so the pill stays as round as the
+                                      // bar's own caps however it scales.
+                                      shape: StadiumBorder(
+                                        side: glass
+                                            ? BorderSide(
+                                                color: Colors.white.withValues(
+                                                  alpha: light ? 0.35 : 0.18,
+                                                ),
+                                                width: 0.5,
+                                              )
+                                            : BorderSide.none,
                                       ),
                                     ),
-                                ],
+                                  ),
+                                ),
                               ),
-                            ),
-                          ],
+                              // A lit top and bottom edge instead of an
+                              // outline. Drawn over everything, since it is the
+                              // surface catching light, not a frame behind it.
+                              if (!widget.stackedLabels)
+                                Positioned.fill(
+                                  child: IgnorePointer(
+                                    child: FloatingNavGlassEdge(
+                                      color: light
+                                          ? scheme.outline
+                                          : scheme.onSurface,
+                                      light: light,
+                                      radius: height / 2,
+                                    ),
+                                  ),
+                                )
+                              else
+                                Positioned.fill(
+                                  child: IgnorePointer(
+                                    child: FloatingNavSpecularRim(
+                                      radius: height / 2,
+                                      light: light,
+                                    ),
+                                  ),
+                                ),
+                              Padding(
+                                // The same spacing at each end as between the
+                                // items, whatever width they happen to be.
+                                padding: EdgeInsets.symmetric(
+                                  horizontal:
+                                      widget.showLabels && !widget.stackedLabels
+                                      ? FloatingNavBar._itemSpacing
+                                      : 0,
+                                ),
+                                child: Row(
+                                  // Labelled items take their own width, evenly
+                                  // spaced and centred; icon-only ones share the
+                                  // bar equally. Stacked iOS labels stay in equal
+                                  // slots so every tab keeps its name.
+                                  mainAxisSize:
+                                      widget.showLabels && !widget.stackedLabels
+                                      ? MainAxisSize.min
+                                      : MainAxisSize.max,
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  spacing:
+                                      widget.showLabels && !widget.stackedLabels
+                                      ? FloatingNavBar._itemSpacing
+                                      : 0,
+                                  children: [
+                                    for (var i = 0; i < count; i++)
+                                      FloatingNavSized(
+                                        key: _itemKeys[i],
+                                        expand:
+                                            !widget.showLabels ||
+                                            widget.stackedLabels,
+                                        child: FloatingNavItem(
+                                          destination: widget.destinations[i],
+                                          selected: i == resting,
+                                          iconSize: widget.stackedLabels
+                                              ? FloatingNavBar.iosIconSize
+                                              : height *
+                                                    FloatingNavBar._iconRatio,
+                                          label: widget.showLabels
+                                              ? widget.destinations[i].label
+                                              : null,
+                                          stackedLabel: widget.stackedLabels,
+                                          labelStyle: labelStyle,
+                                          light: light,
+                                          // Only the icon-only layout nudges: there
+                                          // the pill is clamped inwards at the ends
+                                          // and the icon follows it. Labelled slots
+                                          // are measured from the items themselves,
+                                          // so they already agree.
+                                          nudge:
+                                              widget.showLabels &&
+                                                  !widget.stackedLabels
+                                              ? 0
+                                              : _restingCentre(slot, width, i) -
+                                                    slot * (i + 0.5),
+                                          onTap: () {
+                                            _flashTap();
+                                            widget.onSelected(i);
+                                          },
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
-                      ),
-                    );
-                  },
+                      );
+                    },
+                  ),
                 ),
               ),
             ),
