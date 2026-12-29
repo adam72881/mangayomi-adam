@@ -34,12 +34,15 @@ Future<MPages?> getLatestUpdates(
     if (cached != null) return cached;
   }
   bypassListingCache = false;
+  final cancelToken = IsolateCancelToken();
+  ref.onDispose(cancelToken.cancel);
   final pages = await getIsolateService.get<MPages?>(
     page: page,
     source: source,
     filterList: filters,
     serviceType: 'getLatestUpdates',
     proxyServer: ref.read(androidProxyServerStateProvider),
+    cancelToken: cancelToken,
   );
   if (pages != null) listingPageCache.set(cacheKey, pages);
   return pages;

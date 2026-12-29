@@ -1,9 +1,13 @@
+import 'dart:async';
+
 import 'package:mangayomi/eval/interface.dart';
+import 'package:mangayomi/eval/javascript/http.dart';
 import 'package:mangayomi/models/source.dart';
 import 'package:mangayomi/services/extension_cache.dart';
 import 'package:mangayomi/services/image_headers.dart';
 import 'package:mangayomi/services/forum/forum_page_cache.dart';
 import 'package:mangayomi/services/listing_page_cache.dart';
+import 'package:mangayomi/services/source_call_timeout.dart';
 
 import 'dart/service.dart';
 import 'javascript/service.dart';
@@ -73,8 +77,17 @@ Future<T> withExtensionService<T>(
   Future<T> Function(ExtensionService service) action,
 ) async {
   final service = getExtensionService(source, proxyServer);
+  final future = action(service);
   try {
-    return await action(service);
+    return await future.timeout(sourceCallTimeout);
+  } on TimeoutException {
+    // `.timeout` does not cancel the source call. Dispose the runtime so the
+    // JS engine, timers, and HTTP clients cannot keep running after the
+    // reader has already been told the source timed out.
+    cancelAllExtensionHttp();
+    service.dispose();
+    unawaited(future.then((_) {}, onError: (_) {}));
+    throw Exception('${source.name ?? 'This source'} timed out');
   } finally {
     service.dispose();
   }

@@ -231,6 +231,7 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
 
   @override
   void dispose() {
+    missingCoverFetcher.cancelPending();
     _mangaStreamSub.cancel();
     _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
@@ -309,6 +310,7 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
   /// Fetches again whatever the screen shows: a search or filter, the
   /// latest, or the popular list.
   void _retry() {
+    missingCoverFetcher.cancelPending();
     bypassListingCache = true;
     if (_selectedIndex == 2 && (_isSearch && _query.isNotEmpty) ||
         _isFiltering) {
@@ -612,6 +614,24 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
                       selected: _selectedIndex == index,
                       text: _types(context)[index].title,
                       onPressed: () async {
+                        // Switch immediately. Waiting on getFilterList behind a
+                        // slow source made Popular / Latest look frozen.
+                        if (index != 2) {
+                          missingCoverFetcher.cancelPending();
+                          _mangaList.clear();
+                          if (source.id != null) {
+                            activeListingFilters.remove(source.id!);
+                          }
+                          setState(() {
+                            _selectedIndex = index;
+                            _isFiltering = false;
+                            _isSearch = false;
+                            _query = "";
+                            _textEditingController.clear();
+                            _page = 1;
+                            _isLoading = false;
+                          });
+                        }
                         // Reload when the sheet opens so a source can refresh
                         // categories without the reader pressing Reset.
                         filters = restoreSourceFilters(
@@ -664,6 +684,7 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
                           );
                           _filterSheetSetState = null;
                           if (result == 'filter') {
+                            missingCoverFetcher.cancelPending();
                             _mangaList.clear();
                             if (mounted) {
                               setState(() {
@@ -706,20 +727,6 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
                               );
                             }
                           }
-                        } else {
-                          _mangaList.clear();
-                          if (source.id != null) {
-                            activeListingFilters.remove(source.id!);
-                          }
-                          setState(() {
-                            _selectedIndex = index;
-                            _isFiltering = false;
-                            _isSearch = false;
-                            _query = "";
-                            _textEditingController.clear();
-                            _page = 1;
-                            _isLoading = false;
-                          });
                         }
                       },
                     );

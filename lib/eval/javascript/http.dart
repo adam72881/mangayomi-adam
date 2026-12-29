@@ -7,6 +7,7 @@ import 'package:mangayomi/eval/http_response_extensions.dart';
 import 'package:mangayomi/eval/model/m_source.dart';
 import 'package:mangayomi/services/http/m_client.dart';
 import 'package:mangayomi/services/http_retry_policy.dart';
+import 'package:mangayomi/services/js_bridge_error.dart';
 import 'package:http/http.dart' as http;
 
 final _inflightHttp = <String, void Function()>{};
@@ -25,6 +26,18 @@ bool extensionHttpCancelled(String? requestId) {
   return requestId != null &&
       requestId.isNotEmpty &&
       _cancelledHttp.contains(requestId);
+}
+
+/// Closes every in-flight extension HTTP client on this isolate.
+void cancelAllExtensionHttp() {
+  final pending = Map<String, void Function()>.of(_inflightHttp);
+  _inflightHttp.clear();
+  for (final entry in pending.entries) {
+    _cancelledHttp.add(entry.key);
+    try {
+      entry.value();
+    } catch (_) {}
+  }
 }
 
 class JsHttpClient {
@@ -46,34 +59,50 @@ class JsHttpClient {
         () => MClient.init(
           source: source,
           reqcopyWith: map,
-          useDefaultUserAgent: Platform.isLinux,
+          // Source requests must send the same User-Agent the hidden
+          // Cloudflare engine used, on every platform. iOS used to omit it
+          // unless a cookie was already stored, so clearance retries did not
+          // match the solve.
+          useDefaultUserAgent: true,
         ),
       );
     }
 
     runtime.onMessage('http_head', (dynamic args) async {
-      final list = _argList(args);
-      return await _toHttpResponse(client(list[1]), "HEAD", list, source);
+      return _bridgeHttp(() async {
+        final list = _argList(args);
+        return await _toHttpResponse(client(list[1]), "HEAD", list, source);
+      });
     });
     runtime.onMessage('http_get', (dynamic args) async {
-      final list = _argList(args);
-      return await _toHttpResponse(client(list[1]), "GET", list, source);
+      return _bridgeHttp(() async {
+        final list = _argList(args);
+        return await _toHttpResponse(client(list[1]), "GET", list, source);
+      });
     });
     runtime.onMessage('http_post', (dynamic args) async {
-      final list = _argList(args);
-      return await _toHttpResponse(client(list[1]), "POST", list, source);
+      return _bridgeHttp(() async {
+        final list = _argList(args);
+        return await _toHttpResponse(client(list[1]), "POST", list, source);
+      });
     });
     runtime.onMessage('http_put', (dynamic args) async {
-      final list = _argList(args);
-      return await _toHttpResponse(client(list[1]), "PUT", list, source);
+      return _bridgeHttp(() async {
+        final list = _argList(args);
+        return await _toHttpResponse(client(list[1]), "PUT", list, source);
+      });
     });
     runtime.onMessage('http_delete', (dynamic args) async {
-      final list = _argList(args);
-      return await _toHttpResponse(client(list[1]), "DELETE", list, source);
+      return _bridgeHttp(() async {
+        final list = _argList(args);
+        return await _toHttpResponse(client(list[1]), "DELETE", list, source);
+      });
     });
     runtime.onMessage('http_patch', (dynamic args) async {
-      final list = _argList(args);
-      return await _toHttpResponse(client(list[1]), "PATCH", list, source);
+      return _bridgeHttp(() async {
+        final list = _argList(args);
+        return await _toHttpResponse(client(list[1]), "PATCH", list, source);
+      });
     });
     runtime.onMessage('http_cancel', (dynamic args) {
       final id = args is List && args.isNotEmpty ? '${args[0]}' : '$args';
@@ -81,110 +110,111 @@ class JsHttpClient {
       return null;
     });
     runtime.onMessage('http_get_bytes', (dynamic args) async {
-      final call = parseHttpBridgeCall('GET', _argList(args));
-      final url = call.url;
-      final host = Uri.tryParse(url)?.host ?? '';
-      await _enterHost(host);
-      try {
-        final argsList = _argList(args);
-        final httpClient = client(argsList[1]);
-        final headers = call.headers;
-        final options = (retry: call.retry, requestId: call.requestId);
-        final timeout = call.timeout;
-        final reqcopyWith = argsList.length > 1 && argsList[1] is Map
-            ? (argsList[1] as Map).toMapStringDynamic
-            : null;
-        var response = await _sendCancellable(
-          source: source,
-          method: 'GET',
-          url: url,
-          headers: headers,
-          body: null,
-          timeout: timeout,
-          requestId: options.requestId,
-          fallback: httpClient,
-          reqcopyWith: reqcopyWith,
-        );
-        if (response.statusCode == 429 &&
-            !extensionHttpCancelled(options.requestId) &&
-            httpMethodMayRetry('GET', retry: options.retry)) {
-          await _waitRetryAfter(response.headers['retry-after']);
-          response = await _sendCancellable(
-            source: source,
-            method: 'GET',
-            url: url,
-            headers: headers,
-            body: null,
-            timeout: timeout,
-            requestId: options.requestId,
-            fallback: httpClient,
-            reqcopyWith: reqcopyWith,
-          );
-        }
-        return jsonEncode({
-          'statusCode': response.statusCode,
-          'headers': response.headers,
-          'bodyBytes': base64Encode(response.bodyBytes),
-        });
-      } finally {
-        _leaveHost(host);
-      }
+      return _bridgeHttp(() => _httpGetBytes(args, client, source));
     });
     runtime.evaluate('''
+function __httpBridgeError(error) {
+    var message = "HTTP request failed";
+    var statusCode = null;
+    var response = null;
+    if (error && typeof error === "object") {
+        message = error.message || String(error);
+        if (error.statusCode != null) statusCode = error.statusCode;
+        else if (error.status != null) statusCode = error.status;
+        response = error.response || null;
+    } else if (typeof error === "string") {
+        message = error;
+    } else if (error != null) {
+        message = String(error);
+    }
+    var err = new Error(message);
+    if (statusCode != null) {
+        err.statusCode = statusCode;
+        err.status = statusCode;
+        err.response = response || { statusCode: statusCode, status: statusCode };
+    } else if (response) {
+        err.response = response;
+    }
+    return err;
+}
 class Client {
     constructor(reqcopyWith) {
         this.reqcopyWith = reqcopyWith;
     }
     async head(url, headers, timeoutMs, options) {
         headers = headers;
-        const result = await sendMessage(
-            "http_head",
-            JSON.stringify([null, this.reqcopyWith, url, headers, timeoutMs || 30000, options || null])
-        );
-        return JSON.parse(result);
+        try {
+            const result = await sendMessage(
+                "http_head",
+                JSON.stringify([null, this.reqcopyWith, url, headers, timeoutMs || 30000, options || null])
+            );
+            return JSON.parse(result);
+        } catch (error) {
+            throw __httpBridgeError(error);
+        }
     }
     async get(url, headers, timeoutMs, options) {
         headers = headers;
-        const result = await sendMessage(
-            "http_get",
-            JSON.stringify([null, this.reqcopyWith, url, headers, timeoutMs || 30000, options || null])
-        );
-        return JSON.parse(result);
+        try {
+            const result = await sendMessage(
+                "http_get",
+                JSON.stringify([null, this.reqcopyWith, url, headers, timeoutMs || 30000, options || null])
+            );
+            return JSON.parse(result);
+        } catch (error) {
+            throw __httpBridgeError(error);
+        }
     }
     cancel(requestId) {
         sendMessage("http_cancel", JSON.stringify([requestId]));
     }
     async post(url, headers, body, timeoutMs, options) {
         headers = headers;
-        const result = await sendMessage(
-            "http_post",
-            JSON.stringify([null, this.reqcopyWith, url, headers, body, timeoutMs || 30000, options || null])
-        );
-        return JSON.parse(result);
+        try {
+            const result = await sendMessage(
+                "http_post",
+                JSON.stringify([null, this.reqcopyWith, url, headers, body, timeoutMs || 30000, options || null])
+            );
+            return JSON.parse(result);
+        } catch (error) {
+            throw __httpBridgeError(error);
+        }
     }
     async put(url, headers, body, timeoutMs, options) {
         headers = headers;
-        const result = await sendMessage(
-            "http_put",
-            JSON.stringify([null, this.reqcopyWith, url, headers, body, timeoutMs || 30000, options || null])
-        );
-        return JSON.parse(result);
+        try {
+            const result = await sendMessage(
+                "http_put",
+                JSON.stringify([null, this.reqcopyWith, url, headers, body, timeoutMs || 30000, options || null])
+            );
+            return JSON.parse(result);
+        } catch (error) {
+            throw __httpBridgeError(error);
+        }
     }
     async delete(url, headers, body, timeoutMs, options) {
         headers = headers;
-        const result = await sendMessage(
-            "http_delete",
-            JSON.stringify([null, this.reqcopyWith, url, headers, body, timeoutMs || 30000, options || null])
-        );
-        return JSON.parse(result);
+        try {
+            const result = await sendMessage(
+                "http_delete",
+                JSON.stringify([null, this.reqcopyWith, url, headers, body, timeoutMs || 30000, options || null])
+            );
+            return JSON.parse(result);
+        } catch (error) {
+            throw __httpBridgeError(error);
+        }
     }
     async patch(url, headers, body, timeoutMs, options) {
         headers = headers;
-        const result = await sendMessage(
-            "http_patch",
-            JSON.stringify([null, this.reqcopyWith, url, headers, body, timeoutMs || 30000, options || null])
-        );
-        return JSON.parse(result);
+        try {
+            const result = await sendMessage(
+                "http_patch",
+                JSON.stringify([null, this.reqcopyWith, url, headers, body, timeoutMs || 30000, options || null])
+            );
+            return JSON.parse(result);
+        } catch (error) {
+            throw __httpBridgeError(error);
+        }
     }
     async postJson(url, headers, body, timeoutMs) {
         headers = Object.assign({"Content-Type": "application/json"}, headers || {});
@@ -200,14 +230,83 @@ class Client {
         return this.post(url, headers || {}, body, timeoutMs);
     }
     async getBytes(url, headers, timeoutMs) {
-        const result = await sendMessage(
-            "http_get_bytes",
-            JSON.stringify([null, this.reqcopyWith, url, headers || {}, timeoutMs || 30000])
-        );
-        return JSON.parse(result);
+        try {
+            const result = await sendMessage(
+                "http_get_bytes",
+                JSON.stringify([null, this.reqcopyWith, url, headers || {}, timeoutMs || 30000])
+            );
+            return JSON.parse(result);
+        } catch (error) {
+            throw __httpBridgeError(error);
+        }
     }
 }
 ''');
+  }
+}
+
+Future<dynamic> _bridgeHttp(Future<dynamic> Function() run) async {
+  try {
+    return await run();
+  } catch (error) {
+    // A Map becomes a JavaScript object. A thrown String becomes a JavaScript
+    // string, which is why extensions could not read status or message.
+    throw jsBridgeErrorMap(error);
+  }
+}
+
+Future<String> _httpGetBytes(
+  dynamic args,
+  InterceptedClient Function(dynamic reqcopyWith) client,
+  MSource? source,
+) async {
+  final call = parseHttpBridgeCall('GET', _argList(args));
+  final url = call.url;
+  final host = Uri.tryParse(url)?.host ?? '';
+  await _enterHost(host);
+  try {
+    final argsList = _argList(args);
+    final httpClient = client(argsList[1]);
+    final headers = call.headers;
+    final options = (retry: call.retry, requestId: call.requestId);
+    final timeout = call.timeout;
+    final reqcopyWith = argsList.length > 1 && argsList[1] is Map
+        ? (argsList[1] as Map).toMapStringDynamic
+        : null;
+    var response = await _sendCancellable(
+      source: source,
+      method: 'GET',
+      url: url,
+      headers: headers,
+      body: null,
+      timeout: timeout,
+      requestId: options.requestId,
+      fallback: httpClient,
+      reqcopyWith: reqcopyWith,
+    );
+    if (response.statusCode == 429 &&
+        !extensionHttpCancelled(options.requestId) &&
+        httpMethodMayRetry('GET', retry: options.retry)) {
+      await _waitRetryAfter(response.headers['retry-after']);
+      response = await _sendCancellable(
+        source: source,
+        method: 'GET',
+        url: url,
+        headers: headers,
+        body: null,
+        timeout: timeout,
+        requestId: options.requestId,
+        fallback: httpClient,
+        reqcopyWith: reqcopyWith,
+      );
+    }
+    return jsonEncode({
+      'statusCode': response.statusCode,
+      'headers': response.headers,
+      'bodyBytes': base64Encode(response.bodyBytes),
+    });
+  } finally {
+    _leaveHost(host);
   }
 }
 
@@ -389,7 +488,7 @@ Future<http.Response> _sendCancellable({
   final client = MClient.init(
     source: source,
     reqcopyWith: reqcopyWith,
-    useDefaultUserAgent: Platform.isLinux,
+    useDefaultUserAgent: true,
     dedicated: true,
   );
   _inflightHttp[requestId] = client.close;

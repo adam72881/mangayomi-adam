@@ -22,6 +22,8 @@ import 'package:mangayomi/services/http/doh/doh_resolver.dart';
 import 'package:mangayomi/services/http/doh/doh_providers.dart';
 import 'package:mangayomi/services/http/doh/doh_custom_store.dart';
 import 'package:mangayomi/services/http/cf_proxy_store.dart';
+import 'package:mangayomi/services/http/cloudflare_challenge.dart';
+import 'package:mangayomi/services/http/cookie_domain.dart';
 import 'package:mangayomi/services/remote_webview/remote_webview_host.dart';
 import 'package:mangayomi/utils/localized_message.dart';
 import 'package:mangayomi/utils/constant.dart';
@@ -121,7 +123,10 @@ class MClient {
         reqcopyWith: reqcopyWith,
         dedicated: dedicated,
       ),
-      retryPolicy: ResolveCloudFlareChallenge(showCloudFlareError),
+      retryPolicy: ResolveCloudFlareChallenge(
+        showCloudFlareError,
+        sourceBaseUrl: source?.baseUrl,
+      ),
       interceptors: [
         MCookieManager(
           reqcopyWith,
@@ -134,16 +139,10 @@ class MClient {
     );
   }
 
-  // Matches request/stored hosts either way (exact, or one a subdomain of
-  // the other) on a real dot boundary - a plain host.contains(stored) check
-  // only matched when the stored host happened to be the shorter one, so a
-  // cookie captured under a more specific host (e.g. the WebView landing on
-  // "www.example.com") never got attached to requests against the bare
-  // domain "example.com" a source actually scrapes, leaving Cloudflare
-  // looking "unresolved" even right after a successful manual bypass.
-  static bool _hostsMatch(String a, String b) {
-    return a == b || a.endsWith('.$b') || b.endsWith('.$a') || a.contains(b);
-  }
+  // Cookies and Cloudflare clearance are shared across a site and its
+  // subdomains (`www.iwara.tv` and `api.iwara.tv`). A plain `contains` check
+  // also treated unrelated hosts as a match.
+  static bool _hostsMatch(String a, String b) => hostsShareClearance(a, b);
 
   static Future<void> ensureCookieJar() async {
     try {
@@ -247,7 +246,16 @@ class MClient {
     }
     if (cookies.isNotEmpty) {
       await ensureCookieJar();
-      cookieJar.mergeNameValues(Uri.parse(url), cookies);
+      final uri = Uri.parse(url);
+      // Store under the registrable domain so a clearance solved on
+      // www.iwara.tv is sent to api.iwara.tv as well.
+      final storeHost = registrableDomain(uri.host);
+      cookieJar.mergeNameValues(uri, [
+        for (final cookie in cookies)
+          cookie.toLowerCase().contains('domain=')
+              ? cookie
+              : '$cookie; Domain=$storeHost; Path=/',
+      ]);
       await persistCookieJar();
     }
     ua = normalizeUserAgent(ua);
@@ -522,12 +530,17 @@ class LoggerInterceptor extends InterceptorContract {
         if (scope is CloudflareAlertScope) {
           scope._record(response);
         } else {
-          _showCloudflareAlert(response, sourceName: sourceName);
-          // Nothing above this request can tell whether the challenge broke a
-          // usable result, and handing the challenge page back lets a source
-          // parse it into an empty list that the reader shows as "no results"
-          // with no cause. Fail the request with the reason instead.
-          throw _cloudflareErrorMessage(response, sourceName: sourceName);
+          try {
+            _showCloudflareAlert(response, sourceName: sourceName);
+          } catch (_) {}
+          // Retry already ran before this interceptor. A remaining challenge
+          // must fail with status and message, never a bare String: the JS
+          // bridge turns a String into a JavaScript string with no status.
+          throw CloudflareChallengeException(
+            _cloudflareErrorMessage(response, sourceName: sourceName),
+            statusCode: response.statusCode,
+            url: response.request?.url.toString(),
+          );
         }
       }
     }
@@ -585,8 +598,11 @@ void _showCloudflareAlert(BaseResponse response, {String? sourceName}) {
   // from a webview there either, so the offer to solve it manually in one is
   // an offer nobody on Linux can take. A proxy is the only thing that gets
   // past this, so say that instead.
-  final noResolverAvailable =
-      Platform.isLinux && CfProxyStore.url.trim().isEmpty;
+  var proxyUrl = '';
+  try {
+    proxyUrl = CfProxyStore.url.trim();
+  } catch (_) {}
+  final noResolverAvailable = Platform.isLinux && proxyUrl.isEmpty;
   final subject = _cloudflareSubject(response, sourceName);
   try {
     botToast(
@@ -599,7 +615,7 @@ void _showCloudflareAlert(BaseResponse response, {String? sourceName}) {
       maxLines: noResolverAvailable ? 6 : 2,
     );
   } catch (_) {
-    throw _cloudflareErrorMessage(response, sourceName: sourceName);
+    // The toast is optional. A missing overlay must not hide the challenge.
   }
 }
 
@@ -616,7 +632,11 @@ String _cloudflareSubject(BaseResponse response, String? sourceName) {
 /// shows this instead of an empty page says why the source returned nothing.
 String _cloudflareErrorMessage(BaseResponse response, {String? sourceName}) {
   final subject = _cloudflareSubject(response, sourceName);
-  if (Platform.isLinux && CfProxyStore.url.trim().isEmpty) {
+  var proxyUrl = '';
+  try {
+    proxyUrl = CfProxyStore.url.trim();
+  } catch (_) {}
+  if (Platform.isLinux && proxyUrl.isEmpty) {
     return "$subject needs a Cloudflare browser check, and this desktop app "
         "cannot complete one. Set a FlareSolverr or Byparr URL in "
         "Settings > General, then reload.";
@@ -639,22 +659,40 @@ bool isCloudflare(BaseResponse response) {
   // proxied the response, and a site can answer its own 403 or 503, neither of
   // which a browser could solve.
   if (response.statusCode != 403 && response.statusCode != 503) return false;
+  var sawMitigatedHeader = false;
   for (final entry in response.headers.entries) {
     if (entry.key.trim().toLowerCase() == 'cf-mitigated') {
+      sawMitigatedHeader = true;
       // Cloudflare documents `cf-mitigated: challenge` as the authoritative
       // Challenge Page signal. Repeated headers arrive folded into one
       // comma-separated value.
       final values = entry.value.toLowerCase().split(',').map((v) => v.trim());
-      return values.contains('challenge');
+      if (values.contains('challenge')) return true;
     }
   }
+  if (sawMitigatedHeader) return false;
   final body = response is http.Response ? response.body : '';
-  return _cloudflareInterstitial.hasMatch(body);
+  if (_cloudflareInterstitial.hasMatch(body)) return true;
+  return isDdosGuardChallenge(response);
+}
+
+/// DDoS-Guard challenge pages use their own server header and interstitial.
+bool isDdosGuardChallenge(BaseResponse response) {
+  if (response.statusCode != 403 && response.statusCode != 503) return false;
+  final server = response.headers.entries
+      .where((entry) => entry.key.trim().toLowerCase() == 'server')
+      .map((entry) => entry.value.toLowerCase())
+      .join(' ');
+  final body = response is http.Response ? response.body.toLowerCase() : '';
+  return server.contains('ddos-guard') ||
+      body.contains('ddos-guard') ||
+      body.contains('ddosguard');
 }
 
 class ResolveCloudFlareChallenge extends RetryPolicy {
   bool showCloudFlareError;
-  ResolveCloudFlareChallenge(this.showCloudFlareError);
+  final String? sourceBaseUrl;
+  ResolveCloudFlareChallenge(this.showCloudFlareError, {this.sourceBaseUrl});
 
   /// One clearance attempt and one retry. A second challenge after a cleared
   /// retry means the clearance did not take, and a second full browser load
@@ -665,7 +703,11 @@ class ResolveCloudFlareChallenge extends RetryPolicy {
   Future<bool> shouldAttemptRetryOnResponse(BaseResponse response) async {
     if (!showCloudFlareError) return false;
     if (!isCloudflare(response)) return false;
-    final url = response.request!.url.toString();
+    final challenged = response.request?.url.toString();
+    if (challenged == null || challenged.isEmpty) return false;
+    // API hosts cannot complete a browser challenge. Solve on the site origin
+    // and reuse the registrable-domain clearance on the retried API request.
+    final url = cloudflareSolveUrl(challenged, sourceBaseUrl: sourceBaseUrl);
 
     // Prefer an external Cloudflare-bypass proxy (FlareSolverr / Byparr) when
     // one is configured. It also works on Linux, where the in-app webview

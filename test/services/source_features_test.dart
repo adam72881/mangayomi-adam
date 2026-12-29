@@ -41,7 +41,7 @@ void main() {
   test('fills a missing cover once and reuses the cache', () async {
     var loads = 0;
     final fetcher = MissingCoverFetcher(
-      loadCover: (source, link) async {
+      loadCover: (source, link, _) async {
         loads++;
         return 'https://cdn.example/$link.jpg';
       },

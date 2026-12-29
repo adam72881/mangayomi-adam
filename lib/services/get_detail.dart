@@ -14,11 +14,14 @@ Future<MManga> getDetail(
   required Source source,
 }) async {
   final proxyServer = ref.read(androidProxyServerStateProvider);
+  final cancelToken = IsolateCancelToken();
+  ref.onDispose(cancelToken.cancel);
 
   return getIsolateService.get<MManga>(
     url: url,
     source: source,
     serviceType: 'getDetail',
     proxyServer: proxyServer,
+    cancelToken: cancelToken,
   );
 }
