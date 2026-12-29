@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:mangayomi/modules/manga/detail/widgets/missing_chapters_label.dart';
 import 'package:mangayomi/modules/manga/detail/widgets/chapter_selection_reset_scope.dart';
 import 'package:mangayomi/modules/manga/detail/widgets/chapter_quick_filters.dart';
+import 'package:mangayomi/modules/manga/detail/widgets/entry_action_row.dart';
 import 'package:shiori/shiori.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mangayomi/eval/model/m_bridge.dart';
@@ -72,7 +73,6 @@ class _MangaDetailViewState extends ConsumerState<MangaDetailView>
   bool _unwatchedOnly = false;
   bool _episodeLoadPaused = false;
   bool _newestFirst = true;
-  bool _gridView = false;
   @override
   void initState() {
     super.initState();
@@ -170,25 +170,35 @@ class _MangaDetailViewState extends ConsumerState<MangaDetailView>
     return ChapterSelectionResetScope(
       child: chapters.when(
         data: (_) {
-          List<Chapter> chapters = widget.manga!
-              .getSortedFilteredChapters()
-              .where((chapter) {
-                final query = _entryQuery.trim().toLowerCase();
-                if (query.isEmpty) return true;
-                return (chapter.name ?? '').toLowerCase().contains(query) ||
-                    (chapter.duration ?? '').toLowerCase().contains(query) ||
-                    (chapter.downloadSize ?? '').toLowerCase().contains(query) ||
-                    (chapter.resolution ?? '').toLowerCase().contains(query);
-              })
-              .where((chapter) => !_unwatchedOnly || !(chapter.isRead ?? false))
-              .toList()
-            ..sort((a, b) {
-              final left = int.tryParse(a.dateUpload ?? '') ?? 0;
-              final right = int.tryParse(b.dateUpload ?? '') ?? 0;
-              return _newestFirst ? right.compareTo(left) : left.compareTo(right);
-            });
+          List<Chapter> chapters =
+              widget.manga!
+                  .getSortedFilteredChapters()
+                  .where((chapter) {
+                    final query = _entryQuery.trim().toLowerCase();
+                    if (query.isEmpty) return true;
+                    return (chapter.name ?? '').toLowerCase().contains(query) ||
+                        (chapter.duration ?? '').toLowerCase().contains(
+                          query,
+                        ) ||
+                        (chapter.downloadSize ?? '').toLowerCase().contains(
+                          query,
+                        ) ||
+                        (chapter.resolution ?? '').toLowerCase().contains(
+                          query,
+                        );
+                  })
+                  .where(
+                    (chapter) => !_unwatchedOnly || !(chapter.isRead ?? false),
+                  )
+                  .toList()
+                ..sort((a, b) {
+                  final left = int.tryParse(a.dateUpload ?? '') ?? 0;
+                  final right = int.tryParse(b.dateUpload ?? '') ?? 0;
+                  return _newestFirst
+                      ? right.compareTo(left)
+                      : left.compareTo(right);
+                });
           chapters = chapters
-             
               .where(
                 (chapter) =>
                     !photoOnlyFolderLinks.contains(chapter.url ?? '') &&
@@ -315,290 +325,269 @@ class _MangaDetailViewState extends ConsumerState<MangaDetailView>
                               onChanged: (value) =>
                                   setState(() => _entryQuery = value),
                             ),
-                            Wrap(
-                              spacing: 4,
-                              children: [
-                                TextButton(
-                                  onPressed: () => setState(
-                                    () => _unwatchedOnly = !_unwatchedOnly,
-                                  ),
-                                  child: Text(
-                                    _unwatchedOnly ? 'Tutti' : 'Solo non visti',
-                                  ),
-                                ),
-                                TextButton(
-                                  onPressed: () => setState(
-                                    () =>
-                                        _episodeLoadPaused = !_episodeLoadPaused,
-                                  ),
-                                  child: Text(
-                                    _episodeLoadPaused ? 'Riprendi' : 'Pausa',
-                                  ),
-                                ),
-                                TextButton(
-                                  onPressed: () => setState(
-                                    () => _newestFirst = !_newestFirst,
-                                  ),
-                                  child: Text(
-                                    _newestFirst ? 'Più recenti' : 'Più vecchi',
-                                  ),
-                                ),
-                                TextButton(
-                                  onPressed: () {
-                                    if (chapters.isEmpty) return;
-                                    final pick =
-                                        chapters[DateTime.now()
-                                                .millisecondsSinceEpoch %
-                                            chapters.length];
-                                    pick.pushToReaderView(
-                                      context,
-                                      ignoreIsRead: true,
-                                    );
-                                  },
-                                  child: const Text('Casuale'),
-                                ),
-                                TextButton(
-                                  onPressed: () =>
-                                      setState(() => _gridView = !_gridView),
-                                  child: Text(_gridView ? 'Lista' : 'Griglia'),
-                                ),
-                              ],
+                            EntryActionRow(
+                              unwatchedOnly: _unwatchedOnly,
+                              paused: _episodeLoadPaused,
+                              newestFirst: _newestFirst,
+                              onUnwatchedOnly: () => setState(
+                                () => _unwatchedOnly = !_unwatchedOnly,
+                              ),
+                              onPaused: () => setState(
+                                () => _episodeLoadPaused = !_episodeLoadPaused,
+                              ),
+                              onNewestFirst: () =>
+                                  setState(() => _newestFirst = !_newestFirst),
+                              onRandom: () {
+                                if (chapters.isEmpty) return;
+                                final pick =
+                                    chapters[DateTime.now()
+                                            .millisecondsSinceEpoch %
+                                        chapters.length];
+                                pick.pushToReaderView(
+                                  context,
+                                  ignoreIsRead: true,
+                                );
+                              },
                             ),
                           ],
                         ),
                       ),
                       Expanded(
                         child: Scrollbar(
-                    interactive: true,
-                    thickness: 12,
-                    radius: const Radius.circular(ShioriShape.card),
-                    controller: _scrollController,
-                    child: CustomScrollView(
-                      controller: _scrollController,
-                      slivers: [
-                        SliverPadding(
-                          padding: const EdgeInsets.only(top: 0, bottom: 60),
-                          sliver: SuperSliverList.builder(
-                            listController: _listController,
-                            itemCount:
-                                (_gridView
-                                    ? (chapters.length / 2).ceil()
-                                    : chapters.length) +
-                                1 +
-                                ((episodePageCursors[widget.manga!.id]?.hasNext ??
-                                        false)
-                                    ? 1
-                                    : 0),
-                            itemBuilder: (context, index) {
-                              final l10n = l10nLocalizations(context)!;
-                              int finalIndex = index - 1;
-                              final chapterSlots = _gridView
-                                  ? (chapters.length / 2).ceil()
-                                  : chapters.length;
-                              if (index == chapterSlots + 1) {
-                                final pageState =
-                                    episodePageCursors[widget.manga!.id];
-                                final progress =
-                                    pageState?.pagesDone != null &&
-                                        pageState?.pagesTotal != null
-                                    ? ' · ${pageState!.pagesDone}/${pageState.pagesTotal}'
-                                    : '';
-                                final progressText = progress.isEmpty
-                                    ? ''
-                                    : progress.substring(3);
-                                final partial = pageState?.partial == true
-                                    ? 'Elenco parziale$progress'
-                                    : progressText;
-                                final failed = pageState?.failed == true;
-                                return Padding(
-                                  padding: const EdgeInsets.all(ShioriSpace.s12),
-                                  child: Column(
-                                    children: [
-                                      if (partial.isNotEmpty)
-                                        Padding(
-                                          padding: const EdgeInsets.only(
-                                            bottom: ShioriSpace.s8,
-                                          ),
-                                          child: Text(partial),
+                          interactive: true,
+                          thickness: 12,
+                          radius: const Radius.circular(ShioriShape.card),
+                          controller: _scrollController,
+                          child: CustomScrollView(
+                            controller: _scrollController,
+                            slivers: [
+                              SliverPadding(
+                                padding: const EdgeInsets.only(
+                                  top: 0,
+                                  bottom: 60,
+                                ),
+                                sliver: SuperSliverList.builder(
+                                  listController: _listController,
+                                  itemCount:
+                                      chapters.length +
+                                      1 +
+                                      ((episodePageCursors[widget.manga!.id]
+                                                  ?.hasNext ??
+                                              false)
+                                          ? 1
+                                          : 0),
+                                  itemBuilder: (context, index) {
+                                    final l10n = l10nLocalizations(context)!;
+                                    int finalIndex = index - 1;
+                                    final chapterSlots = chapters.length;
+                                    if (index == chapterSlots + 1) {
+                                      final pageState =
+                                          episodePageCursors[widget.manga!.id];
+                                      final progress =
+                                          pageState?.pagesDone != null &&
+                                              pageState?.pagesTotal != null
+                                          ? ' · ${pageState!.pagesDone}/${pageState.pagesTotal}'
+                                          : '';
+                                      final progressText = progress.isEmpty
+                                          ? ''
+                                          : progress.substring(3);
+                                      final partial = pageState?.partial == true
+                                          ? 'Elenco parziale$progress'
+                                          : progressText;
+                                      final failed = pageState?.failed == true;
+                                      return Padding(
+                                        padding: const EdgeInsets.all(
+                                          ShioriSpace.s12,
                                         ),
-                                      ShioriButton.secondary(
-                                        label: failed
-                                            ? 'Riprova pagina'
-                                            : 'Continua caricamento',
-                                        onPressed: _loadMoreEpisodes,
-                                      ),
-                                    ],
-                                  ),
-                                );
-                              }
-                              if (index == 0) {
-                                return context.isTablet
-                                    ? Column(
-                                        children: [
-                                          Padding(
-                                            padding: const EdgeInsets.all(
-                                              ShioriSpace.s8,
+                                        child: Column(
+                                          children: [
+                                            if (partial.isNotEmpty)
+                                              Padding(
+                                                padding: const EdgeInsets.only(
+                                                  bottom: ShioriSpace.s8,
+                                                ),
+                                                child: Text(partial),
+                                              ),
+                                            ShioriButton.secondary(
+                                              label: failed
+                                                  ? 'Riprova pagina'
+                                                  : 'Continua caricamento',
+                                              onPressed: _loadMoreEpisodes,
                                             ),
-                                            child: Row(
-                                              mainAxisAlignment: isLocalArchive
-                                                  ? MainAxisAlignment
-                                                        .spaceBetween
-                                                  : MainAxisAlignment.start,
+                                          ],
+                                        ),
+                                      );
+                                    }
+                                    if (index == 0) {
+                                      return context.isTablet
+                                          ? Column(
                                               children: [
-                                                Container(
-                                                  height: chapters.isEmpty
-                                                      ? context.height(1)
-                                                      : null,
-                                                  color:
-                                                      context.shiori.color.ink0,
-                                                  child: Padding(
-                                                    padding:
-                                                        const EdgeInsets.symmetric(
-                                                          horizontal:
-                                                              ShioriSpace.s8,
-                                                        ),
-                                                    child: Column(
-                                                      crossAxisAlignment:
-                                                          CrossAxisAlignment
+                                                Padding(
+                                                  padding: const EdgeInsets.all(
+                                                    ShioriSpace.s8,
+                                                  ),
+                                                  child: Row(
+                                                    mainAxisAlignment:
+                                                        isLocalArchive
+                                                        ? MainAxisAlignment
+                                                              .spaceBetween
+                                                        : MainAxisAlignment
                                                               .start,
-                                                      mainAxisSize:
-                                                          MainAxisSize.min,
-                                                      children: [
-                                                        Text(
-                                                          widget
+                                                    children: [
+                                                      Container(
+                                                        height: chapters.isEmpty
+                                                            ? context.height(1)
+                                                            : null,
+                                                        color: context
+                                                            .shiori
+                                                            .color
+                                                            .ink0,
+                                                        child: Padding(
+                                                          padding:
+                                                              const EdgeInsets.symmetric(
+                                                                horizontal:
+                                                                    ShioriSpace
+                                                                        .s8,
+                                                              ),
+                                                          child: Column(
+                                                            crossAxisAlignment:
+                                                                CrossAxisAlignment
+                                                                    .start,
+                                                            mainAxisSize:
+                                                                MainAxisSize
+                                                                    .min,
+                                                            children: [
+                                                              Text(
+                                                                widget.manga!.itemType !=
+                                                                        ItemType
+                                                                            .anime
+                                                                    ? l10n.n_chapters(
+                                                                        chapters
+                                                                            .length,
+                                                                      )
+                                                                    : l10n.n_episodes(
+                                                                        chapters
+                                                                            .length,
+                                                                      ),
+                                                                style: context
+                                                                    .shiori
+                                                                    .text
+                                                                    .section
+                                                                    .copyWith(
+                                                                      color: context
+                                                                          .shiori
+                                                                          .color
+                                                                          .fg,
+                                                                    ),
+                                                              ),
+                                                              MissingChaptersLabel(
+                                                                manga: widget
+                                                                    .manga!,
+                                                              ),
+                                                            ],
+                                                          ),
+                                                        ),
+                                                      ),
+                                                      const Spacer(),
+                                                      if (onJumpToCurrent !=
+                                                          null)
+                                                        ShioriButton.quiet(
+                                                          icon: Symbols
+                                                              .my_location_rounded,
+                                                          label: l10n
+                                                              .current_chapter,
+                                                          onPressed:
+                                                              onJumpToCurrent,
+                                                        ),
+                                                      if (isLocalArchive)
+                                                        ShioriButton.secondary(
+                                                          icon: Symbols
+                                                              .add_rounded,
+                                                          label:
+                                                              widget
                                                                       .manga!
                                                                       .itemType !=
                                                                   ItemType.anime
-                                                              ? l10n.n_chapters(
-                                                                  chapters
-                                                                      .length,
-                                                                )
-                                                              : l10n.n_episodes(
-                                                                  chapters
-                                                                      .length,
-                                                                ),
-                                                          style: context
-                                                              .shiori
-                                                              .text
-                                                              .section
-                                                              .copyWith(
-                                                                color: context
-                                                                    .shiori
-                                                                    .color
-                                                                    .fg,
-                                                              ),
+                                                              ? l10n.add_chapters
+                                                              : l10n.add_episodes,
+                                                          onPressed: () async {
+                                                            final manga =
+                                                                widget.manga;
+                                                            if (manga!.source ==
+                                                                "torrent") {
+                                                              addTorrent(
+                                                                context,
+                                                                manga: manga,
+                                                              );
+                                                            } else {
+                                                              final splitChapters =
+                                                                  manga.itemType ==
+                                                                      ItemType
+                                                                          .novel
+                                                                  ? await showSplitChaptersDialog(
+                                                                      context,
+                                                                    )
+                                                                  : true;
+                                                              if (!context
+                                                                  .mounted) {
+                                                                return;
+                                                              }
+                                                              await ref.watch(
+                                                                importArchivesFromFileProvider(
+                                                                  itemType: manga
+                                                                      .itemType,
+                                                                  manga,
+                                                                  init: false,
+                                                                  splitChapters:
+                                                                      splitChapters,
+                                                                ).future,
+                                                              );
+                                                            }
+                                                          },
                                                         ),
-                                                        MissingChaptersLabel(
-                                                          manga: widget.manga!,
-                                                        ),
-                                                      ],
-                                                    ),
+                                                    ],
                                                   ),
                                                 ),
-                                                const Spacer(),
-                                                if (onJumpToCurrent != null)
-                                                  ShioriButton.quiet(
-                                                    icon: Symbols
-                                                        .my_location_rounded,
-                                                    label: l10n.current_chapter,
-                                                    onPressed: onJumpToCurrent,
-                                                  ),
-                                                if (isLocalArchive)
-                                                  ShioriButton.secondary(
-                                                    icon: Symbols.add_rounded,
-                                                    label:
-                                                        widget
-                                                                .manga!
-                                                                .itemType !=
-                                                            ItemType.anime
-                                                        ? l10n.add_chapters
-                                                        : l10n.add_episodes,
-                                                    onPressed: () async {
-                                                      final manga =
-                                                          widget.manga;
-                                                      if (manga!.source ==
-                                                          "torrent") {
-                                                        addTorrent(
-                                                          context,
-                                                          manga: manga,
-                                                        );
-                                                      } else {
-                                                        final splitChapters =
-                                                            manga.itemType ==
-                                                                ItemType.novel
-                                                            ? await showSplitChaptersDialog(
-                                                                context,
-                                                              )
-                                                            : true;
-                                                        if (!context.mounted) {
-                                                          return;
-                                                        }
-                                                        await ref.watch(
-                                                          importArchivesFromFileProvider(
-                                                            itemType:
-                                                                manga.itemType,
-                                                            manga,
-                                                            init: false,
-                                                            splitChapters:
-                                                                splitChapters,
-                                                          ).future,
-                                                        );
-                                                      }
-                                                    },
-                                                  ),
+                                                ChapterQuickFilters(
+                                                  manga: widget.manga!,
+                                                  onMore: _showDraggableMenu,
+                                                ),
                                               ],
-                                            ),
-                                          ),
-                                          ChapterQuickFilters(
-                                            manga: widget.manga!,
-                                            onMore: _showDraggableMenu,
-                                          ),
-                                        ],
-                                      )
-                                    : MangaInfoHeader(
+                                            )
+                                          : MangaInfoHeader(
+                                              manga: widget.manga!,
+                                              isLocalArchive: isLocalArchive,
+                                              titleDescription:
+                                                  widget.titleDescription!,
+                                              action: widget.action!,
+                                              chapterLength: chapters.length,
+                                              onJumpToCurrent: onJumpToCurrent,
+                                              chapterFilters:
+                                                  ChapterQuickFilters(
+                                                    manga: widget.manga!,
+                                                    onMore: _showDraggableMenu,
+                                                  ),
+                                            );
+                                    }
+                                    ChapterListTileWidget tileFor(
+                                      int chapterIndex,
+                                    ) {
+                                      return ChapterListTileWidget(
+                                        chapter: chapters[chapterIndex],
                                         manga: widget.manga!,
-                                        isLocalArchive: isLocalArchive,
-                                        titleDescription:
-                                            widget.titleDescription!,
-                                        action: widget.action!,
-                                        chapterLength: chapters.length,
-                                        onJumpToCurrent: onJumpToCurrent,
-                                        chapterFilters: ChapterQuickFilters(
-                                          manga: widget.manga!,
-                                          onMore: _showDraggableMenu,
-                                        ),
+                                        chapterList: chapterList,
+                                        allChapters: chapters,
+                                        sourceExist: widget.sourceExist,
                                       );
-                              }
-                              ChapterListTileWidget tileFor(int chapterIndex) {
-                                return ChapterListTileWidget(
-                                  chapter: chapters[chapterIndex],
-                                  manga: widget.manga!,
-                                  chapterList: chapterList,
-                                  allChapters: chapters,
-                                  sourceExist: widget.sourceExist,
-                                );
-                              }
+                                    }
 
-                              if (!_gridView) return tileFor(finalIndex);
-                              final left = finalIndex * 2;
-                              final right = left + 1;
-                              return Row(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Expanded(child: tileFor(left)),
-                                  Expanded(
-                                    child: right < chapters.length
-                                        ? tileFor(right)
-                                        : const SizedBox.shrink(),
-                                  ),
-                                ],
-                              );
-                            },
+                                    return tileFor(finalIndex);
+                                  },
+                                ),
+                              ),
+                            ],
                           ),
                         ),
-                      ],
-                    ),
-                  ),
                       ),
                     ],
                   ),
