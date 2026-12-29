@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:mangayomi/services/http/rhttp/src/model/header.dart';
 import 'package:mangayomi/services/http/rhttp/src/model/request.dart';
 import 'package:mangayomi/src/rust/api/rhttp/http.dart' as rust;
 
@@ -9,9 +10,7 @@ sealed class HttpResponse {
   final int statusCode;
   final List<(String, String)> headers;
 
-  Map<String, String> get headerMap => {
-    for (final entry in headers) entry.$1: entry.$2,
-  };
+  Map<String, String> get headerMap => foldHttpHeaders(headers);
 
   const HttpResponse({
     required this.request,

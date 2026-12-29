@@ -27,8 +27,15 @@ SourceErrorMessage describeSourceError(Object error, {String? sourceName}) {
     );
   }
   if (lower.contains('login_failed')) {
+    final credentialsRejected =
+        lower.contains('password') ||
+        lower.contains('credenzial') ||
+        lower.contains('invalid login') ||
+        lower.contains('incorrect');
     return SourceErrorMessage(
-      reason: '$subject: credenziali non valide.',
+      reason: credentialsRejected
+          ? 'Nome utente o password errati'
+          : '$subject: accesso non riuscito.',
       detail: detail,
     );
   }

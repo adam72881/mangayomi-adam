@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:mangayomi/services/http/rhttp/src/model/header.dart';
 import 'package:mangayomi/services/http/rhttp/src/model/request.dart';
 import 'package:mangayomi/src/rust/api/rhttp/error.dart' as rust;
 import 'package:mangayomi/src/rust/api/rhttp/http.dart' as rust_http;
@@ -48,9 +49,7 @@ class RhttpStatusCodeException extends RhttpException {
   /// Response headers.
   final List<(String, String)> headers;
 
-  Map<String, String> get headerMap => {
-    for (final entry in headers) entry.$1: entry.$2,
-  };
+  Map<String, String> get headerMap => foldHttpHeaders(headers);
 
   /// The response body. For simplicity, we don't differentiate between
   /// text or bytes. Streams are always null.

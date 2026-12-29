@@ -197,7 +197,14 @@ void main() {
   test('login errors distinguish failure, expiry, and verification', () {
     expect(
       describeSourceError('LOGIN_FAILED', sourceName: 'Example').reason,
-      contains('credenziali'),
+      contains('accesso non riuscito'),
+    );
+    expect(
+      describeSourceError(
+        'LOGIN_FAILED invalid password',
+        sourceName: 'Example',
+      ).reason,
+      'Nome utente o password errati',
     );
     expect(
       describeSourceError('NOT_LOGGED_IN', sourceName: 'Example').reason,

@@ -1,3 +1,25 @@
+/// Joins repeated response headers without dropping earlier values.
+///
+/// `Set-Cookie` must stay split by newline. A map that keeps only the last
+/// value loses `xf_session` when the login response also sets `xf_user`.
+Map<String, String> foldHttpHeaders(List<(String, String)> headers) {
+  final map = <String, String>{};
+  for (final entry in headers) {
+    final key = entry.$1;
+    final existing = map[key];
+    if (existing == null || existing.isEmpty) {
+      map[key] = entry.$2;
+      continue;
+    }
+    if (key.toLowerCase() == 'set-cookie') {
+      map[key] = '$existing\n${entry.$2}';
+    } else {
+      map[key] = '$existing, ${entry.$2}';
+    }
+  }
+  return map;
+}
+
 /// Type safe representation of HTTP headers.
 enum HttpHeaderName {
   accept('accept'),
