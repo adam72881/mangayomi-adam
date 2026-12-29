@@ -1,0 +1,366 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:isar_community/isar.dart';
+import 'package:mangayomi/eval/model/m_chapter.dart';
+import 'package:mangayomi/eval/model/m_episode_page.dart';
+import 'package:mangayomi/eval/model/m_manga.dart';
+import 'package:mangayomi/main.dart' as app;
+import 'package:mangayomi/models/chapter.dart';
+import 'package:mangayomi/models/download.dart';
+import 'package:mangayomi/models/history.dart';
+import 'package:mangayomi/models/manga.dart';
+import 'package:mangayomi/models/settings.dart';
+import 'package:mangayomi/models/source.dart';
+import 'package:mangayomi/models/update.dart';
+import 'package:mangayomi/repositories/chapter_repository.dart';
+import 'package:mangayomi/services/episode_page_store.dart';
+import 'package:mangayomi/services/episode_pages.dart';
+import 'package:mangayomi/services/get_detail.dart';
+import 'package:mangayomi/services/isolate_cancel.dart';
+import 'package:mangayomi/services/missing_cover_fetcher.dart';
+import 'package:mangayomi/services/update_manga_detail_providers.dart';
+import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
+
+class _Paths extends PathProviderPlatform {
+  _Paths(this.path);
+  final String path;
+  @override
+  Future<String?> getApplicationDocumentsPath() async => path;
+  @override
+  Future<String?> getApplicationSupportPath() async => path;
+}
+
+MChapter _video(String id) => MChapter(
+  name: 'Video $id',
+  url: '/v/$id',
+  id: id,
+);
+
+void main() {
+  late Directory directory;
+  late Isar db;
+  late PathProviderPlatform previousPaths;
+  late Source source;
+  late Manga manga;
+
+  setUpAll(() async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    final previous = HttpOverrides.current;
+    HttpOverrides.global = null;
+    try {
+      await Isar.initializeIsarCore(download: true);
+    } finally {
+      HttpOverrides.global = previous;
+    }
+  });
+
+  setUp(() async {
+    directory = await Directory.systemTemp.createTemp('episode-pages-');
+    previousPaths = PathProviderPlatform.instance;
+    PathProviderPlatform.instance = _Paths(directory.path);
+    db = await Isar.open(
+      [
+        MangaSchema,
+        ChapterSchema,
+        SettingsSchema,
+        SourceSchema,
+        UpdateSchema,
+        HistorySchema,
+        DownloadSchema,
+      ],
+      directory: directory.path,
+      name: 'episode_pages',
+    );
+    app.isar = db;
+    episodePageCursors.clear();
+    episodePageLoads.clear();
+    episodePageStore.file = File('${directory.path}/cursors.json');
+    episodePageStore.memory.clear();
+    source = Source(
+      id: 1,
+      name: 'Gofile',
+      lang: 'en',
+      isAdded: true,
+      sourceCode: 'class DefaultExtension {}',
+    );
+    manga = Manga(
+      id: 1,
+      name: 'Album',
+      sourceId: 1,
+      source: 'Gofile',
+      lang: 'en',
+      link: '/album',
+      author: '',
+      artist: '',
+      genre: [],
+      imageUrl: '',
+      status: Status.ongoing,
+      description: '',
+      favorite: true,
+    );
+    db.writeTxnSync(() {
+      db.settings.putSync(Settings());
+      db.sources.putSync(source);
+      db.mangas.putSync(manga);
+    });
+  });
+
+  tearDown(() async {
+    episodePageRequest = defaultEpisodePageRequest;
+    episodePageCursors.clear();
+    episodePageLoads.clear();
+    await db.close(deleteFromDisk: true);
+    await directory.delete(recursive: true);
+    PathProviderPlatform.instance = previousPaths;
+  });
+
+  test('first page lands before a slow later page, then more append', () async {
+    final page2 = Completer<MEpisodePage>();
+    var page2Started = false;
+    episodePageRequest =
+        ({
+          required url,
+          required page,
+          cursor,
+          required source,
+          required proxyServer,
+          cancelToken,
+        }) async {
+          if (page == 1) {
+            return MEpisodePage(
+              episodes: [_video('1'), _video('2')],
+              hasNextPage: true,
+              cursor: '2',
+            );
+          }
+          page2Started = true;
+          return page2.future;
+        };
+
+    final container = ProviderContainer(
+      overrides: [
+        getDetailProvider.overrideWith(
+          (ref, args) async => MManga(name: 'Album', link: '/album'),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    final refresh = container.read(
+      updateMangaDetailProvider(
+        mangaId: 1,
+        isInit: false,
+        showToast: false,
+      ).future,
+    );
+    await refresh.timeout(const Duration(seconds: 5));
+
+    var stored = await chapterRepository.getAllByMangaIds([1]);
+    expect(stored.map((c) => c.url).toSet(), {'/v/1', '/v/2'});
+    expect(episodePageCursors[1]?.hasNext, isTrue);
+    expect(page2Started, isFalse);
+
+    final loadingMore = loadNextEpisodePage(
+      manga: manga,
+      source: source,
+      proxyServer: '',
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(page2Started, isTrue);
+    stored = await chapterRepository.getAllByMangaIds([1]);
+    expect(stored, hasLength(2));
+
+    page2.complete(
+      MEpisodePage(
+        episodes: [_video('2'), _video('3')],
+        hasNextPage: false,
+        cursor: null,
+      ),
+    );
+    expect(await loadingMore, isFalse);
+    stored = await chapterRepository.getAllByMangaIds([1]);
+    expect(stored.map((c) => c.url).toSet(), {'/v/1', '/v/2', '/v/3'});
+  });
+
+  test('refresh adds a new video without duplicating or clearing watched', () async {
+    db.writeTxnSync(() {
+      db.chapters.putSync(
+        Chapter(
+          id: 10,
+          mangaId: 1,
+          name: 'Video 1',
+          url: '/v/1',
+          extensionId: '1',
+          isRead: true,
+        )..manga.value = manga,
+      );
+    });
+    episodePageCursors[1] = (
+      page: 2,
+      cursor: null,
+      hasNext: false,
+      partial: false,
+      pagesDone: 2,
+      pagesTotal: 2,
+      failed: false,
+    );
+    episodePageRequest =
+        ({
+          required url,
+          required page,
+          cursor,
+          required source,
+          required proxyServer,
+          cancelToken,
+        }) async {
+          return MEpisodePage(
+            episodes: [_video('1'), _video('9')],
+            hasNextPage: true,
+            cursor: '2',
+          );
+        };
+
+    final container = ProviderContainer(
+      overrides: [
+        getDetailProvider.overrideWith(
+          (ref, args) async => MManga(name: 'Album', link: '/album'),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+    await container.read(
+      updateMangaDetailProvider(
+        mangaId: 1,
+        isInit: false,
+        showToast: false,
+      ).future,
+    );
+
+    final stored = await chapterRepository.getAllByMangaIds([1]);
+    expect(stored.map((c) => c.url).toSet(), {'/v/1', '/v/9'});
+    final watched = stored.firstWhere((c) => c.url == '/v/1');
+    expect(watched.isRead, isTrue);
+    expect(episodePageCursors[1]?.page, 1);
+    expect(episodePageCursors[1]?.hasNext, isTrue);
+  });
+
+  test('leaving the page cancels a slow next page and writes nothing', () async {
+    episodePageCursors[1] = (
+      page: 1,
+      cursor: '2',
+      hasNext: true,
+      partial: true,
+      pagesDone: 1,
+      pagesTotal: 3,
+      failed: false,
+    );
+    final started = Completer<void>();
+    episodePageRequest =
+        ({
+          required url,
+          required page,
+          cursor,
+          required source,
+          required proxyServer,
+          cancelToken,
+        }) async {
+          started.complete();
+          final token = cancelToken ?? IsolateCancelToken();
+          while (!token.isCancelled) {
+            await Future<void>.delayed(const Duration(milliseconds: 10));
+          }
+          throw const IsolateCallCancelled();
+        };
+
+    final loading = loadNextEpisodePage(
+      manga: manga,
+      source: source,
+      proxyServer: '',
+    );
+    await started.future;
+    cancelEpisodePageLoad(1);
+    expect(await loading, isFalse);
+    expect(await chapterRepository.getAllByMangaIds([1]), isEmpty);
+    expect(episodePageCursors[1]?.page, 1);
+    expect(episodePageLoads.containsKey(1), isFalse);
+  });
+
+  test('a second scroll tick does not start the same page twice', () async {
+    episodePageCursors[1] = (
+      page: 1,
+      cursor: '2',
+      hasNext: true,
+      partial: false,
+      pagesDone: 1,
+      pagesTotal: 2,
+      failed: false,
+    );
+    var calls = 0;
+    final release = Completer<void>();
+    episodePageRequest =
+        ({
+          required url,
+          required page,
+          cursor,
+          required source,
+          required proxyServer,
+          cancelToken,
+        }) async {
+          calls++;
+          await release.future;
+          return MEpisodePage(episodes: [_video('3')], hasNextPage: false);
+        };
+
+    final first = loadNextEpisodePage(
+      manga: manga,
+      source: source,
+      proxyServer: '',
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    final second = loadNextEpisodePage(
+      manga: manga,
+      source: source,
+      proxyServer: '',
+    );
+    expect(await second, isFalse);
+    expect(calls, 1);
+    release.complete();
+    await first;
+    expect(calls, 1);
+  });
+
+  test('episode paging keeps a user slot while auto-cover fills run', () async {
+    final scheduler = IsolatePoolScheduler(poolSize: 4, backgroundLimit: 2);
+    await scheduler.acquire(IsolateCallPriority.background);
+    await scheduler.acquire(IsolateCallPriority.background);
+    var episodeStarted = false;
+    final episode = scheduler.acquire(IsolateCallPriority.user).then((_) {
+      episodeStarted = true;
+    });
+    await episode;
+    expect(episodeStarted, isTrue);
+    scheduler.release(IsolateCallPriority.user);
+    scheduler.release(IsolateCallPriority.background);
+    scheduler.release(IsolateCallPriority.background);
+
+    var coverLoads = 0;
+    final fetcher = MissingCoverFetcher(
+      loadCover: (source, link, token) async {
+        coverLoads++;
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+        return 'https://cdn.example$link.jpg';
+      },
+    );
+    fetcher.coverFor(
+      source,
+      MManga(name: 'A', link: '/a'),
+      onCover: (_, _) {},
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(coverLoads, 1);
+    expect(fetcher.cached(source, '/a'), 'https://cdn.example/a.jpg');
+  });
+}

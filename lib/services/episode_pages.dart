@@ -10,6 +10,47 @@ import 'package:mangayomi/utils/episode_identity.dart';
 import 'package:mangayomi/services/photo_filter.dart';
 import 'package:mangayomi/utils/extensions/string_extensions.dart';
 
+/// One `getEpisodes` page. Tests replace this with a fake slow extension.
+typedef EpisodePageRequest =
+    Future<MEpisodePage?> Function({
+      required String url,
+      required int page,
+      String? cursor,
+      required Source source,
+      required String proxyServer,
+      IsolateCancelToken? cancelToken,
+    });
+
+Future<MEpisodePage?> defaultEpisodePageRequest({
+  required String url,
+  required int page,
+  String? cursor,
+  required Source source,
+  required String proxyServer,
+  IsolateCancelToken? cancelToken,
+}) {
+  return getIsolateService.get<MEpisodePage?>(
+    url: url,
+    page: page,
+    query: cursor,
+    source: source,
+    serviceType: 'getEpisodes',
+    proxyServer: proxyServer,
+    cancelToken: cancelToken,
+  );
+}
+
+EpisodePageRequest episodePageRequest = defaultEpisodePageRequest;
+
+/// In-flight next-page loads, keyed by manga id. A scroll tick must not start
+/// the same page twice, and leaving the detail page cancels the load.
+final episodePageLoads = <int, IsolateCancelToken>{};
+
+void cancelEpisodePageLoad(int? mangaId) {
+  if (mangaId == null) return;
+  episodePageLoads.remove(mangaId)?.cancel();
+}
+
 /// Pagination state for a title whose source implements getEpisodes.
 final episodePageCursors =
     <
@@ -92,24 +133,31 @@ Future<bool> loadNextEpisodePage({
   required Manga manga,
   required Source source,
   required String proxyServer,
+  IsolateCancelToken? cancelToken,
 }) async {
   final mangaId = manga.id;
   if (mangaId == null || manga.link == null) return false;
+  if (episodePageLoads.containsKey(mangaId)) return false;
   await restoreEpisodePage(mangaId);
   final state = episodePageCursors[mangaId];
   if (state == null || !state.hasNext) return false;
 
+  final token = cancelToken ?? IsolateCancelToken();
+  episodePageLoads[mangaId] = token;
   final MEpisodePage? next;
   try {
-    next = await getIsolateService.get<MEpisodePage?>(
+    next = await episodePageRequest(
       url: manga.link!,
       page: state.page + 1,
-      query: state.cursor,
+      cursor: state.cursor,
       source: source,
-      serviceType: 'getEpisodes',
       proxyServer: proxyServer,
+      cancelToken: token,
     );
+  } on IsolateCallCancelled {
+    return false;
   } catch (_) {
+    if (token.isCancelled) return false;
     await rememberEpisodePage(mangaId, (
       page: state.page,
       cursor: state.cursor,
@@ -120,7 +168,12 @@ Future<bool> loadNextEpisodePage({
       failed: true,
     ));
     rethrow;
+  } finally {
+    if (identical(episodePageLoads[mangaId], token)) {
+      episodePageLoads.remove(mangaId);
+    }
   }
+  if (token.isCancelled) return false;
   if (next == null) {
     await rememberEpisodePage(mangaId, (
       page: state.page,
@@ -163,7 +216,7 @@ Future<bool> loadNextEpisodePage({
     if (stored != null) {
       if (id.isNotEmpty && (stored.extensionId ?? '').isEmpty) {
         stored.extensionId = id;
-        await chapterRepository.putAllAsync([stored]);
+        await chapterRepository.putAll([stored]);
       }
       continue;
     }
@@ -191,7 +244,7 @@ Future<bool> loadNextEpisodePage({
     );
   }
   if (added.isNotEmpty) {
-    await chapterRepository.putAllAsync(added);
+    await chapterRepository.putAll(added);
     for (final chapter in added) {
       await chapter.manga.save();
     }
