@@ -23,6 +23,7 @@ import 'package:mangayomi/providers/l10n_providers.dart';
 import 'package:mangayomi/services/get_filter_list.dart';
 import 'package:mangayomi/services/get_latest_updates.dart';
 import 'package:mangayomi/services/get_popular.dart';
+import 'package:mangayomi/services/listing_filters.dart';
 import 'package:mangayomi/services/get_source_baseurl.dart';
 import 'package:mangayomi/services/missing_cover_fetcher.dart';
 import 'package:mangayomi/services/search.dart';
@@ -587,24 +588,48 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
                             _mangaList.clear();
                             if (mounted) {
                               setState(() {
-                                _selectedIndex = 2;
-                                _isFiltering = true;
+                                // Popular and Latest keep their own lists and
+                                // receive the filters. Search still uses search.
+                                if (_selectedIndex == 0 || _selectedIndex == 1) {
+                                  _isFiltering = false;
+                                } else {
+                                  _selectedIndex = 2;
+                                  _isFiltering = true;
+                                }
                                 _page = 1;
                                 _isLoading = false;
                               });
                             }
-
-                            _getManga = ref.refresh(
-                              searchProvider(
-                                source: source,
-                                query: _query,
-                                page: 1,
-                                filterList: filters,
-                              ),
-                            );
+                            if (source.id != null) {
+                              activeListingFilters[source.id!] = filters;
+                            }
+                            if (_selectedIndex == 0) {
+                              _getManga = ref.refresh(
+                                getPopularProvider(source: source, page: 1),
+                              );
+                            } else if (_selectedIndex == 1) {
+                              _getManga = ref.refresh(
+                                getLatestUpdatesProvider(
+                                  source: source,
+                                  page: 1,
+                                ),
+                              );
+                            } else {
+                              _getManga = ref.refresh(
+                                searchProvider(
+                                  source: source,
+                                  query: _query,
+                                  page: 1,
+                                  filterList: filters,
+                                ),
+                              );
+                            }
                           }
                         } else {
                           _mangaList.clear();
+                          if (source.id != null) {
+                            activeListingFilters.remove(source.id!);
+                          }
                           setState(() {
                             _selectedIndex = index;
                             _isFiltering = false;

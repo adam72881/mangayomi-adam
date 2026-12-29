@@ -8,6 +8,7 @@ import 'package:mangayomi/models/video.dart';
 import 'package:mangayomi/providers/storage_provider.dart';
 import 'package:mangayomi/repositories/settings_repository.dart';
 import 'package:mangayomi/services/http/m_client.dart';
+import 'package:mangayomi/services/torrent_status.dart';
 import 'package:mangayomi/utils/extensions/string_extensions.dart';
 import 'package:mangayomi/ffi/torrent_server_ffi.dart' as libmtorrentserver_ffi;
 import 'package:mangayomi/utils/platform_utils.dart';
@@ -278,6 +279,21 @@ class MTorrentServer {
       return (videoList, infohash);
     } catch (e) {
       rethrow;
+    }
+  }
+
+  /// Peers, downloaded bytes, and file names for one running torrent.
+  Future<TorrentStatus?> status(String infoHash) async {
+    try {
+      final response = await http.get(
+        Uri.parse('$_baseUrl/torrent/torrents?infohash=$infoHash'),
+      );
+      if (response.statusCode != 200) return null;
+      final decoded = jsonDecode(response.body);
+      if (decoded is! Map) return null;
+      return TorrentStatus.fromJson(Map<String, dynamic>.from(decoded));
+    } catch (_) {
+      return null;
     }
   }
 }

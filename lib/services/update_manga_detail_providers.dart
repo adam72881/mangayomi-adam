@@ -7,7 +7,11 @@ import 'package:mangayomi/repositories/manga_repository.dart';
 import 'package:mangayomi/repositories/update_repository.dart';
 import 'package:mangayomi/services/chapter_cache.dart';
 import 'package:mangayomi/services/downloaded_chapter.dart';
+import 'package:mangayomi/eval/model/m_episode_page.dart';
+import 'package:mangayomi/providers/browse_state_provider.dart';
 import 'package:mangayomi/services/get_detail.dart';
+import 'package:mangayomi/services/episode_pages.dart';
+import 'package:mangayomi/services/isolate_service.dart';
 import 'package:mangayomi/utils/extensions/string_extensions.dart';
 import 'package:mangayomi/utils/fetch_interval.dart';
 import 'package:mangayomi/utils/utils.dart';
@@ -50,6 +54,24 @@ Future<dynamic> updateMangaDetail(
     final getManga = await ref.read(
       getDetailProvider(url: manga.link!, source: source).future,
     );
+    // A source that paginates episodes returns the first page here. Later
+    // pages are appended by the detail screen. Sources without the hook keep
+    // the chapter list from getDetail.
+    final firstEpisodePage = await getIsolateService.get<MEpisodePage?>(
+      url: manga.link!,
+      page: 1,
+      source: source,
+      serviceType: 'getEpisodes',
+      proxyServer: ref.read(androidProxyServerStateProvider),
+    );
+    if (firstEpisodePage != null) {
+      getManga.chapters = firstEpisodePage.episodes;
+      episodePageCursors[mangaId] = (
+        page: 1,
+        cursor: firstEpisodePage.cursor,
+        hasNext: firstEpisodePage.hasNextPage,
+      );
+    }
 
     final genre =
         getManga.genre

@@ -7,6 +7,7 @@ import 'package:mangayomi/eval/http_response_extensions.dart';
 import 'package:mangayomi/eval/model/filter.dart';
 import 'package:mangayomi/eval/model/m_chapter.dart';
 import 'package:mangayomi/eval/model/m_manga.dart';
+import 'package:mangayomi/eval/model/m_episode_page.dart';
 import 'package:mangayomi/eval/model/m_pages.dart';
 import 'package:mangayomi/eval/model/source_preference.dart';
 import 'package:mangayomi/models/page.dart';
@@ -76,7 +77,10 @@ class MihonExtensionService implements ExtensionService {
   }
 
   @override
-  Future<MPages> getPopular(int page) async {
+  Future<MPages> getPopular(
+    int page, {
+    List<dynamic> filters = const [],
+  }) async {
     final name = source.itemType == ItemType.anime ? "Anime" : "Manga";
     final res = await _dalvik({
       "method": "getPopular$name",
@@ -110,7 +114,10 @@ class MihonExtensionService implements ExtensionService {
   }
 
   @override
-  Future<MPages> getLatestUpdates(int page) async {
+  Future<MPages> getLatestUpdates(
+    int page, {
+    List<dynamic> filters = const [],
+  }) async {
     final name = source.itemType == ItemType.anime ? "Anime" : "Manga";
     final res = await _dalvik({
       "method": "getLatest$name",
@@ -349,6 +356,13 @@ class MihonExtensionService implements ExtensionService {
   Future<String> cleanHtmlContent(String html) async {
     return html;
   }
+
+  @override
+  Future<MEpisodePage?> getEpisodes(String url, int page, String? cursor) async =>
+      null;
+
+  @override
+  String getWebViewUrl(String url) => url;
 
   @override
   FilterList getFilterList() {

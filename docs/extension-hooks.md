@@ -48,6 +48,34 @@ The source settings screen shows **Login** and **Logout** when
 `supportsLogin()` returns true. A source that does not declare this hook can
 still be opened in the web view, which is the previous login path.
 
+## Lists, episodes, and the web view
+
+These hooks are optional. A source that leaves them out keeps the previous
+calls.
+
+```javascript
+// filters is the same list search() already receives. A source that only
+// declares getPopular(page) still works: the extra argument is ignored.
+async getPopular(page, filters) { ... }
+async getLatestUpdates(page, filters) { ... }
+
+// Return one page. The app keeps episodes already loaded and skips a URL
+// it already stored, so library progress is left intact.
+async getEpisodes(url, page, cursor) {
+  return { episodes: [{ name: "Episode 1", url: "/e/1" }], hasNextPage: true, cursor: "2" };
+}
+
+// Page the in-app web view should open.
+getWebViewUrl(url) {
+  return url;
+}
+
+// Opens url and resolves when selector is in the page, or when time seconds pass.
+await waitForWebView(url, headers, "video", 20);
+```
+
+Tapping an author or a genre searches that text in the same source.
+
 ## Covers, video links, and errors
 
 No new hook is required for these:

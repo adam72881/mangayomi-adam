@@ -12,6 +12,7 @@ import 'package:mangayomi/eval/javascript/http.dart';
 import 'package:mangayomi/eval/javascript/preferences.dart';
 import 'package:mangayomi/eval/javascript/utils.dart';
 import 'package:mangayomi/eval/model/filter.dart';
+import 'package:mangayomi/eval/model/m_episode_page.dart';
 import 'package:mangayomi/eval/model/m_manga.dart';
 import 'package:mangayomi/eval/model/m_pages.dart';
 import 'package:mangayomi/eval/model/source_preference.dart';
@@ -53,11 +54,17 @@ class MProvider {
     getHeaders(url) {
         throw new Error("getHeaders not implemented");
     }
-    async getPopular(page) {
+    async getPopular(page, filters) {
         throw new Error("getPopular not implemented");
     }
-    async getLatestUpdates(page) {
+    async getLatestUpdates(page, filters) {
         throw new Error("getLatestUpdates not implemented");
+    }
+    async getEpisodes(url, page, cursor) {
+        throw new Error("getEpisodes not implemented");
+    }
+    getWebViewUrl(url) {
+        return url;
     }
     async search(query, page, filters) {
         throw new Error("search not implemented");
@@ -142,15 +149,58 @@ var extention = new DefaultExtension();
   }
 
   @override
-  Future<MPages> getPopular(int page) async {
-    return MPages.fromJson(await _extensionCallAsync('getPopular($page)'));
+  Future<MPages> getPopular(
+    int page, {
+    List<dynamic> filters = const [],
+  }) async {
+    return MPages.fromJson(
+      await _extensionCallAsync(
+        'getPopular($page,${jsonEncode(filterValuesListToJson(filters))})',
+      ),
+    );
   }
 
   @override
-  Future<MPages> getLatestUpdates(int page) async {
+  Future<MPages> getLatestUpdates(
+    int page, {
+    List<dynamic> filters = const [],
+  }) async {
     return MPages.fromJson(
-      await _extensionCallAsync('getLatestUpdates($page)'),
+      await _extensionCallAsync(
+        'getLatestUpdates($page,${jsonEncode(filterValuesListToJson(filters))})',
+      ),
     );
+  }
+
+  @override
+  Future<MEpisodePage?> getEpisodes(String url, int page, String? cursor) async {
+    _init();
+    // Sources that never overrode the base method must not pay for a call.
+    final custom = runtime.evaluate(
+      'extention.getEpisodes !== MProvider.prototype.getEpisodes',
+    );
+    if (custom.stringResult != 'true') return null;
+    try {
+      final raw = await _extensionCallAsync<dynamic>(
+        'getEpisodes(${jsonEncode(url)},$page,${jsonEncode(cursor)})',
+      );
+      if (raw is Map) {
+        return MEpisodePage.fromJson(Map<String, dynamic>.from(raw));
+      }
+    } catch (error) {
+      if (isNotImplementedError(error.toString())) return null;
+      rethrow;
+    }
+    return null;
+  }
+
+  @override
+  String getWebViewUrl(String url) {
+    try {
+      return _extensionCall<String>('getWebViewUrl(${jsonEncode(url)})', url);
+    } catch (_) {
+      return url;
+    }
   }
 
   @override

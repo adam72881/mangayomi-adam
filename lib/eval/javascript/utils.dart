@@ -66,6 +66,7 @@ class JsUtils {
               'headers': (args[1]! as Map).toMapStringString!,
               'scripts': (args[2]! as List).map((e) => e.toString()).toList(),
               "time": args.length > 3 ? args[3] ?? 30 : 30,
+              if (args.length > 4) "waitForSelector": args[4],
             }),
           )
           .then((res) {
@@ -167,6 +168,18 @@ async function evaluateJavascriptViaWebview(url, headers, scripts, time = 30) {
     return await sendMessage(
         "evaluateJavascriptViaWebview",
         JSON.stringify([url, headers, scripts, time])
+    );
+}
+async function waitForWebView(url, headers, selector, time = 30) {
+    return await sendMessage(
+        "evaluateJavascriptViaWebview",
+        JSON.stringify([
+            url,
+            headers || {},
+            ["window.flutter_inappwebview.callHandler('setResponse', document.documentElement.outerHTML)"],
+            time,
+            selector || ""
+        ])
     );
 }
 async function createHlsProxyUrl(url, headers = {}) {

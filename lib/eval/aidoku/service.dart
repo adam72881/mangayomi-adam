@@ -9,6 +9,7 @@ import 'package:mangayomi/eval/interface.dart';
 import 'package:mangayomi/eval/model/filter.dart' as m_filter;
 import 'package:mangayomi/eval/model/m_chapter.dart';
 import 'package:mangayomi/eval/model/m_manga.dart';
+import 'package:mangayomi/eval/model/m_episode_page.dart';
 import 'package:mangayomi/eval/model/m_pages.dart';
 import 'package:mangayomi/eval/model/source_preference.dart';
 import 'package:mangayomi/models/manga.dart';
@@ -267,7 +268,10 @@ class AidokuExtensionService implements ExtensionService {
   }
 
   @override
-  Future<MPages> getPopular(int page) async {
+  Future<MPages> getPopular(
+    int page, {
+    List<dynamic> filters = const [],
+  }) async {
     final s = await _ensureInitialized();
     final listings = await s.getListings();
     if (s.features.providesListings && listings.isNotEmpty) {
@@ -287,7 +291,10 @@ class AidokuExtensionService implements ExtensionService {
   }
 
   @override
-  Future<MPages> getLatestUpdates(int page) async {
+  Future<MPages> getLatestUpdates(
+    int page, {
+    List<dynamic> filters = const [],
+  }) async {
     final s = await _ensureInitialized();
     final listings = await s.getListings();
     if (s.features.providesListings && listings.isNotEmpty) {
@@ -427,6 +434,13 @@ class AidokuExtensionService implements ExtensionService {
   Future<String> cleanHtmlContent(String html) async {
     return html;
   }
+
+  @override
+  Future<MEpisodePage?> getEpisodes(String url, int page, String? cursor) async =>
+      null;
+
+  @override
+  String getWebViewUrl(String url) => url;
 
   @override
   m_filter.FilterList getFilterList() {

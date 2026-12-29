@@ -863,6 +863,7 @@ Future<void> _evaluateJavascriptViaWebview(HttpRequest request) async {
             .toList() ??
         [];
     final time = data['time'] as int? ?? 30;
+    final waitForSelector = data['waitForSelector'] as String?;
 
     int t = 0;
     bool timeOut = false;
@@ -886,6 +887,17 @@ Future<void> _evaluateJavascriptViaWebview(HttpRequest request) async {
           headers: headers,
         ),
         onLoadStop: (controller, url) async {
+          if (waitForSelector != null && waitForSelector.isNotEmpty) {
+            final deadline = DateTime.now().add(Duration(seconds: time));
+            while (DateTime.now().isBefore(deadline)) {
+              final found = await controller.platform.evaluateJavascript(
+                source:
+                    'document.querySelector(${jsonEncode(waitForSelector)}) != null',
+              );
+              if (found == true || found == 'true') break;
+              await Future.delayed(const Duration(milliseconds: 200));
+            }
+          }
           for (var script in scripts) {
             await controller.platform.evaluateJavascript(source: script);
           }

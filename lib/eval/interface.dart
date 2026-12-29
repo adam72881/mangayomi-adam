@@ -3,6 +3,7 @@ import 'package:mangayomi/models/source.dart';
 import 'package:mangayomi/models/video.dart';
 
 import 'model/filter.dart';
+import 'model/m_episode_page.dart';
 import 'model/m_manga.dart';
 import 'model/m_pages.dart';
 import 'model/source_preference.dart';
@@ -19,9 +20,22 @@ abstract class ExtensionService {
 
   Map<String, String> getHeaders();
 
-  Future<MPages> getPopular(int page);
+  Future<MPages> getPopular(int page, {List<dynamic> filters = const []});
 
-  Future<MPages> getLatestUpdates(int page);
+  Future<MPages> getLatestUpdates(
+    int page, {
+    List<dynamic> filters = const [],
+  });
+
+  /// Optional progressive episode list. Null means the source uses [getDetail].
+  Future<MEpisodePage?> getEpisodes(
+    String url,
+    int page,
+    String? cursor,
+  ) async => null;
+
+  /// Optional page the in-app web view should open for [url].
+  String getWebViewUrl(String url) => url;
 
   Future<MPages> search(String query, int page, List<dynamic> filters);
 

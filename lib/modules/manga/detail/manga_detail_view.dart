@@ -24,7 +24,10 @@ import 'package:mangayomi/modules/manga/detail/widgets/chapter_list_tile_widget.
 import 'package:mangayomi/modules/manga/download/providers/download_provider.dart';
 import 'package:mangayomi/repositories/chapter_repository.dart';
 import 'package:mangayomi/repositories/download_repository.dart';
+import 'package:mangayomi/providers/browse_state_provider.dart';
 import 'package:mangayomi/repositories/manga_repository.dart';
+import 'package:mangayomi/services/episode_pages.dart';
+import 'package:mangayomi/utils/utils.dart';
 import 'package:mangayomi/modules/widgets/bottom_select_bar.dart';
 import 'package:mangayomi/modules/widgets/error_state.dart';
 import 'package:mangayomi/providers/l10n_providers.dart';
@@ -241,10 +244,41 @@ class _MangaDetailViewState extends ConsumerState<MangaDetailView>
                           padding: const EdgeInsets.only(top: 0, bottom: 60),
                           sliver: SuperSliverList.builder(
                             listController: _listController,
-                            itemCount: chapters.length + 1,
+                            itemCount:
+                                chapters.length +
+                                1 +
+                                ((episodePageCursors[widget.manga!.id]?.hasNext ??
+                                        false)
+                                    ? 1
+                                    : 0),
                             itemBuilder: (context, index) {
                               final l10n = l10nLocalizations(context)!;
                               int finalIndex = index - 1;
+                              if (index == chapters.length + 1) {
+                                return Padding(
+                                  padding: const EdgeInsets.all(ShioriSpace.s12),
+                                  child: ShioriButton.secondary(
+                                    label: 'Carica altri episodi',
+                                    onPressed: () async {
+                                      final source = getSource(
+                                        widget.manga!.lang!,
+                                        widget.manga!.source!,
+                                        widget.manga!.sourceId,
+                                        installedOnly: true,
+                                      );
+                                      if (source == null) return;
+                                      await loadNextEpisodePage(
+                                        manga: widget.manga!,
+                                        source: source,
+                                        proxyServer: ref.read(
+                                          androidProxyServerStateProvider,
+                                        ),
+                                      );
+                                      if (mounted) setState(() {});
+                                    },
+                                  ),
+                                );
+                              }
                               if (index == 0) {
                                 return context.isTablet
                                     ? Column(

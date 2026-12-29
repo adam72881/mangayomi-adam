@@ -29,6 +29,7 @@ import 'package:mangayomi/utils/constant.dart';
 import 'package:mangayomi/utils/extensions/build_context_extensions.dart';
 import 'package:mangayomi/utils/extensions/string_extensions.dart';
 import 'package:mangayomi/utils/headers.dart';
+import 'package:mangayomi/services/isolate_service.dart';
 import 'package:mangayomi/utils/utils.dart';
 import 'package:shiori/shiori.dart';
 
@@ -442,6 +443,16 @@ class _MangaInfoHeaderState extends ConsumerState<MangaInfoHeader> {
                     'sourceId': source.id.toString(),
                     'title': manga.name!,
                   };
+                  try {
+                    final resolved = await getIsolateService.get<String>(
+                      url: url,
+                      source: source,
+                      serviceType: 'getWebViewUrl',
+                      proxyServer: '',
+                    );
+                    if (resolved.trim().isNotEmpty) data['url'] = resolved;
+                  } catch (_) {}
+                  if (!mounted) return;
                   context.push("/mangawebview", extra: data);
                 },
               ),

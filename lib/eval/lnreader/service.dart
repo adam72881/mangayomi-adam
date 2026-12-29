@@ -7,6 +7,7 @@ import 'package:mangayomi/eval/lnreader/m_plugin.dart';
 import 'package:mangayomi/eval/model/filter.dart';
 import 'package:mangayomi/eval/model/m_chapter.dart';
 import 'package:mangayomi/eval/model/m_manga.dart';
+import 'package:mangayomi/eval/model/m_episode_page.dart';
 import 'package:mangayomi/eval/model/m_pages.dart';
 import 'package:mangayomi/eval/model/source_preference.dart';
 import 'package:mangayomi/models/manga.dart';
@@ -229,7 +230,10 @@ const extension = exports.default;
   }
 
   @override
-  Future<MPages> getPopular(int page) async {
+  Future<MPages> getPopular(
+    int page, {
+    List<dynamic> filters = const [],
+  }) async {
     final items =
         ((await _extensionCallAsync(
               'popularNovels($page, {showLatestNovels: false, filters: extension.filters})',
@@ -249,7 +253,10 @@ const extension = exports.default;
   }
 
   @override
-  Future<MPages> getLatestUpdates(int page) async {
+  Future<MPages> getLatestUpdates(
+    int page, {
+    List<dynamic> filters = const [],
+  }) async {
     final items =
         ((await _extensionCallAsync(
               'popularNovels($page, {showLatestNovels: true, filters: extension.filters})',
@@ -381,6 +388,13 @@ const extension = exports.default;
   Future<String> cleanHtmlContent(String html) async {
     return html;
   }
+
+  @override
+  Future<MEpisodePage?> getEpisodes(String url, int page, String? cursor) async =>
+      null;
+
+  @override
+  String getWebViewUrl(String url) => url;
 
   @override
   FilterList getFilterList() {

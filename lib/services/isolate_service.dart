@@ -145,9 +145,23 @@ class GetIsolateService {
                       case 'getDetail':
                         return await service.getDetail(url!);
                       case 'getPopular':
-                        return await service.getPopular(page!);
+                        return await service.getPopular(
+                          page!,
+                          filters: filterList ?? const [],
+                        );
                       case 'getLatestUpdates':
-                        return await service.getLatestUpdates(page!);
+                        return await service.getLatestUpdates(
+                          page!,
+                          filters: filterList ?? const [],
+                        );
+                      case 'getEpisodes':
+                        return await service.getEpisodes(
+                          url!,
+                          page ?? 1,
+                          query,
+                        );
+                      case 'getWebViewUrl':
+                        return service.getWebViewUrl(url!);
                       case 'search':
                         return await service.search(query!, page!, filterList!);
                       case 'getVideoList':
@@ -260,9 +274,21 @@ class GetIsolateService {
             case 'getDetail':
               return (await service.getDetail(url!)) as T;
             case 'getPopular':
-              return (await service.getPopular(page!)) as T;
+              return (await service.getPopular(
+                    page!,
+                    filters: filterList ?? const [],
+                  ))
+                  as T;
             case 'getLatestUpdates':
-              return (await service.getLatestUpdates(page!)) as T;
+              return (await service.getLatestUpdates(
+                    page!,
+                    filters: filterList ?? const [],
+                  ))
+                  as T;
+            case 'getEpisodes':
+              return (await service.getEpisodes(url!, page ?? 1, query)) as T;
+            case 'getWebViewUrl':
+              return service.getWebViewUrl(url!) as T;
             case 'search':
               return (await service.search(query!, page!, filterList!)) as T;
             case 'getVideoList':
