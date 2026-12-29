@@ -57,7 +57,10 @@ jobs:
           GO_VERSION=1.25.5
           ARCH=$(uname -m)
           if [ "$ARCH" = "arm64" ]; then GOARCH=arm64; else GOARCH=amd64; fi
-          curl -fsSL -o /tmp/go.tgz "https://go.dev/dl/go${GO_VERSION}.darwin-${GOARCH}.tar.gz"
+          GO_ARCHIVE=".github/vendor/go${GO_VERSION}.darwin-${GOARCH}.tar.gz"
+          test -f "$GO_ARCHIVE"
+          (cd .github/vendor && shasum -a 256 -c SHA256SUMS)
+          cp "$GO_ARCHIVE" /tmp/go.tgz
           sudo rm -rf /usr/local/go
           sudo tar -C /usr/local -xzf /tmp/go.tgz
           echo "/usr/local/go/bin" >> "$GITHUB_PATH"
@@ -147,14 +150,15 @@ jobs:
             fi
           fi
           IPA=build/ios/iphoneos/Mangayomi-adam-unsigned.ipa
-          SIZE=$(stat -c%s "$IPA")
+          SIZE=$(stat -f%z "$IPA")
           TAG="v${VERSION}"
           ASSET="Mangayomi-${VERSION}.ipa"
-          gh release create "$TAG" "$IPA#$ASSET" \
+          cp "$IPA" "/tmp/${ASSET}"
+          gh release create "$TAG" "/tmp/${ASSET}" \
             --repo adam72881/mangayomi-adam-releases \
             --title "Mangayomi ${VERSION}" \
             --notes "Versione ${VERSION} (${BUILD})." \
-            || gh release upload "$TAG" "$IPA#$ASSET" --repo adam72881/mangayomi-adam-releases --clobber
+            || gh release upload "$TAG" "/tmp/${ASSET}" --repo adam72881/mangayomi-adam-releases --clobber
           DOWNLOAD="https://github.com/adam72881/mangayomi-adam-releases/releases/download/${TAG}/${ASSET}"
           DATE=$(date -u +%Y-%m-%d)
           cat > /tmp/apps.json <<EOF

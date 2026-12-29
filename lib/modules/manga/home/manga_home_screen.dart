@@ -35,6 +35,7 @@ import 'package:mangayomi/services/source_error_message.dart';
 import 'package:mangayomi/services/supports_latest.dart';
 import 'package:mangayomi/utils/extensions/build_context_extensions.dart';
 import 'package:mangayomi/modules/library/widgets/search_text_form_field.dart';
+import 'package:mangayomi/modules/manga/home/widget/home_sections_view.dart';
 import 'package:mangayomi/modules/manga/home/widget/manga_home_image_card.dart';
 import 'package:mangayomi/modules/manga/home/widget/mangas_card_selector.dart';
 import 'package:mangayomi/modules/manga/home/widget/saved_searches_sheet.dart';
@@ -572,6 +573,23 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
                           source.id ?? 0,
                           getFilterList(source: source),
                         );
+                        try {
+                          final fresh = await getIsolateService.get<List<dynamic>>(
+                            source: source,
+                            serviceType: 'getFilterListContext',
+                            filterList: filters,
+                            proxyServer: ref.read(
+                              androidProxyServerStateProvider,
+                            ),
+                          );
+                          if (fresh.isNotEmpty) {
+                            filters = restoreSourceFilters(
+                              source.id ?? 0,
+                              fresh,
+                            );
+                          }
+                        } catch (_) {}
+                        if (!mounted || !context.mounted) return;
                         if (index == 2) {
                           final result = await showShioriSheet<String>(
                             context,
@@ -670,38 +688,12 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
         children: [
           SourceCodeErrorBanner(source: source),
           if (_homeSections.isNotEmpty)
-            SizedBox(
-              height: 210,
-              child: ListView(
-                children: [
-                  for (final section in _homeSections) ...[
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-                      child: Text(section.title),
-                    ),
-                    SizedBox(
-                      height: 160,
-                      child: ListView.builder(
-                        scrollDirection: Axis.horizontal,
-                        itemCount: section.items.length,
-                        itemBuilder: (context, index) {
-                          final item = section.items[index];
-                          return SizedBox(
-                            width: section.layout == 'grid' ? 110 : 140,
-                            child: MangaHomeImageCard(
-                              manga: item,
-                              source: source,
-                              itemType: source.itemType,
-                              isComfortableGrid: true,
-                              libraryManga: _libraryIndex[item.name],
-                            ),
-                          );
-                        },
-                      ),
-                    ),
-                  ],
-                ],
-              ),
+            HomeSectionsView(
+              source: source,
+              sections: _homeSections,
+              filters: filters,
+              libraryIndex: _libraryIndex,
+              proxyServer: ref.read(androidProxyServerStateProvider),
             ),
           Expanded(
             child: _getManga!.isLoading

@@ -25,6 +25,8 @@ import 'package:mangayomi/modules/manga/download/download_page_widget.dart';
 import 'package:photo_view/photo_view.dart';
 import 'package:photo_view/photo_view_gallery.dart';
 import 'package:mangayomi/utils/platform_utils.dart';
+import 'package:mangayomi/services/isolate_service.dart';
+import 'package:mangayomi/utils/utils.dart';
 import 'package:shiori/shiori.dart';
 
 class ChapterListTileWidget extends ConsumerWidget {
@@ -103,11 +105,16 @@ class ChapterListTileWidget extends ConsumerWidget {
                         Row(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            if (chapter.thumbnailUrl != null)
+                            if ((chapter.thumbnailUrl ?? '').trim().isNotEmpty)
                               _thumbnailPreview(
                                 context,
                                 chapter.thumbnailUrl,
                                 ref,
+                              )
+                            else
+                              _MissingEpisodeThumbnail(
+                                chapter: chapter,
+                                manga: manga,
                               ),
                             if (chapter.isBookmarked!)
                               Padding(
@@ -149,9 +156,22 @@ class ChapterListTileWidget extends ConsumerWidget {
                             style: tokens.text.meta.copyWith(color: metaColor),
                           ),
                         if ((chapter.itemError ?? '').isNotEmpty)
-                          TextButton(
-                            onPressed: () => _handleInteraction(ref, context),
-                            child: const Text('Riprova'),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  _episodeErrorLabel(chapter.itemError!),
+                                  style: tokens.text.meta.copyWith(
+                                    color: metaColor,
+                                  ),
+                                ),
+                              ),
+                              TextButton(
+                                onPressed: () =>
+                                    _handleInteraction(ref, context),
+                                child: const Text('Riprova'),
+                              ),
+                            ],
                           ),
                         const SizedBox(height: 2),
                         DefaultTextStyle(
@@ -307,6 +327,20 @@ class ChapterListTileWidget extends ConsumerWidget {
     await context.push('/manga-reader/detail', extra: folder.id);
   }
 
+  String _episodeErrorLabel(String error) {
+    return switch (error) {
+      'deleted' => 'Episodio eliminato',
+      'unavailable' => 'Episodio non disponibile',
+      'unreachable' => 'Episodio non raggiungibile',
+      'session' => 'Sessione scaduta',
+      'unauthorized' => 'Accesso non autorizzato',
+      'rateLimited' => 'Troppe richieste',
+      'notLoaded' => 'Episodio non caricato',
+      'unsupported' => 'Episodio non supportato',
+      _ => error,
+    };
+  }
+
   String _metadataLine(Chapter chapter) {
     return [
       if ((chapter.duration ?? '').isNotEmpty) chapter.duration,
@@ -431,6 +465,68 @@ class ChapterListTileWidget extends ConsumerWidget {
           ),
         );
       },
+    );
+  }
+}
+
+/// Asks the extension for a thumbnail only when the row has none.
+/// The folder page itself does not wait for this.
+class _MissingEpisodeThumbnail extends StatefulWidget {
+  const _MissingEpisodeThumbnail({required this.chapter, required this.manga});
+
+  final Chapter chapter;
+  final Manga manga;
+
+  @override
+  State<_MissingEpisodeThumbnail> createState() =>
+      _MissingEpisodeThumbnailState();
+}
+
+class _MissingEpisodeThumbnailState extends State<_MissingEpisodeThumbnail> {
+  String? _url;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final manga = widget.manga;
+    if (manga.lang == null || manga.source == null) return;
+    final source = getSource(
+      manga.lang!,
+      manga.source!,
+      manga.sourceId,
+      installedOnly: true,
+    );
+    if (source == null) return;
+    try {
+      final url = await getIsolateService.get<String?>(
+        source: source,
+        serviceType: 'getThumbnail',
+        url: widget.chapter.url,
+      );
+      if (!mounted || url == null || url.trim().isEmpty) return;
+      setState(() => _url = url.trim());
+    } catch (_) {}
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final url = _url;
+    if (url == null) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsetsDirectional.only(end: ShioriSpace.s8),
+      child: SizedBox(
+        width: 48,
+        height: 65,
+        child: Image.network(
+          url,
+          fit: BoxFit.cover,
+          errorBuilder: (_, _, _) => const SizedBox.shrink(),
+        ),
+      ),
     );
   }
 }

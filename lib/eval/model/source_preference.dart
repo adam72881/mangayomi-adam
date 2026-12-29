@@ -14,6 +14,11 @@ class SourcePreference {
   ListPreference? listPreference;
   MultiSelectListPreference? multiSelectListPreference;
   EditTextPreference? editTextPreference;
+  ButtonPreference? buttonPreference;
+
+  /// Preference key this row depends on. Hidden until that value matches [showWhen].
+  String? dependsOn;
+  String? showWhen;
 
   SourcePreference({
     this.id = Isar.autoIncrement,
@@ -24,6 +29,9 @@ class SourcePreference {
     this.listPreference,
     this.multiSelectListPreference,
     this.editTextPreference,
+    this.buttonPreference,
+    this.dependsOn,
+    this.showWhen,
   });
 
   Map<String, dynamic> toJson() => {
@@ -39,6 +47,9 @@ class SourcePreference {
       'multiSelectListPreference': multiSelectListPreference!.toJson(),
     if (editTextPreference != null)
       'editTextPreference': editTextPreference!.toJson(),
+    if (buttonPreference != null) 'buttonPreference': buttonPreference!.toJson(),
+    if (dependsOn != null) 'dependsOn': dependsOn,
+    if (showWhen != null) 'showWhen': showWhen,
   };
 
   factory SourcePreference.fromJson(Map<String, dynamic> json) {
@@ -63,6 +74,34 @@ class SourcePreference {
       editTextPreference: json['editTextPreference'] != null
           ? EditTextPreference.fromJson(json['editTextPreference'])
           : null,
+      buttonPreference: json['buttonPreference'] != null
+          ? ButtonPreference.fromJson(json['buttonPreference'])
+          : null,
+      dependsOn: json['dependsOn']?.toString(),
+      showWhen: json['showWhen']?.toString(),
+    );
+  }
+}
+
+@embedded
+class ButtonPreference {
+  String? title;
+  String? summary;
+  String? buttonText;
+
+  ButtonPreference({this.title, this.summary, this.buttonText});
+
+  Map<String, dynamic> toJson() => {
+    'title': title,
+    'summary': summary,
+    'buttonText': buttonText,
+  };
+
+  factory ButtonPreference.fromJson(Map<String, dynamic> json) {
+    return ButtonPreference(
+      title: json['title']?.toString(),
+      summary: json['summary']?.toString(),
+      buttonText: json['buttonText']?.toString(),
     );
   }
 }

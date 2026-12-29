@@ -178,6 +178,20 @@ class GetIsolateService {
                           return await service.generatedCover(url!);
                         }
                         return null;
+                      case 'getThumbnail':
+                        if (service is JsExtensionService) {
+                          return await service.generatedThumbnail(url!);
+                        }
+                        return null;
+                      case 'getFilterListContext':
+                        if (service is JsExtensionService) {
+                          return (await service.getFilterListAsync(
+                            context: {
+                              'filters': filterList ?? const [],
+                            },
+                          )).filters;
+                        }
+                        return service.getFilterList().filters;
                       case 'getImageHeaders':
                         return service.getImageHeaders(url ?? '');
                       case 'onPreferenceChanged':
@@ -331,6 +345,19 @@ class GetIsolateService {
                 return (await service.generatedCover(url!)) as T;
               }
               return null as T;
+            case 'getThumbnail':
+              if (service is JsExtensionService) {
+                return (await service.generatedThumbnail(url!)) as T;
+              }
+              return null as T;
+            case 'getFilterListContext':
+              if (service is JsExtensionService) {
+                return (await service.getFilterListAsync(
+                      context: {'filters': filterList ?? const []},
+                    )).filters
+                    as T;
+              }
+              return service.getFilterList().filters as T;
             case 'getImageHeaders':
               return service.getImageHeaders(url ?? '') as T;
             case 'onPreferenceChanged':

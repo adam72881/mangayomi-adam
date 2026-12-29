@@ -17,38 +17,55 @@ const SourcePreferenceSchema = CollectionSchema(
   name: r'SourcePreferences',
   id: 4736855879043243045,
   properties: {
-    r'checkBoxPreference': PropertySchema(
+    r'buttonPreference': PropertySchema(
       id: 0,
+      name: r'buttonPreference',
+      type: IsarType.object,
+
+      target: r'ButtonPreference',
+    ),
+    r'checkBoxPreference': PropertySchema(
+      id: 1,
       name: r'checkBoxPreference',
       type: IsarType.object,
 
       target: r'CheckBoxPreference',
     ),
+    r'dependsOn': PropertySchema(
+      id: 2,
+      name: r'dependsOn',
+      type: IsarType.string,
+    ),
     r'editTextPreference': PropertySchema(
-      id: 1,
+      id: 3,
       name: r'editTextPreference',
       type: IsarType.object,
 
       target: r'EditTextPreference',
     ),
-    r'key': PropertySchema(id: 2, name: r'key', type: IsarType.string),
+    r'key': PropertySchema(id: 4, name: r'key', type: IsarType.string),
     r'listPreference': PropertySchema(
-      id: 3,
+      id: 5,
       name: r'listPreference',
       type: IsarType.object,
 
       target: r'ListPreference',
     ),
     r'multiSelectListPreference': PropertySchema(
-      id: 4,
+      id: 6,
       name: r'multiSelectListPreference',
       type: IsarType.object,
 
       target: r'MultiSelectListPreference',
     ),
-    r'sourceId': PropertySchema(id: 5, name: r'sourceId', type: IsarType.long),
+    r'showWhen': PropertySchema(
+      id: 7,
+      name: r'showWhen',
+      type: IsarType.string,
+    ),
+    r'sourceId': PropertySchema(id: 8, name: r'sourceId', type: IsarType.long),
     r'switchPreferenceCompat': PropertySchema(
-      id: 6,
+      id: 9,
       name: r'switchPreferenceCompat',
       type: IsarType.object,
 
@@ -69,6 +86,7 @@ const SourcePreferenceSchema = CollectionSchema(
     r'ListPreference': ListPreferenceSchema,
     r'MultiSelectListPreference': MultiSelectListPreferenceSchema,
     r'EditTextPreference': EditTextPreferenceSchema,
+    r'ButtonPreference': ButtonPreferenceSchema,
   },
 
   getId: _sourcePreferenceGetId,
@@ -84,6 +102,18 @@ int _sourcePreferenceEstimateSize(
 ) {
   var bytesCount = offsets.last;
   {
+    final value = object.buttonPreference;
+    if (value != null) {
+      bytesCount +=
+          3 +
+          ButtonPreferenceSchema.estimateSize(
+            value,
+            allOffsets[ButtonPreference]!,
+            allOffsets,
+          );
+    }
+  }
+  {
     final value = object.checkBoxPreference;
     if (value != null) {
       bytesCount +=
@@ -93,6 +123,12 @@ int _sourcePreferenceEstimateSize(
             allOffsets[CheckBoxPreference]!,
             allOffsets,
           );
+    }
+  }
+  {
+    final value = object.dependsOn;
+    if (value != null) {
+      bytesCount += 3 + value.length * 3;
     }
   }
   {
@@ -138,6 +174,12 @@ int _sourcePreferenceEstimateSize(
     }
   }
   {
+    final value = object.showWhen;
+    if (value != null) {
+      bytesCount += 3 + value.length * 3;
+    }
+  }
+  {
     final value = object.switchPreferenceCompat;
     if (value != null) {
       bytesCount +=
@@ -158,34 +200,42 @@ void _sourcePreferenceSerialize(
   List<int> offsets,
   Map<Type, List<int>> allOffsets,
 ) {
-  writer.writeObject<CheckBoxPreference>(
+  writer.writeObject<ButtonPreference>(
     offsets[0],
+    allOffsets,
+    ButtonPreferenceSchema.serialize,
+    object.buttonPreference,
+  );
+  writer.writeObject<CheckBoxPreference>(
+    offsets[1],
     allOffsets,
     CheckBoxPreferenceSchema.serialize,
     object.checkBoxPreference,
   );
+  writer.writeString(offsets[2], object.dependsOn);
   writer.writeObject<EditTextPreference>(
-    offsets[1],
+    offsets[3],
     allOffsets,
     EditTextPreferenceSchema.serialize,
     object.editTextPreference,
   );
-  writer.writeString(offsets[2], object.key);
+  writer.writeString(offsets[4], object.key);
   writer.writeObject<ListPreference>(
-    offsets[3],
+    offsets[5],
     allOffsets,
     ListPreferenceSchema.serialize,
     object.listPreference,
   );
   writer.writeObject<MultiSelectListPreference>(
-    offsets[4],
+    offsets[6],
     allOffsets,
     MultiSelectListPreferenceSchema.serialize,
     object.multiSelectListPreference,
   );
-  writer.writeLong(offsets[5], object.sourceId);
+  writer.writeString(offsets[7], object.showWhen);
+  writer.writeLong(offsets[8], object.sourceId);
   writer.writeObject<SwitchPreferenceCompat>(
-    offsets[6],
+    offsets[9],
     allOffsets,
     SwitchPreferenceCompatSchema.serialize,
     object.switchPreferenceCompat,
@@ -199,32 +249,39 @@ SourcePreference _sourcePreferenceDeserialize(
   Map<Type, List<int>> allOffsets,
 ) {
   final object = SourcePreference(
-    checkBoxPreference: reader.readObjectOrNull<CheckBoxPreference>(
+    buttonPreference: reader.readObjectOrNull<ButtonPreference>(
       offsets[0],
+      ButtonPreferenceSchema.deserialize,
+      allOffsets,
+    ),
+    checkBoxPreference: reader.readObjectOrNull<CheckBoxPreference>(
+      offsets[1],
       CheckBoxPreferenceSchema.deserialize,
       allOffsets,
     ),
+    dependsOn: reader.readStringOrNull(offsets[2]),
     editTextPreference: reader.readObjectOrNull<EditTextPreference>(
-      offsets[1],
+      offsets[3],
       EditTextPreferenceSchema.deserialize,
       allOffsets,
     ),
     id: id,
-    key: reader.readStringOrNull(offsets[2]),
+    key: reader.readStringOrNull(offsets[4]),
     listPreference: reader.readObjectOrNull<ListPreference>(
-      offsets[3],
+      offsets[5],
       ListPreferenceSchema.deserialize,
       allOffsets,
     ),
     multiSelectListPreference: reader
         .readObjectOrNull<MultiSelectListPreference>(
-          offsets[4],
+          offsets[6],
           MultiSelectListPreferenceSchema.deserialize,
           allOffsets,
         ),
-    sourceId: reader.readLongOrNull(offsets[5]),
+    showWhen: reader.readStringOrNull(offsets[7]),
+    sourceId: reader.readLongOrNull(offsets[8]),
     switchPreferenceCompat: reader.readObjectOrNull<SwitchPreferenceCompat>(
-      offsets[6],
+      offsets[9],
       SwitchPreferenceCompatSchema.deserialize,
       allOffsets,
     ),
@@ -240,34 +297,44 @@ P _sourcePreferenceDeserializeProp<P>(
 ) {
   switch (propertyId) {
     case 0:
+      return (reader.readObjectOrNull<ButtonPreference>(
+        offset,
+        ButtonPreferenceSchema.deserialize,
+        allOffsets,
+      )) as P;
+    case 1:
       return (reader.readObjectOrNull<CheckBoxPreference>(
         offset,
         CheckBoxPreferenceSchema.deserialize,
         allOffsets,
       )) as P;
-    case 1:
+    case 2:
+      return (reader.readStringOrNull(offset)) as P;
+    case 3:
       return (reader.readObjectOrNull<EditTextPreference>(
         offset,
         EditTextPreferenceSchema.deserialize,
         allOffsets,
       )) as P;
-    case 2:
+    case 4:
       return (reader.readStringOrNull(offset)) as P;
-    case 3:
+    case 5:
       return (reader.readObjectOrNull<ListPreference>(
         offset,
         ListPreferenceSchema.deserialize,
         allOffsets,
       )) as P;
-    case 4:
+    case 6:
       return (reader.readObjectOrNull<MultiSelectListPreference>(
         offset,
         MultiSelectListPreferenceSchema.deserialize,
         allOffsets,
       )) as P;
-    case 5:
+    case 7:
+      return (reader.readStringOrNull(offset)) as P;
+    case 8:
       return (reader.readLongOrNull(offset)) as P;
-    case 6:
+    case 9:
       return (reader.readObjectOrNull<SwitchPreferenceCompat>(
         offset,
         SwitchPreferenceCompatSchema.deserialize,
@@ -376,6 +443,24 @@ extension SourcePreferenceQueryWhere
 extension SourcePreferenceQueryFilter
     on QueryBuilder<SourcePreference, SourcePreference, QFilterCondition> {
   QueryBuilder<SourcePreference, SourcePreference, QAfterFilterCondition>
+  buttonPreferenceIsNull() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        const FilterCondition.isNull(property: r'buttonPreference'),
+      );
+    });
+  }
+
+  QueryBuilder<SourcePreference, SourcePreference, QAfterFilterCondition>
+  buttonPreferenceIsNotNull() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        const FilterCondition.isNotNull(property: r'buttonPreference'),
+      );
+    });
+  }
+
+  QueryBuilder<SourcePreference, SourcePreference, QAfterFilterCondition>
   checkBoxPreferenceIsNull() {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
@@ -389,6 +474,165 @@ extension SourcePreferenceQueryFilter
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
         const FilterCondition.isNotNull(property: r'checkBoxPreference'),
+      );
+    });
+  }
+
+  QueryBuilder<SourcePreference, SourcePreference, QAfterFilterCondition>
+  dependsOnIsNull() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        const FilterCondition.isNull(property: r'dependsOn'),
+      );
+    });
+  }
+
+  QueryBuilder<SourcePreference, SourcePreference, QAfterFilterCondition>
+  dependsOnIsNotNull() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        const FilterCondition.isNotNull(property: r'dependsOn'),
+      );
+    });
+  }
+
+  QueryBuilder<SourcePreference, SourcePreference, QAfterFilterCondition>
+  dependsOnEqualTo(String? value, {bool caseSensitive = true}) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        FilterCondition.equalTo(
+          property: r'dependsOn',
+          value: value,
+          caseSensitive: caseSensitive,
+        ),
+      );
+    });
+  }
+
+  QueryBuilder<SourcePreference, SourcePreference, QAfterFilterCondition>
+  dependsOnGreaterThan(
+    String? value, {
+    bool include = false,
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        FilterCondition.greaterThan(
+          include: include,
+          property: r'dependsOn',
+          value: value,
+          caseSensitive: caseSensitive,
+        ),
+      );
+    });
+  }
+
+  QueryBuilder<SourcePreference, SourcePreference, QAfterFilterCondition>
+  dependsOnLessThan(
+    String? value, {
+    bool include = false,
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        FilterCondition.lessThan(
+          include: include,
+          property: r'dependsOn',
+          value: value,
+          caseSensitive: caseSensitive,
+        ),
+      );
+    });
+  }
+
+  QueryBuilder<SourcePreference, SourcePreference, QAfterFilterCondition>
+  dependsOnBetween(
+    String? lower,
+    String? upper, {
+    bool includeLower = true,
+    bool includeUpper = true,
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        FilterCondition.between(
+          property: r'dependsOn',
+          lower: lower,
+          includeLower: includeLower,
+          upper: upper,
+          includeUpper: includeUpper,
+          caseSensitive: caseSensitive,
+        ),
+      );
+    });
+  }
+
+  QueryBuilder<SourcePreference, SourcePreference, QAfterFilterCondition>
+  dependsOnStartsWith(String value, {bool caseSensitive = true}) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        FilterCondition.startsWith(
+          property: r'dependsOn',
+          value: value,
+          caseSensitive: caseSensitive,
+        ),
+      );
+    });
+  }
+
+  QueryBuilder<SourcePreference, SourcePreference, QAfterFilterCondition>
+  dependsOnEndsWith(String value, {bool caseSensitive = true}) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        FilterCondition.endsWith(
+          property: r'dependsOn',
+          value: value,
+          caseSensitive: caseSensitive,
+        ),
+      );
+    });
+  }
+
+  QueryBuilder<SourcePreference, SourcePreference, QAfterFilterCondition>
+  dependsOnContains(String value, {bool caseSensitive = true}) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        FilterCondition.contains(
+          property: r'dependsOn',
+          value: value,
+          caseSensitive: caseSensitive,
+        ),
+      );
+    });
+  }
+
+  QueryBuilder<SourcePreference, SourcePreference, QAfterFilterCondition>
+  dependsOnMatches(String pattern, {bool caseSensitive = true}) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        FilterCondition.matches(
+          property: r'dependsOn',
+          wildcard: pattern,
+          caseSensitive: caseSensitive,
+        ),
+      );
+    });
+  }
+
+  QueryBuilder<SourcePreference, SourcePreference, QAfterFilterCondition>
+  dependsOnIsEmpty() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        FilterCondition.equalTo(property: r'dependsOn', value: ''),
+      );
+    });
+  }
+
+  QueryBuilder<SourcePreference, SourcePreference, QAfterFilterCondition>
+  dependsOnIsNotEmpty() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        FilterCondition.greaterThan(property: r'dependsOn', value: ''),
       );
     });
   }
@@ -680,6 +924,165 @@ extension SourcePreferenceQueryFilter
   }
 
   QueryBuilder<SourcePreference, SourcePreference, QAfterFilterCondition>
+  showWhenIsNull() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        const FilterCondition.isNull(property: r'showWhen'),
+      );
+    });
+  }
+
+  QueryBuilder<SourcePreference, SourcePreference, QAfterFilterCondition>
+  showWhenIsNotNull() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        const FilterCondition.isNotNull(property: r'showWhen'),
+      );
+    });
+  }
+
+  QueryBuilder<SourcePreference, SourcePreference, QAfterFilterCondition>
+  showWhenEqualTo(String? value, {bool caseSensitive = true}) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        FilterCondition.equalTo(
+          property: r'showWhen',
+          value: value,
+          caseSensitive: caseSensitive,
+        ),
+      );
+    });
+  }
+
+  QueryBuilder<SourcePreference, SourcePreference, QAfterFilterCondition>
+  showWhenGreaterThan(
+    String? value, {
+    bool include = false,
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        FilterCondition.greaterThan(
+          include: include,
+          property: r'showWhen',
+          value: value,
+          caseSensitive: caseSensitive,
+        ),
+      );
+    });
+  }
+
+  QueryBuilder<SourcePreference, SourcePreference, QAfterFilterCondition>
+  showWhenLessThan(
+    String? value, {
+    bool include = false,
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        FilterCondition.lessThan(
+          include: include,
+          property: r'showWhen',
+          value: value,
+          caseSensitive: caseSensitive,
+        ),
+      );
+    });
+  }
+
+  QueryBuilder<SourcePreference, SourcePreference, QAfterFilterCondition>
+  showWhenBetween(
+    String? lower,
+    String? upper, {
+    bool includeLower = true,
+    bool includeUpper = true,
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        FilterCondition.between(
+          property: r'showWhen',
+          lower: lower,
+          includeLower: includeLower,
+          upper: upper,
+          includeUpper: includeUpper,
+          caseSensitive: caseSensitive,
+        ),
+      );
+    });
+  }
+
+  QueryBuilder<SourcePreference, SourcePreference, QAfterFilterCondition>
+  showWhenStartsWith(String value, {bool caseSensitive = true}) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        FilterCondition.startsWith(
+          property: r'showWhen',
+          value: value,
+          caseSensitive: caseSensitive,
+        ),
+      );
+    });
+  }
+
+  QueryBuilder<SourcePreference, SourcePreference, QAfterFilterCondition>
+  showWhenEndsWith(String value, {bool caseSensitive = true}) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        FilterCondition.endsWith(
+          property: r'showWhen',
+          value: value,
+          caseSensitive: caseSensitive,
+        ),
+      );
+    });
+  }
+
+  QueryBuilder<SourcePreference, SourcePreference, QAfterFilterCondition>
+  showWhenContains(String value, {bool caseSensitive = true}) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        FilterCondition.contains(
+          property: r'showWhen',
+          value: value,
+          caseSensitive: caseSensitive,
+        ),
+      );
+    });
+  }
+
+  QueryBuilder<SourcePreference, SourcePreference, QAfterFilterCondition>
+  showWhenMatches(String pattern, {bool caseSensitive = true}) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        FilterCondition.matches(
+          property: r'showWhen',
+          wildcard: pattern,
+          caseSensitive: caseSensitive,
+        ),
+      );
+    });
+  }
+
+  QueryBuilder<SourcePreference, SourcePreference, QAfterFilterCondition>
+  showWhenIsEmpty() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        FilterCondition.equalTo(property: r'showWhen', value: ''),
+      );
+    });
+  }
+
+  QueryBuilder<SourcePreference, SourcePreference, QAfterFilterCondition>
+  showWhenIsNotEmpty() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        FilterCondition.greaterThan(property: r'showWhen', value: ''),
+      );
+    });
+  }
+
+  QueryBuilder<SourcePreference, SourcePreference, QAfterFilterCondition>
   sourceIdIsNull() {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
@@ -774,6 +1177,13 @@ extension SourcePreferenceQueryFilter
 extension SourcePreferenceQueryObject
     on QueryBuilder<SourcePreference, SourcePreference, QFilterCondition> {
   QueryBuilder<SourcePreference, SourcePreference, QAfterFilterCondition>
+  buttonPreference(FilterQuery<ButtonPreference> q) {
+    return QueryBuilder.apply(this, (query) {
+      return query.object(q, r'buttonPreference');
+    });
+  }
+
+  QueryBuilder<SourcePreference, SourcePreference, QAfterFilterCondition>
   checkBoxPreference(FilterQuery<CheckBoxPreference> q) {
     return QueryBuilder.apply(this, (query) {
       return query.object(q, r'checkBoxPreference');
@@ -814,6 +1224,20 @@ extension SourcePreferenceQueryLinks
 
 extension SourcePreferenceQuerySortBy
     on QueryBuilder<SourcePreference, SourcePreference, QSortBy> {
+  QueryBuilder<SourcePreference, SourcePreference, QAfterSortBy>
+  sortByDependsOn() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'dependsOn', Sort.asc);
+    });
+  }
+
+  QueryBuilder<SourcePreference, SourcePreference, QAfterSortBy>
+  sortByDependsOnDesc() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'dependsOn', Sort.desc);
+    });
+  }
+
   QueryBuilder<SourcePreference, SourcePreference, QAfterSortBy> sortByKey() {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(r'key', Sort.asc);
@@ -824,6 +1248,20 @@ extension SourcePreferenceQuerySortBy
   sortByKeyDesc() {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(r'key', Sort.desc);
+    });
+  }
+
+  QueryBuilder<SourcePreference, SourcePreference, QAfterSortBy>
+  sortByShowWhen() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'showWhen', Sort.asc);
+    });
+  }
+
+  QueryBuilder<SourcePreference, SourcePreference, QAfterSortBy>
+  sortByShowWhenDesc() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'showWhen', Sort.desc);
     });
   }
 
@@ -844,6 +1282,20 @@ extension SourcePreferenceQuerySortBy
 
 extension SourcePreferenceQuerySortThenBy
     on QueryBuilder<SourcePreference, SourcePreference, QSortThenBy> {
+  QueryBuilder<SourcePreference, SourcePreference, QAfterSortBy>
+  thenByDependsOn() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'dependsOn', Sort.asc);
+    });
+  }
+
+  QueryBuilder<SourcePreference, SourcePreference, QAfterSortBy>
+  thenByDependsOnDesc() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'dependsOn', Sort.desc);
+    });
+  }
+
   QueryBuilder<SourcePreference, SourcePreference, QAfterSortBy> thenById() {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(r'id', Sort.asc);
@@ -871,6 +1323,20 @@ extension SourcePreferenceQuerySortThenBy
   }
 
   QueryBuilder<SourcePreference, SourcePreference, QAfterSortBy>
+  thenByShowWhen() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'showWhen', Sort.asc);
+    });
+  }
+
+  QueryBuilder<SourcePreference, SourcePreference, QAfterSortBy>
+  thenByShowWhenDesc() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'showWhen', Sort.desc);
+    });
+  }
+
+  QueryBuilder<SourcePreference, SourcePreference, QAfterSortBy>
   thenBySourceId() {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(r'sourceId', Sort.asc);
@@ -887,11 +1353,25 @@ extension SourcePreferenceQuerySortThenBy
 
 extension SourcePreferenceQueryWhereDistinct
     on QueryBuilder<SourcePreference, SourcePreference, QDistinct> {
+  QueryBuilder<SourcePreference, SourcePreference, QDistinct>
+  distinctByDependsOn({bool caseSensitive = true}) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addDistinctBy(r'dependsOn', caseSensitive: caseSensitive);
+    });
+  }
+
   QueryBuilder<SourcePreference, SourcePreference, QDistinct> distinctByKey({
     bool caseSensitive = true,
   }) {
     return QueryBuilder.apply(this, (query) {
       return query.addDistinctBy(r'key', caseSensitive: caseSensitive);
+    });
+  }
+
+  QueryBuilder<SourcePreference, SourcePreference, QDistinct>
+  distinctByShowWhen({bool caseSensitive = true}) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addDistinctBy(r'showWhen', caseSensitive: caseSensitive);
     });
   }
 
@@ -911,10 +1391,24 @@ extension SourcePreferenceQueryProperty
     });
   }
 
+  QueryBuilder<SourcePreference, ButtonPreference?, QQueryOperations>
+  buttonPreferenceProperty() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addPropertyName(r'buttonPreference');
+    });
+  }
+
   QueryBuilder<SourcePreference, CheckBoxPreference?, QQueryOperations>
   checkBoxPreferenceProperty() {
     return QueryBuilder.apply(this, (query) {
       return query.addPropertyName(r'checkBoxPreference');
+    });
+  }
+
+  QueryBuilder<SourcePreference, String?, QQueryOperations>
+  dependsOnProperty() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addPropertyName(r'dependsOn');
     });
   }
 
@@ -942,6 +1436,12 @@ extension SourcePreferenceQueryProperty
   multiSelectListPreferenceProperty() {
     return QueryBuilder.apply(this, (query) {
       return query.addPropertyName(r'multiSelectListPreference');
+    });
+  }
+
+  QueryBuilder<SourcePreference, String?, QQueryOperations> showWhenProperty() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addPropertyName(r'showWhen');
     });
   }
 
@@ -2044,6 +2544,581 @@ extension SourcePreferenceStringValueQueryProperty
 // **************************************************************************
 // IsarEmbeddedGenerator
 // **************************************************************************
+
+// coverage:ignore-file
+// ignore_for_file: duplicate_ignore, non_constant_identifier_names, constant_identifier_names, invalid_use_of_protected_member, unnecessary_cast, prefer_const_constructors, lines_longer_than_80_chars, require_trailing_commas, inference_failure_on_function_invocation, unnecessary_parenthesis, unnecessary_raw_strings, unnecessary_null_checks, join_return_with_assignment, prefer_final_locals, avoid_js_rounded_ints, avoid_positional_boolean_parameters, always_specify_types, experimental_member_use
+
+const ButtonPreferenceSchema = Schema(
+  name: r'ButtonPreference',
+  id: -8343306477265205032,
+  properties: {
+    r'buttonText': PropertySchema(
+      id: 0,
+      name: r'buttonText',
+      type: IsarType.string,
+    ),
+    r'summary': PropertySchema(id: 1, name: r'summary', type: IsarType.string),
+    r'title': PropertySchema(id: 2, name: r'title', type: IsarType.string),
+  },
+
+  estimateSize: _buttonPreferenceEstimateSize,
+  serialize: _buttonPreferenceSerialize,
+  deserialize: _buttonPreferenceDeserialize,
+  deserializeProp: _buttonPreferenceDeserializeProp,
+);
+
+int _buttonPreferenceEstimateSize(
+  ButtonPreference object,
+  List<int> offsets,
+  Map<Type, List<int>> allOffsets,
+) {
+  var bytesCount = offsets.last;
+  {
+    final value = object.buttonText;
+    if (value != null) {
+      bytesCount += 3 + value.length * 3;
+    }
+  }
+  {
+    final value = object.summary;
+    if (value != null) {
+      bytesCount += 3 + value.length * 3;
+    }
+  }
+  {
+    final value = object.title;
+    if (value != null) {
+      bytesCount += 3 + value.length * 3;
+    }
+  }
+  return bytesCount;
+}
+
+void _buttonPreferenceSerialize(
+  ButtonPreference object,
+  IsarWriter writer,
+  List<int> offsets,
+  Map<Type, List<int>> allOffsets,
+) {
+  writer.writeString(offsets[0], object.buttonText);
+  writer.writeString(offsets[1], object.summary);
+  writer.writeString(offsets[2], object.title);
+}
+
+ButtonPreference _buttonPreferenceDeserialize(
+  Id id,
+  IsarReader reader,
+  List<int> offsets,
+  Map<Type, List<int>> allOffsets,
+) {
+  final object = ButtonPreference(
+    buttonText: reader.readStringOrNull(offsets[0]),
+    summary: reader.readStringOrNull(offsets[1]),
+    title: reader.readStringOrNull(offsets[2]),
+  );
+  return object;
+}
+
+P _buttonPreferenceDeserializeProp<P>(
+  IsarReader reader,
+  int propertyId,
+  int offset,
+  Map<Type, List<int>> allOffsets,
+) {
+  switch (propertyId) {
+    case 0:
+      return (reader.readStringOrNull(offset)) as P;
+    case 1:
+      return (reader.readStringOrNull(offset)) as P;
+    case 2:
+      return (reader.readStringOrNull(offset)) as P;
+    default:
+      throw IsarError('Unknown property with id $propertyId');
+  }
+}
+
+extension ButtonPreferenceQueryFilter
+    on QueryBuilder<ButtonPreference, ButtonPreference, QFilterCondition> {
+  QueryBuilder<ButtonPreference, ButtonPreference, QAfterFilterCondition>
+  buttonTextIsNull() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        const FilterCondition.isNull(property: r'buttonText'),
+      );
+    });
+  }
+
+  QueryBuilder<ButtonPreference, ButtonPreference, QAfterFilterCondition>
+  buttonTextIsNotNull() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        const FilterCondition.isNotNull(property: r'buttonText'),
+      );
+    });
+  }
+
+  QueryBuilder<ButtonPreference, ButtonPreference, QAfterFilterCondition>
+  buttonTextEqualTo(String? value, {bool caseSensitive = true}) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        FilterCondition.equalTo(
+          property: r'buttonText',
+          value: value,
+          caseSensitive: caseSensitive,
+        ),
+      );
+    });
+  }
+
+  QueryBuilder<ButtonPreference, ButtonPreference, QAfterFilterCondition>
+  buttonTextGreaterThan(
+    String? value, {
+    bool include = false,
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        FilterCondition.greaterThan(
+          include: include,
+          property: r'buttonText',
+          value: value,
+          caseSensitive: caseSensitive,
+        ),
+      );
+    });
+  }
+
+  QueryBuilder<ButtonPreference, ButtonPreference, QAfterFilterCondition>
+  buttonTextLessThan(
+    String? value, {
+    bool include = false,
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        FilterCondition.lessThan(
+          include: include,
+          property: r'buttonText',
+          value: value,
+          caseSensitive: caseSensitive,
+        ),
+      );
+    });
+  }
+
+  QueryBuilder<ButtonPreference, ButtonPreference, QAfterFilterCondition>
+  buttonTextBetween(
+    String? lower,
+    String? upper, {
+    bool includeLower = true,
+    bool includeUpper = true,
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        FilterCondition.between(
+          property: r'buttonText',
+          lower: lower,
+          includeLower: includeLower,
+          upper: upper,
+          includeUpper: includeUpper,
+          caseSensitive: caseSensitive,
+        ),
+      );
+    });
+  }
+
+  QueryBuilder<ButtonPreference, ButtonPreference, QAfterFilterCondition>
+  buttonTextStartsWith(String value, {bool caseSensitive = true}) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        FilterCondition.startsWith(
+          property: r'buttonText',
+          value: value,
+          caseSensitive: caseSensitive,
+        ),
+      );
+    });
+  }
+
+  QueryBuilder<ButtonPreference, ButtonPreference, QAfterFilterCondition>
+  buttonTextEndsWith(String value, {bool caseSensitive = true}) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        FilterCondition.endsWith(
+          property: r'buttonText',
+          value: value,
+          caseSensitive: caseSensitive,
+        ),
+      );
+    });
+  }
+
+  QueryBuilder<ButtonPreference, ButtonPreference, QAfterFilterCondition>
+  buttonTextContains(String value, {bool caseSensitive = true}) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        FilterCondition.contains(
+          property: r'buttonText',
+          value: value,
+          caseSensitive: caseSensitive,
+        ),
+      );
+    });
+  }
+
+  QueryBuilder<ButtonPreference, ButtonPreference, QAfterFilterCondition>
+  buttonTextMatches(String pattern, {bool caseSensitive = true}) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        FilterCondition.matches(
+          property: r'buttonText',
+          wildcard: pattern,
+          caseSensitive: caseSensitive,
+        ),
+      );
+    });
+  }
+
+  QueryBuilder<ButtonPreference, ButtonPreference, QAfterFilterCondition>
+  buttonTextIsEmpty() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        FilterCondition.equalTo(property: r'buttonText', value: ''),
+      );
+    });
+  }
+
+  QueryBuilder<ButtonPreference, ButtonPreference, QAfterFilterCondition>
+  buttonTextIsNotEmpty() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        FilterCondition.greaterThan(property: r'buttonText', value: ''),
+      );
+    });
+  }
+
+  QueryBuilder<ButtonPreference, ButtonPreference, QAfterFilterCondition>
+  summaryIsNull() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        const FilterCondition.isNull(property: r'summary'),
+      );
+    });
+  }
+
+  QueryBuilder<ButtonPreference, ButtonPreference, QAfterFilterCondition>
+  summaryIsNotNull() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        const FilterCondition.isNotNull(property: r'summary'),
+      );
+    });
+  }
+
+  QueryBuilder<ButtonPreference, ButtonPreference, QAfterFilterCondition>
+  summaryEqualTo(String? value, {bool caseSensitive = true}) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        FilterCondition.equalTo(
+          property: r'summary',
+          value: value,
+          caseSensitive: caseSensitive,
+        ),
+      );
+    });
+  }
+
+  QueryBuilder<ButtonPreference, ButtonPreference, QAfterFilterCondition>
+  summaryGreaterThan(
+    String? value, {
+    bool include = false,
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        FilterCondition.greaterThan(
+          include: include,
+          property: r'summary',
+          value: value,
+          caseSensitive: caseSensitive,
+        ),
+      );
+    });
+  }
+
+  QueryBuilder<ButtonPreference, ButtonPreference, QAfterFilterCondition>
+  summaryLessThan(
+    String? value, {
+    bool include = false,
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        FilterCondition.lessThan(
+          include: include,
+          property: r'summary',
+          value: value,
+          caseSensitive: caseSensitive,
+        ),
+      );
+    });
+  }
+
+  QueryBuilder<ButtonPreference, ButtonPreference, QAfterFilterCondition>
+  summaryBetween(
+    String? lower,
+    String? upper, {
+    bool includeLower = true,
+    bool includeUpper = true,
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        FilterCondition.between(
+          property: r'summary',
+          lower: lower,
+          includeLower: includeLower,
+          upper: upper,
+          includeUpper: includeUpper,
+          caseSensitive: caseSensitive,
+        ),
+      );
+    });
+  }
+
+  QueryBuilder<ButtonPreference, ButtonPreference, QAfterFilterCondition>
+  summaryStartsWith(String value, {bool caseSensitive = true}) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        FilterCondition.startsWith(
+          property: r'summary',
+          value: value,
+          caseSensitive: caseSensitive,
+        ),
+      );
+    });
+  }
+
+  QueryBuilder<ButtonPreference, ButtonPreference, QAfterFilterCondition>
+  summaryEndsWith(String value, {bool caseSensitive = true}) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        FilterCondition.endsWith(
+          property: r'summary',
+          value: value,
+          caseSensitive: caseSensitive,
+        ),
+      );
+    });
+  }
+
+  QueryBuilder<ButtonPreference, ButtonPreference, QAfterFilterCondition>
+  summaryContains(String value, {bool caseSensitive = true}) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        FilterCondition.contains(
+          property: r'summary',
+          value: value,
+          caseSensitive: caseSensitive,
+        ),
+      );
+    });
+  }
+
+  QueryBuilder<ButtonPreference, ButtonPreference, QAfterFilterCondition>
+  summaryMatches(String pattern, {bool caseSensitive = true}) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        FilterCondition.matches(
+          property: r'summary',
+          wildcard: pattern,
+          caseSensitive: caseSensitive,
+        ),
+      );
+    });
+  }
+
+  QueryBuilder<ButtonPreference, ButtonPreference, QAfterFilterCondition>
+  summaryIsEmpty() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        FilterCondition.equalTo(property: r'summary', value: ''),
+      );
+    });
+  }
+
+  QueryBuilder<ButtonPreference, ButtonPreference, QAfterFilterCondition>
+  summaryIsNotEmpty() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        FilterCondition.greaterThan(property: r'summary', value: ''),
+      );
+    });
+  }
+
+  QueryBuilder<ButtonPreference, ButtonPreference, QAfterFilterCondition>
+  titleIsNull() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        const FilterCondition.isNull(property: r'title'),
+      );
+    });
+  }
+
+  QueryBuilder<ButtonPreference, ButtonPreference, QAfterFilterCondition>
+  titleIsNotNull() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        const FilterCondition.isNotNull(property: r'title'),
+      );
+    });
+  }
+
+  QueryBuilder<ButtonPreference, ButtonPreference, QAfterFilterCondition>
+  titleEqualTo(String? value, {bool caseSensitive = true}) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        FilterCondition.equalTo(
+          property: r'title',
+          value: value,
+          caseSensitive: caseSensitive,
+        ),
+      );
+    });
+  }
+
+  QueryBuilder<ButtonPreference, ButtonPreference, QAfterFilterCondition>
+  titleGreaterThan(
+    String? value, {
+    bool include = false,
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        FilterCondition.greaterThan(
+          include: include,
+          property: r'title',
+          value: value,
+          caseSensitive: caseSensitive,
+        ),
+      );
+    });
+  }
+
+  QueryBuilder<ButtonPreference, ButtonPreference, QAfterFilterCondition>
+  titleLessThan(
+    String? value, {
+    bool include = false,
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        FilterCondition.lessThan(
+          include: include,
+          property: r'title',
+          value: value,
+          caseSensitive: caseSensitive,
+        ),
+      );
+    });
+  }
+
+  QueryBuilder<ButtonPreference, ButtonPreference, QAfterFilterCondition>
+  titleBetween(
+    String? lower,
+    String? upper, {
+    bool includeLower = true,
+    bool includeUpper = true,
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        FilterCondition.between(
+          property: r'title',
+          lower: lower,
+          includeLower: includeLower,
+          upper: upper,
+          includeUpper: includeUpper,
+          caseSensitive: caseSensitive,
+        ),
+      );
+    });
+  }
+
+  QueryBuilder<ButtonPreference, ButtonPreference, QAfterFilterCondition>
+  titleStartsWith(String value, {bool caseSensitive = true}) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        FilterCondition.startsWith(
+          property: r'title',
+          value: value,
+          caseSensitive: caseSensitive,
+        ),
+      );
+    });
+  }
+
+  QueryBuilder<ButtonPreference, ButtonPreference, QAfterFilterCondition>
+  titleEndsWith(String value, {bool caseSensitive = true}) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        FilterCondition.endsWith(
+          property: r'title',
+          value: value,
+          caseSensitive: caseSensitive,
+        ),
+      );
+    });
+  }
+
+  QueryBuilder<ButtonPreference, ButtonPreference, QAfterFilterCondition>
+  titleContains(String value, {bool caseSensitive = true}) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        FilterCondition.contains(
+          property: r'title',
+          value: value,
+          caseSensitive: caseSensitive,
+        ),
+      );
+    });
+  }
+
+  QueryBuilder<ButtonPreference, ButtonPreference, QAfterFilterCondition>
+  titleMatches(String pattern, {bool caseSensitive = true}) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        FilterCondition.matches(
+          property: r'title',
+          wildcard: pattern,
+          caseSensitive: caseSensitive,
+        ),
+      );
+    });
+  }
+
+  QueryBuilder<ButtonPreference, ButtonPreference, QAfterFilterCondition>
+  titleIsEmpty() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        FilterCondition.equalTo(property: r'title', value: ''),
+      );
+    });
+  }
+
+  QueryBuilder<ButtonPreference, ButtonPreference, QAfterFilterCondition>
+  titleIsNotEmpty() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        FilterCondition.greaterThan(property: r'title', value: ''),
+      );
+    });
+  }
+}
+
+extension ButtonPreferenceQueryObject
+    on QueryBuilder<ButtonPreference, ButtonPreference, QFilterCondition> {}
 
 // coverage:ignore-file
 // ignore_for_file: duplicate_ignore, non_constant_identifier_names, constant_identifier_names, invalid_use_of_protected_member, unnecessary_cast, prefer_const_constructors, lines_longer_than_80_chars, require_trailing_commas, inference_failure_on_function_invocation, unnecessary_parenthesis, unnecessary_raw_strings, unnecessary_null_checks, join_return_with_assignment, prefer_final_locals, avoid_js_rounded_ints, avoid_positional_boolean_parameters, always_specify_types, experimental_member_use

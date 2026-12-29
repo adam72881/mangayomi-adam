@@ -5,6 +5,7 @@ import 'package:flutter_qjs/flutter_qjs.dart';
 import 'package:mangayomi/eval/javascript/dom_selector.dart';
 import 'package:mangayomi/eval/javascript/js_errors.dart';
 import 'package:mangayomi/eval/javascript/js_advanced_api.dart';
+import 'package:mangayomi/eval/javascript/js_common.dart';
 import 'package:mangayomi/eval/javascript/js_polyfills.dart';
 import 'package:mangayomi/eval/model/m_home_section.dart';
 import 'package:mangayomi/services/diagnostics/diagnosis_log.dart';
@@ -39,6 +40,7 @@ class JsExtensionService implements ExtensionService {
     JsHttpClient(runtime, source: source.toMSource()).init();
     _jsDomSelector = JsDomSelector(runtime)..init();
     JsUtils(runtime).init();
+    registerJsCommon(runtime, sourceName: source.name);
     JsVideosExtractors(runtime).init();
     JsPreferences(runtime, source).init();
     // After Client and Document exist: fetch uses Client, DOMParser uses Document.
@@ -93,6 +95,7 @@ class MProvider {
     onPreferenceChanged(key, value) {
     }
     async onPreferenceAction(key) {
+        return null;
     }
     refreshPreferences() {
         return this.getSourcePreferences();
@@ -260,6 +263,23 @@ var extention = new DefaultExtension();
     return null;
   }
 
+  Future<String?> generatedThumbnail(String url) async {
+    _init();
+    final custom = runtime.evaluate(
+      'extention.getThumbnail !== MProvider.prototype.getThumbnail',
+    );
+    if (custom.stringResult != 'true') return null;
+    try {
+      final raw = await _extensionCallAsync<dynamic>(
+        'getThumbnail(${jsonEncode(url)})',
+      );
+      final text = raw?.toString().trim() ?? '';
+      return text.isEmpty ? null : text;
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<String?> generatedCover(String url) async {
     _init();
     final custom = runtime.evaluate(
@@ -297,12 +317,31 @@ var extention = new DefaultExtension();
     } catch (_) {}
   }
 
-  Future<void> runPreferenceAction(String key) async {
-    try {
-      await _extensionCallAsync<dynamic>(
-        'onPreferenceAction(${jsonEncode(key)})',
-      );
-    } catch (_) {}
+  Future<Object?> runPreferenceAction(String key) async {
+    _init();
+    final evaluated = await runtime.evaluateAsync(
+      'jsonStringify(async () => { const value = await extention.onPreferenceAction(${jsonEncode(key)}); return value === undefined ? null : value; })',
+    );
+    _throwIfError(evaluated, 'onPreferenceAction');
+    final promised = await runtime.handlePromise(evaluated);
+    _throwIfError(promised, 'onPreferenceAction');
+    final text = promised.stringResult.trim();
+    if (text.isEmpty || text == 'null') return null;
+    return jsonDecode(text);
+  }
+
+  List<SourcePreference> refreshPreferences() {
+    _init();
+    final custom = runtime.evaluate(
+      'extention.refreshPreferences !== MProvider.prototype.refreshPreferences',
+    );
+    if (custom.stringResult == 'true') {
+      return _extensionCall(
+        'refreshPreferences()',
+        [],
+      ).map((e) => SourcePreference.fromJson(e)..sourceId = source.id).toList();
+    }
+    return getSourcePreferences();
   }
 
   @override

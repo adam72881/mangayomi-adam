@@ -11,7 +11,17 @@ import 'package:mangayomi/utils/extensions/string_extensions.dart';
 
 /// Pagination state for a title whose source implements getEpisodes.
 final episodePageCursors =
-    <int, ({int page, String? cursor, bool hasNext})>{};
+    <
+      int,
+      ({
+        int page,
+        String? cursor,
+        bool hasNext,
+        bool partial,
+        int? pagesDone,
+        int? pagesTotal,
+      })
+    >{};
 
 /// Appends the next episode page. Existing chapters, read state, and history
 /// stay in place; a URL already stored is not inserted again.
@@ -38,6 +48,9 @@ Future<bool> loadNextEpisodePage({
       page: state.page,
       cursor: state.cursor,
       hasNext: false,
+      partial: state.partial,
+      pagesDone: state.pagesDone,
+      pagesTotal: state.pagesTotal,
     );
     return false;
   }
@@ -105,6 +118,9 @@ Future<bool> loadNextEpisodePage({
     page: state.page + 1,
     cursor: next.cursor,
     hasNext: next.hasNextPage,
+    partial: next.partial,
+    pagesDone: next.pagesDone,
+    pagesTotal: next.pagesTotal,
   );
   return next.hasNextPage;
 }

@@ -5,7 +5,10 @@ import 'package:mangayomi/modules/browse/widgets/source_code_error_banner.dart';
 import 'package:shiori/shiori.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:mangayomi/eval/javascript/service.dart';
+import 'package:mangayomi/eval/lib.dart';
 import 'package:mangayomi/eval/model/m_bridge.dart';
+import 'package:mangayomi/services/source_preference_visibility.dart';
 import 'package:mangayomi/eval/model/source_preference.dart';
 import 'package:mangayomi/repositories/source_repository.dart';
 import 'package:mangayomi/models/source.dart';
@@ -289,14 +292,21 @@ class _ExtensionDetailState extends ConsumerState<ExtensionDetail> {
                   ShioriSettingRow(
                     icon: Symbols.refresh_rounded,
                     title: 'Aggiorna preferenze',
-                    onTap: () {
-                      setState(() {
-                        sourcePreference = getSourcePreference(source: source)
-                            .map(
-                              (e) => getSourcePreferenceEntry(e.key!, source.id!),
-                            )
-                            .toList();
-                      });
+                    onTap: () async {
+                      final service = getCachedExtensionService(source, '');
+                      final fresh = service is JsExtensionService
+                          ? service.refreshPreferences()
+                          : getSourcePreference(source: source);
+                      final stored = [
+                        for (final pref in fresh)
+                          getSourcePreferenceEntry(pref.key!, source.id!),
+                      ];
+                      final merged = mergePreferenceValues(fresh, stored);
+                      for (final pref in merged) {
+                        await setPreferenceSetting(pref, source);
+                      }
+                      if (!mounted) return;
+                      setState(() => sourcePreference = merged);
                     },
                   ),
                 ],

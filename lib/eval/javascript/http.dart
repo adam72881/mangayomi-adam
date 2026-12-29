@@ -57,14 +57,15 @@ class JsHttpClient {
       try {
         final httpClient = client(args[1]);
         final headers = (args[3] as Map?)?.toMapStringString;
+        final timeout = _timeoutOf(args, 4);
         var response = await httpClient
             .get(Uri.parse(url), headers: headers)
-            .timeout(const Duration(seconds: 30));
+            .timeout(timeout);
         if (response.statusCode == 429) {
           await _waitRetryAfter(response.headers['retry-after']);
           response = await httpClient
               .get(Uri.parse(url), headers: headers)
-              .timeout(const Duration(seconds: 30));
+              .timeout(timeout);
         }
         return jsonEncode({
           'statusCode': response.statusCode,
@@ -80,71 +81,71 @@ class Client {
     constructor(reqcopyWith) {
         this.reqcopyWith = reqcopyWith;
     }
-    async head(url, headers) {
+    async head(url, headers, timeoutMs) {
         headers = headers;
         const result = await sendMessage(
             "http_head",
-            JSON.stringify([null, this.reqcopyWith, url, headers])
+            JSON.stringify([null, this.reqcopyWith, url, headers, timeoutMs || 30000])
         );
         return JSON.parse(result);
     }
-    async get(url, headers) {
+    async get(url, headers, timeoutMs) {
         headers = headers;
         const result = await sendMessage(
             "http_get",
-            JSON.stringify([null, this.reqcopyWith, url, headers])
+            JSON.stringify([null, this.reqcopyWith, url, headers, timeoutMs || 30000])
         );
         return JSON.parse(result);
     }
-    async post(url, headers, body) {
+    async post(url, headers, body, timeoutMs) {
         headers = headers;
         const result = await sendMessage(
             "http_post",
-            JSON.stringify([null, this.reqcopyWith, url, headers, body])
+            JSON.stringify([null, this.reqcopyWith, url, headers, body, timeoutMs || 30000])
         );
         return JSON.parse(result);
     }
-    async put(url, headers, body) {
+    async put(url, headers, body, timeoutMs) {
         headers = headers;
         const result = await sendMessage(
             "http_put",
-            JSON.stringify([null, this.reqcopyWith, url, headers, body])
+            JSON.stringify([null, this.reqcopyWith, url, headers, body, timeoutMs || 30000])
         );
         return JSON.parse(result);
     }
-    async delete(url, headers, body) {
+    async delete(url, headers, body, timeoutMs) {
         headers = headers;
         const result = await sendMessage(
             "http_delete",
-            JSON.stringify([null, this.reqcopyWith, url, headers, body])
+            JSON.stringify([null, this.reqcopyWith, url, headers, body, timeoutMs || 30000])
         );
         return JSON.parse(result);
     }
-    async patch(url, headers, body) {
+    async patch(url, headers, body, timeoutMs) {
         headers = headers;
         const result = await sendMessage(
             "http_patch",
-            JSON.stringify([null, this.reqcopyWith, url, headers, body])
+            JSON.stringify([null, this.reqcopyWith, url, headers, body, timeoutMs || 30000])
         );
         return JSON.parse(result);
     }
-    async postJson(url, headers, body) {
+    async postJson(url, headers, body, timeoutMs) {
         headers = Object.assign({"Content-Type": "application/json"}, headers || {});
         const payload = typeof body === "string" ? body : JSON.stringify(body);
-        return this.post(url, headers, payload);
+        return this.post(url, headers, payload, timeoutMs);
     }
-    async postForm(url, headers, body) {
+    async postForm(url, headers, body, timeoutMs) {
         headers = Object.assign({"Content-Type": "application/x-www-form-urlencoded"}, headers || {});
         const payload = typeof body === "string" ? body : new URLSearchParams(body).toString();
-        return this.post(url, headers, payload);
+        return this.post(url, headers, payload, timeoutMs);
     }
-    async postRaw(url, headers, body) {
-        return this.post(url, headers || {}, body);
+    async postRaw(url, headers, body, timeoutMs) {
+        return this.post(url, headers || {}, body, timeoutMs);
     }
-    async getBytes(url, headers) {
+    async getBytes(url, headers, timeoutMs) {
         const result = await sendMessage(
             "http_get_bytes",
-            JSON.stringify([null, this.reqcopyWith, url, headers || {}])
+            JSON.stringify([null, this.reqcopyWith, url, headers || {}, timeoutMs || 30000])
         );
         return JSON.parse(result);
     }
@@ -183,6 +184,13 @@ void _leaveHost(String host) {
   }
 }
 
+Duration _timeoutOf(List args, int index) {
+  if (args.length <= index) return const Duration(seconds: 30);
+  final ms = (args[index] as num?)?.toInt() ?? 30000;
+  final clamped = ms < 1000 ? 1000 : (ms > 120000 ? 120000 : ms);
+  return Duration(milliseconds: clamped);
+}
+
 Future<void> _waitRetryAfter(String? header) async {
   final wait = int.tryParse(header ?? '') ?? 1;
   await Future<void>.delayed(Duration(seconds: wait.clamp(1, 30)));
@@ -217,6 +225,10 @@ Future<String> _sendHttp(Client client, String method, List args) async {
             : (args[4] as Map?)?.toMapStringDynamic
       : null;
 
+  final timeout = method == 'GET' || method == 'HEAD'
+      ? _timeoutOf(args, 4)
+      : _timeoutOf(args, 5);
+
   Future<http.Response> sendOnce() async {
     if (_isJsonBody(headers) && method != 'GET' && method != 'HEAD') {
       // A Request body can be sent only once, so each attempt builds a new one.
@@ -226,7 +238,7 @@ Future<String> _sendHttp(Client client, String method, List args) async {
       request.body = body is String ? body : json.encode(body);
       final streamed = await client
           .send(request)
-          .timeout(const Duration(seconds: 30));
+          .timeout(timeout);
       return http.Response.fromStream(streamed);
     }
     final future = switch (method) {
@@ -237,7 +249,7 @@ Future<String> _sendHttp(Client client, String method, List args) async {
       "DELETE" => client.delete(Uri.parse(url), headers: headers, body: body),
       _ => client.patch(Uri.parse(url), headers: headers, body: body),
     };
-    return future.timeout(const Duration(seconds: 30));
+    return future.timeout(timeout);
   }
 
   http.Response? response;
