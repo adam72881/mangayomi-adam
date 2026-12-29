@@ -46,11 +46,10 @@
     func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
       switch call.method {
       case "isSupported":
-        if #available(iOS 15.0, *) {
-          result(AVPictureInPictureController.isPictureInPictureSupported())
-        } else {
-          result(false)
-        }
+        // Picture-in-Picture is removed on iOS. Reporting unsupported keeps
+        // the player from creating an AVPictureInPictureController, so
+        // backgrounding cannot leave a floating player.
+        result(false)
       case "isActive":
         if #available(iOS 15.0, *),
           let controller = controllerBox as? MediaKitPictureInPictureController
@@ -88,70 +87,15 @@
     }
 
     private func handleStart(_ arguments: Any?, result: @escaping FlutterResult) {
-      guard #available(iOS 15.0, *) else {
-        result(
-          FlutterError(
-            code: "UNSUPPORTED",
-            message: "Picture-in-Picture requires iOS 15+",
-            details: nil
-          )
-        )
-        return
+      // Never start Picture-in-Picture. Stop a controller left over from an
+      // earlier session so backgrounding cannot leave a floating player.
+      if #available(iOS 15.0, *),
+        let controller = controllerBox as? MediaKitPictureInPictureController
+      {
+        controller.stop()
       }
-      guard let args = arguments as? [String: Any] else {
-        result(FlutterError(code: "INVALID_ARGS", message: "arguments required", details: nil))
-        return
-      }
-      let handle = Self.readHandle(args["handle"])
-      guard let handle = handle else {
-        result(FlutterError(code: "INVALID_ARGS", message: "handle required", details: nil))
-        return
-      }
-      let width = (args["width"] as? NSNumber)?.doubleValue ?? 1280
-      let height = (args["height"] as? NSNumber)?.doubleValue ?? 720
-      let autoEnter = args["autoEnter"] as? Bool ?? true
-      let startImmediately = args["startImmediately"] as? Bool ?? false
-
-      guard let hostView = Self.resolveHostView() else {
-        result(
-          FlutterError(
-            code: "NO_WINDOW",
-            message: "No host window available",
-            details: nil
-          )
-        )
-        return
-      }
-
-      configureAudioSessionIfNeeded()
-
-      (controllerBox as? MediaKitPictureInPictureController)?.stop()
-      let pipController = MediaKitPictureInPictureController(
-        hostView: hostView,
-        outputManager: outputManager,
-        videoSize: CGSize(width: width, height: height)
-      ) { [weak self] event in
-        self?.eventSink?(event)
-      }
-      self.controllerBox = pipController
-
-      let started = pipController.start(
-        handle: handle,
-        autoEnter: autoEnter,
-        startImmediately: startImmediately
-      )
-      if started {
-        result(nil)
-      } else {
-        self.controllerBox = nil
-        result(
-          FlutterError(
-            code: "START_FAILED",
-            message: "Unable to attach Picture-in-Picture pipeline",
-            details: nil
-          )
-        )
-      }
+      controllerBox = nil
+      result(false)
     }
 
     // MARK: - Audio session

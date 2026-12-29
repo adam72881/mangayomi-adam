@@ -92,6 +92,7 @@ class RemoteWebViewConfig {
     blockNetworkImage: blockNetworkImage,
     mediaPlaybackRequiresUserGesture: mediaPlaybackRequiresUserGesture,
     allowsInlineMediaPlayback: true,
+    allowsPictureInPictureMediaPlayback: false,
     useShouldInterceptRequest: useShouldInterceptRequest,
     useShouldOverrideUrlLoading: overrideUrlLoading,
     useOnLoadResource: true,

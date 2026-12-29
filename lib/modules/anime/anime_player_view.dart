@@ -1023,7 +1023,9 @@ class _AnimeStreamPageState extends riv.ConsumerState<AnimeStreamPage>
       children: [
         if (_videoTextureVisible)
           Video(
-            pip: const PipConfig(autoEnter: true),
+            // iOS never enters Picture-in-Picture. Other platforms keep the
+            // existing automatic PiP behavior.
+            pip: Platform.isIOS ? null : const PipConfig(autoEnter: true),
             subtitleViewConfiguration: SubtitleViewConfiguration(
               visible: false,
               style: subtileTextStyle(ref),
