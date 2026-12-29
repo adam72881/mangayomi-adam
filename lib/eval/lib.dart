@@ -1,5 +1,7 @@
 import 'package:mangayomi/eval/interface.dart';
 import 'package:mangayomi/models/source.dart';
+import 'package:mangayomi/services/extension_cache.dart';
+import 'package:mangayomi/services/listing_page_cache.dart';
 
 import 'dart/service.dart';
 import 'javascript/service.dart';
@@ -45,6 +47,20 @@ ExtensionService getCachedExtensionService(
     _serviceCache.remove(_serviceCache.keys.first)?.dispose();
   }
   return service;
+}
+
+/// Drops live runtimes and listing cache for one extension so the next call
+/// loads the code that was just installed.
+void reloadExtensionRuntime(int? sourceId) {
+  if (sourceId == null) return;
+  final stale = _serviceCache.keys
+      .where((key) => key.startsWith('$sourceId|'))
+      .toList();
+  for (final key in stale) {
+    _serviceCache.remove(key)?.dispose();
+  }
+  listingPageCache.clearSource(sourceId);
+  extensionCache.clear(sourceId);
 }
 
 Future<T> withExtensionService<T>(

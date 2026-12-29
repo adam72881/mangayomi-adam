@@ -156,11 +156,22 @@ class Client {
 final _hostSlots = <String, int>{};
 const _hostLimit = 4;
 
+final _hostLastRequest = <String, DateTime>{};
+
+/// Minimum gap between requests to one host. The first request is not delayed.
+const defaultHostGap = Duration(milliseconds: 200);
+
 Future<void> _enterHost(String host) async {
   while ((_hostSlots[host] ?? 0) >= _hostLimit) {
     await Future<void>.delayed(const Duration(milliseconds: 40));
   }
   _hostSlots[host] = (_hostSlots[host] ?? 0) + 1;
+  final last = _hostLastRequest[host];
+  if (last != null) {
+    final wait = defaultHostGap - DateTime.now().difference(last);
+    if (wait > Duration.zero) await Future<void>.delayed(wait);
+  }
+  _hostLastRequest[host] = DateTime.now();
 }
 
 void _leaveHost(String host) {
@@ -229,11 +240,29 @@ Future<String> _sendHttp(Client client, String method, List args) async {
     return future.timeout(const Duration(seconds: 30));
   }
 
-  var response = await sendOnce();
-  // Retry only after a 429. A successful first response is returned as-is.
-  if (response.statusCode == 429) {
-    await _waitRetryAfter(response.headers['retry-after']);
-    response = await sendOnce();
+  http.Response? response;
+  Object? lastError;
+  for (var attempt = 1; attempt <= 3; attempt++) {
+    try {
+      response = await sendOnce();
+      lastError = null;
+    } catch (error) {
+      lastError = error;
+      response = null;
+    }
+    // A successful first response is returned immediately. Retries happen
+    // only after a timeout, a 429, or a 5xx.
+    final status = response?.statusCode ?? 0;
+    final retryable = lastError != null || status == 429 || status >= 500;
+    if (!retryable || attempt == 3) break;
+    if (status == 429) {
+      await _waitRetryAfter(response?.headers['retry-after']);
+    } else {
+      await Future<void>.delayed(Duration(milliseconds: 200 * attempt));
+    }
+  }
+  if (response == null) {
+    throw lastError ?? StateError('HTTP request failed');
   }
   return jsonEncode(response.toJson());
 }

@@ -22,6 +22,34 @@ import 'package:mangayomi/utils/error_toast.dart';
 /// Offers [update]. A tap beside the dialog does not close it: that would
 /// stop a download running in it.
 Future<void> showUpdateDialog(BuildContext context, UpdateInfo update) {
+  if (Platform.isIOS) {
+    final ipa = update.assets
+        .map((asset) => asset.url)
+        .firstWhere((url) => url.toLowerCase().endsWith('.ipa'), orElse: () => update.pageUrl);
+    final install = Uri.parse(
+      'https://sideinstaller.net/open.html?url=${Uri.encodeComponent(ipa)}',
+    );
+    return showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Aggiornamento ${update.version}'),
+        content: SingleChildScrollView(child: Text(update.notes)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Più tardi'),
+          ),
+          TextButton(
+            onPressed: () {
+              Navigator.pop(context);
+              ExternalBrowser.open(install.toString());
+            },
+            child: const Text('Aggiorna'),
+          ),
+        ],
+      ),
+    );
+  }
   return showDialog<void>(
     context: context,
     barrierDismissible: false,

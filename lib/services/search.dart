@@ -3,6 +3,7 @@ import 'package:mangayomi/models/source.dart';
 import 'package:mangayomi/providers/browse_state_provider.dart';
 import 'package:mangayomi/repositories/manga_repository.dart';
 import 'package:mangayomi/services/isolate_service.dart';
+import 'package:mangayomi/services/listing_page_cache.dart';
 import 'package:mangayomi/services/local_source_page.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 part 'search.g.dart';
@@ -26,7 +27,14 @@ Future<MPages?> search(
       page,
     );
   }
-  return getIsolateService.get<MPages?>(
+  final cacheKey =
+      '${source.id}|search|$page|$query|${filterList.length}';
+  if (!bypassListingCache) {
+    final cached = listingPageCache.get(cacheKey);
+    if (cached != null) return cached;
+  }
+  bypassListingCache = false;
+  final pages = await getIsolateService.get<MPages?>(
     query: query,
     filterList: filterList,
     source: source,
@@ -34,4 +42,6 @@ Future<MPages?> search(
     serviceType: 'search',
     proxyServer: ref.read(androidProxyServerStateProvider),
   );
+  if (pages != null) listingPageCache.set(cacheKey, pages);
+  return pages;
 }

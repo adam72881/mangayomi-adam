@@ -11,6 +11,7 @@ import 'package:mangayomi/models/source.dart';
 import 'package:mangayomi/services/http/m_client.dart';
 import 'package:mangayomi/services/isolate_service.dart';
 import 'package:mangayomi/services/extension_store_service.dart';
+import 'package:mangayomi/eval/lib.dart';
 import 'package:mangayomi/services/extension_update.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:mangayomi/utils/log/logger.dart';
@@ -245,6 +246,7 @@ Future<void> applyExtensionUpdates({
         offer.repo,
         itemType,
       );
+      reloadExtensionRuntime(installed.id);
       continue;
     }
     if (installed.versionLast == offer.listing.version &&
@@ -288,6 +290,7 @@ Future<bool> installExtensionUpdate({
         compareVersions(installed.version ?? '', listing.version ?? '') < 0;
     if (!anyVersion && !newer) continue;
     await updateSource(listing, androidProxyServer, repo, itemType);
+    reloadExtensionRuntime(installed.id);
     return true;
   }
   // Nothing reached: the update may still be there, so it stays offered and

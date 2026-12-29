@@ -26,6 +26,7 @@ import 'package:mangayomi/eval/model/m_home_section.dart';
 import 'package:mangayomi/services/get_popular.dart';
 import 'package:mangayomi/services/isolate_service.dart';
 import 'package:mangayomi/services/listing_filters.dart';
+import 'package:mangayomi/services/listing_page_cache.dart';
 import 'package:mangayomi/services/photo_filter.dart';
 import 'package:mangayomi/services/get_source_baseurl.dart';
 import 'package:mangayomi/services/missing_cover_fetcher.dart';
@@ -261,6 +262,7 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
   /// Fetches again whatever the screen shows: a search or filter, the
   /// latest, or the popular list.
   void _retry() {
+    bypassListingCache = true;
     if (_selectedIndex == 2 && (_isSearch && _query.isNotEmpty) ||
         _isFiltering) {
       ref.invalidate(

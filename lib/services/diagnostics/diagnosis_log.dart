@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:mangayomi/services/diagnostics/diagnosis_redact.dart';
@@ -67,20 +68,23 @@ void recordDiagnosis({
   String? functionName,
   int? line,
 }) {
-  final event = DiagnosisEvent(
-    kind: kind,
-    message: message,
-    sourceName: sourceName,
-    functionName: functionName,
-    line: line,
-  );
-  diagnosisLog.add(event);
-  // JavaScript sources run in an isolate. The UI log lives on the main
-  // isolate, so the worker prints the event and the pool records it there.
-  // ignore: avoid_print
-  print(
-    'DIAGNOSIS ${jsonEncode({'kind': kind, 'message': message, 'sourceName': sourceName, 'functionName': functionName, 'line': line})}',
-  );
+  // Logging must not sit on the request or folder-open path.
+  scheduleMicrotask(() {
+    final event = DiagnosisEvent(
+      kind: kind,
+      message: message,
+      sourceName: sourceName,
+      functionName: functionName,
+      line: line,
+    );
+    diagnosisLog.add(event);
+    // JavaScript sources run in an isolate. The UI log lives on the main
+    // isolate, so the worker prints the event and the pool records it there.
+    // ignore: avoid_print
+    print(
+      'DIAGNOSIS ${jsonEncode({'kind': kind, 'message': message, 'sourceName': sourceName, 'functionName': functionName, 'line': line})}',
+    );
+  });
 }
 
 /// Records an event that arrived from an extension isolate.

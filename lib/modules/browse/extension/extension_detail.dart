@@ -9,6 +9,7 @@ import 'package:mangayomi/eval/model/m_bridge.dart';
 import 'package:mangayomi/eval/model/source_preference.dart';
 import 'package:mangayomi/repositories/source_repository.dart';
 import 'package:mangayomi/models/source.dart';
+import 'package:mangayomi/modules/browse/extension/extension_log_screen.dart';
 import 'package:mangayomi/modules/browse/extension/providers/extension_preferences_providers.dart';
 import 'package:mangayomi/modules/browse/extension/widgets/source_preference_widget.dart';
 import 'package:mangayomi/modules/browse/sources/widgets/source_list_tile.dart';
@@ -163,6 +164,20 @@ class _ExtensionDetailState extends ConsumerState<ExtensionDetail> {
                       }
                     },
                   ),
+                ShioriSettingRow(
+                  icon: Symbols.receipt_long_rounded,
+                  title: 'Registro estensione',
+                  trailing: const Icon(Symbols.chevron_forward_rounded),
+                  onTap: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => ExtensionLogScreen(
+                          sourceName: source.name ?? '',
+                        ),
+                      ),
+                    );
+                  },
+                ),
                 if (_supportsLogin)
                   ShioriSettingRow(
                     icon: Symbols.login_rounded,

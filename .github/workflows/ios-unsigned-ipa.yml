@@ -2,6 +2,9 @@ name: Unsigned iOS IPA
 
 on:
   workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
 
 concurrency:
   group: ios-unsigned-ipa-${{ github.ref }}
@@ -9,6 +12,9 @@ concurrency:
 
 permissions:
   contents: read
+
+env:
+  GH_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN }}
 
 jobs:
   build-unsigned-ipa:
@@ -96,3 +102,63 @@ jobs:
           name: Mangayomi-adam-unsigned-ipa
           path: build/ios/iphoneos/Mangayomi-adam-unsigned.ipa
           if-no-files-found: error
+
+      - name: Publish IPA and SideStore source
+        env:
+          RELEASES_REPO_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN }}
+        run: |
+          if [ -z "$RELEASES_REPO_TOKEN" ]; then
+            echo "RELEASES_REPO_TOKEN is not set; IPA artifact was uploaded only."
+            exit 0
+          fi
+          VERSION=$(tr -d '\r' < /tmp/short-version.txt)
+          BUILD=$(tr -d '\r' < /tmp/build-version.txt)
+          IPA=build/ios/iphoneos/Mangayomi-adam-unsigned.ipa
+          SIZE=$(stat -c%s "$IPA")
+          TAG="v${VERSION}"
+          ASSET="Mangayomi-${VERSION}.ipa"
+          gh release create "$TAG" "$IPA#$ASSET" \
+            --repo adam72881/mangayomi-adam-releases \
+            --title "Mangayomi ${VERSION}" \
+            --notes "Versione ${VERSION} (${BUILD})." \
+            || gh release upload "$TAG" "$IPA#$ASSET" --repo adam72881/mangayomi-adam-releases --clobber
+          DOWNLOAD="https://github.com/adam72881/mangayomi-adam-releases/releases/download/${TAG}/${ASSET}"
+          DATE=$(date -u +%Y-%m-%d)
+          cat > /tmp/apps.json <<EOF
+          {
+            "name": "Mangayomi",
+            "identifier": "com.kodjodevf.mangayomi.adam",
+            "apps": [
+              {
+                "name": "Mangayomi",
+                "bundleIdentifier": "com.kodjodevf.mangayomi",
+                "developerName": "Mangayomi",
+                "localizedDescription": "Lettore manga e anime.",
+                "iconURL": "https://raw.githubusercontent.com/adam72881/mangayomi-adam-releases/main/icon.png",
+                "version": "${VERSION}",
+                "versionDate": "${DATE}",
+                "versionDescription": "Versione ${VERSION}.",
+                "downloadURL": "${DOWNLOAD}",
+                "size": ${SIZE},
+                "versions": [
+                  {
+                    "version": "${VERSION}",
+                    "buildVersion": "${BUILD}",
+                    "date": "${DATE}",
+                    "localizedDescription": "Versione ${VERSION}.",
+                    "downloadURL": "${DOWNLOAD}",
+                    "size": ${SIZE}
+                  }
+                ]
+              }
+            ]
+          }
+          EOF
+          git clone "https://x-access-token:${RELEASES_REPO_TOKEN}@github.com/adam72881/mangayomi-adam-releases.git" /tmp/releases
+          cp /tmp/apps.json /tmp/releases/apps.json
+          cd /tmp/releases
+          git config user.name "mangayomi-adam"
+          git config user.email "mangayomi-adam@users.noreply.github.com"
+          git add apps.json
+          git commit -m "Publish Mangayomi ${VERSION}" || true
+          git push
