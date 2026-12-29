@@ -48,6 +48,7 @@ Future<bool> promptUserVerification(Source source, Object error) async {
       sourceBaseUrl: previous?.sourceBaseUrl ?? source.baseUrl,
     ),
   );
+  await MClient.setCookie(url, '', null, cookie: header);
   return true;
 }
 

@@ -29,6 +29,7 @@ import 'package:mangayomi/utils/error_toast.dart';
 import 'package:mangayomi/services/diagnostics/diagnosis_log.dart';
 import 'package:mangayomi/services/login_domains.dart';
 import 'package:mangayomi/services/source_login_store.dart';
+import 'package:mangayomi/services/http/cookie_jar.dart';
 
 flutter_inappwebview.WebViewEnvironment? webViewEnvironment;
 String? customDns;
@@ -144,13 +145,54 @@ class MClient {
     return a == b || a.endsWith('.$b') || b.endsWith('.$a') || a.contains(b);
   }
 
+  static Future<void> ensureCookieJar() async {
+    try {
+      await cookieJar.load();
+      if (cookieJar.memory.isNotEmpty) {
+        cookieJar.dropExpired();
+        return;
+      }
+      final legacy = settingsRepository.currentOrNull?.cookiesList ?? [];
+      for (final entry in legacy) {
+        final host = entry.host;
+        final cookie = entry.cookie;
+        if (host == null || cookie == null || cookie.isEmpty) continue;
+        cookieJar.importLegacy(host, cookie);
+      }
+    } catch (_) {}
+  }
+
+  static Future<void> persistCookieJar() async {
+    try {
+      cookieJar.dropExpired();
+      await cookieJar.save();
+      final flattened = cookieJar.flattenedByHost();
+      await settingsRepository.updateLocalState((s) {
+        s.cookiesList = [
+          for (final entry in flattened.entries)
+            MCookie()
+              ..host = entry.key
+              ..cookie = entry.value,
+        ];
+      });
+    } catch (_) {}
+  }
+
   static Map<String, String> getCookiesPref(
     String url, {
     List<MCookie>? cookiesList,
   }) {
+    final uri = Uri.parse(url);
+    if (cookiesList == null) {
+      cookieJar.dropExpired();
+      final fromJar = cookieJar.cookieHeader(uri);
+      if (fromJar.isNotEmpty) {
+        return {HttpHeaders.cookieHeader: fromJar};
+      }
+    }
     cookiesList ??= settingsRepository.currentOrNull?.cookiesList ?? [];
     if (cookiesList.isEmpty) return {};
-    final host = Uri.parse(url).host;
+    final host = uri.host;
     final matching = cookiesList.where(
       (element) =>
           element.host != null &&
@@ -204,16 +246,9 @@ class MClient {
               .toList();
     }
     if (cookies.isNotEmpty) {
-      final host = Uri.parse(url).host;
-      final newCookie = cookies.join("; ");
-      final existingCookies = settingsRepository.current.cookiesList ?? [];
-      final filteredCookies = removeCookiesForHost(existingCookies, host);
-      filteredCookies.add(
-        MCookie()
-          ..host = host
-          ..cookie = newCookie,
-      );
-      await settingsRepository.update((s) => s.cookiesList = filteredCookies);
+      await ensureCookieJar();
+      cookieJar.mergeNameValues(Uri.parse(url), cookies);
+      await persistCookieJar();
     }
     ua = normalizeUserAgent(ua);
     if (ua.isNotEmpty) {
@@ -231,10 +266,19 @@ class MClient {
   }
 
   static Future<void> deleteAllCookies(String url) async {
-    final oldCookies = settingsRepository.current.cookiesList ?? [];
-    final host = Uri.parse(url).host;
-    final newCookies = removeCookiesForHost(oldCookies, host);
-    await settingsRepository.update((s) => s.cookiesList = newCookies);
+    await ensureCookieJar();
+    cookieJar.clearHost(Uri.parse(url).host);
+    await persistCookieJar();
+  }
+
+  static Future<void> captureResponseCookies(BaseResponse response) async {
+    final uri = response.request?.url;
+    if (uri == null) return;
+    final header = setCookieHeader(response.headers);
+    if (header == null || header.trim().isEmpty) return;
+    await ensureCookieJar();
+    cookieJar.mergeSetCookie(uri, header);
+    await persistCookieJar();
   }
 }
 
@@ -253,11 +297,9 @@ class MCookieManager extends InterceptorContract {
 
   @override
   Future<BaseRequest> interceptRequest({required BaseRequest request}) async {
+    await MClient.ensureCookieJar();
     final settings = settingsRepository.currentOrNull;
-    final cookie = MClient.getCookiesPref(
-      request.url.toString(),
-      cookiesList: settings?.cookiesList ?? const <MCookie>[],
-    );
+    final cookie = MClient.getCookiesPref(request.url.toString());
     applyStoredRequestHeaders(
       request,
       cookieHeaders: cookie,
@@ -301,6 +343,7 @@ class MCookieManager extends InterceptorContract {
   Future<BaseResponse> interceptResponse({
     required BaseResponse response,
   }) async {
+    await MClient.captureResponseCookies(response);
     return response;
   }
 }

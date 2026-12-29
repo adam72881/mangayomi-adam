@@ -228,6 +228,17 @@ Headers values are converted to strings.
 - Cookies already stored for that host.
 - The login session for that source, when one exists. See section 6.
 
+The app stores cookies on its own. An extension does not parse `Set-Cookie`.
+Every extension HTTP response, including each redirect hop, is read for
+`Set-Cookie`. `Domain`, `Path`, `Expires`, and `Max-Age` are kept. A cookie
+with no expiry stays until the site replaces it or the reader deletes that
+site. Expired cookies are dropped before the next request.
+
+Cookies captured by the hidden Cloudflare view, and by the age or user
+verification page, go into the same store. They survive an app restart
+until they expire. Settings › Browse › **Accessi salvati** lists each site,
+its expiry, and **Cancella**.
+
 Cloudflare challenge pages are detected by the HTTP client and solved in the
 hidden web view, then the request is retried by that policy. The extension
 does not need to open a web view for that.
@@ -1185,6 +1196,7 @@ None of these rows has been tested on an iPhone.
 | Listing cache key from full filter state | yes | | yes | no |
 | `getImageHeaders(url)` | yes | | yes, helper | no |
 | Login session limited to source domains | yes | | yes | no |
+| Persistent per-site cookies with expiry | yes | | yes | no |
 | OTP not stored | yes | | yes | no |
 | Sensitive settings export | yes | | yes | no |
 | `AbortController` cancels the request | yes | | yes, cancel registry | no |

@@ -365,23 +365,16 @@ Future<http.Response> _sendCancellable({
   final payload = prepared.body;
   final sentHeaders = prepared.headers;
   Future<http.Response> sendWith(Client client) {
-    final future = switch (method) {
-      'HEAD' => client.head(Uri.parse(url), headers: sentHeaders),
-      'GET' => client.get(Uri.parse(url), headers: sentHeaders),
-      'POST' => client.post(
-        Uri.parse(url),
-        headers: sentHeaders,
-        body: payload,
-      ),
-      'PUT' => client.put(Uri.parse(url), headers: sentHeaders, body: payload),
-      'DELETE' => client.delete(
-        Uri.parse(url),
-        headers: sentHeaders,
-        body: payload,
-      ),
-      _ => client.patch(Uri.parse(url), headers: sentHeaders, body: payload),
-    };
-    return future.timeout(timeout);
+    return followRedirectsCapturingCookies(
+      client: client,
+      method: method,
+      url: url,
+      headers: sentHeaders,
+      body: payload,
+      timeout: timeout,
+      followRedirects: reqcopyWith?['followRedirects'] != false,
+      maxRedirects: (reqcopyWith?['maxRedirects'] as num?)?.toInt() ?? 5,
+    );
   }
 
   if (requestId == null || requestId.isEmpty) {
@@ -470,6 +463,64 @@ void _setContentType(Map<String, String> headers, String value) {
 /// Kept for callers that only need the encoded body.
 Object? encodeHttpBody(Object? body, Map<String, String>? headers) {
   return prepareHttpBody(body, headers).body;
+}
+
+bool _isRedirectStatus(int status) =>
+    status == 301 ||
+    status == 302 ||
+    status == 303 ||
+    status == 307 ||
+    status == 308;
+
+/// Follows redirects one hop at a time so Set-Cookie on a 302 is stored
+/// before the next request. The cookie interceptor records each hop.
+Future<http.Response> followRedirectsCapturingCookies({
+  required Client client,
+  required String method,
+  required String url,
+  required Map<String, String>? headers,
+  required Object? body,
+  required Duration timeout,
+  required bool followRedirects,
+  required int maxRedirects,
+}) async {
+  var currentMethod = method;
+  var currentUrl = url;
+  var currentBody = body;
+  http.Response? response;
+  for (var hop = 0; hop <= maxRedirects; hop++) {
+    final uri = Uri.parse(currentUrl);
+    final request = http.Request(currentMethod, uri)
+      ..followRedirects = false
+      ..headers.addAll(headers ?? const {});
+    if (currentBody != null &&
+        currentMethod != 'GET' &&
+        currentMethod != 'HEAD') {
+      if (currentBody is String) {
+        request.body = currentBody;
+      } else if (currentBody is List<int>) {
+        request.bodyBytes = currentBody;
+      } else {
+        request.body = currentBody.toString();
+      }
+    }
+    final streamed = await client.send(request).timeout(timeout);
+    response = await http.Response.fromStream(streamed);
+    if (!followRedirects || !_isRedirectStatus(response.statusCode)) {
+      return response;
+    }
+    final location = response.headers['location'];
+    if (location == null || location.trim().isEmpty) return response;
+    currentUrl = uri.resolve(location).toString();
+    if (response.statusCode == 303 ||
+        ((response.statusCode == 301 || response.statusCode == 302) &&
+            currentMethod != 'GET' &&
+            currentMethod != 'HEAD')) {
+      currentMethod = 'GET';
+      currentBody = null;
+    }
+  }
+  return response!;
 }
 
 Future<String> _sendHttp(

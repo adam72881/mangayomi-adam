@@ -38,6 +38,9 @@ void main() {
           url: i.isEven ? '/v$i.mp4' : '/p$i.jpg',
         ),
     ];
+    // Warm the filter once so the timed pass is the in-memory work, not
+    // the first call on a cold isolate.
+    visibleFolderEntries(entries);
     final before = Stopwatch()..start();
     final copy = List<MChapter>.of(entries);
     before.stop();
