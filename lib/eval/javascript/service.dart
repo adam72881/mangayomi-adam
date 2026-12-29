@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter_qjs/flutter_qjs.dart';
 import 'package:mangayomi/eval/javascript/dom_selector.dart';
 import 'package:mangayomi/eval/javascript/js_errors.dart';
+import 'package:mangayomi/services/diagnostics/diagnosis_log.dart';
 import 'package:mangayomi/eval/http_response_extensions.dart';
 import 'package:mangayomi/eval/javascript/extractors.dart';
 import 'package:mangayomi/eval/javascript/http.dart';
@@ -327,6 +328,14 @@ var extention = new DefaultExtension();
   /// a JSON parse failure, neither of which says which source broke or why.
   void _throwIfError(JsEvalResult result, String what) {
     if (!result.isError) return;
+    final location = parseJsErrorLocation(result.stringResult);
+    recordDiagnosis(
+      kind: 'js-error',
+      sourceName: source.name,
+      functionName: location.functionName ?? what,
+      line: location.line,
+      message: result.stringResult,
+    );
     throw Exception(
       jsExtensionErrorMessage(
         sourceName: source.name ?? 'unknown',

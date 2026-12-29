@@ -26,6 +26,7 @@ import 'package:mangayomi/services/remote_webview/remote_webview_host.dart';
 import 'package:mangayomi/utils/localized_message.dart';
 import 'package:mangayomi/utils/constant.dart';
 import 'package:mangayomi/utils/error_toast.dart';
+import 'package:mangayomi/services/diagnostics/diagnosis_log.dart';
 import 'package:mangayomi/services/source_login_store.dart';
 
 flutter_inappwebview.WebViewEnvironment? webViewEnvironment;
@@ -436,6 +437,12 @@ class LoggerInterceptor extends InterceptorContract {
   Future<BaseResponse> interceptResponse({
     required BaseResponse response,
   }) async {
+    recordDiagnosis(
+      kind: 'http',
+      sourceName: sourceName,
+      message:
+          '${response.request?.method ?? ''} ${response.request?.url ?? ''} -> ${response.statusCode}',
+    );
     if (showCloudFlareError) {
       final cloudflare = isCloudflare(response);
       final content =

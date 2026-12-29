@@ -9,6 +9,7 @@ import 'package:mangayomi/eval/model/m_bridge.dart';
 import 'package:mangayomi/repositories/source_repository.dart';
 import 'package:mangayomi/models/manga.dart';
 import 'package:mangayomi/modules/main_view/providers/tv_mode_provider.dart';
+import 'package:mangayomi/modules/more/settings/browse/diagnosis_screen.dart';
 import 'package:mangayomi/modules/more/settings/browse/providers/browse_state_provider.dart';
 import 'package:mangayomi/modules/browse/widgets/extension_server_warning_banner.dart';
 import 'package:mangayomi/providers/l10n_providers.dart';
@@ -115,6 +116,16 @@ class BrowseSScreen extends ConsumerWidget {
                 onChanged: (v) =>
                     ref.read(developerModeStateProvider.notifier).set(v),
               ),
+              if (developerMode)
+                ShioriSettingRow(
+                  title: 'Diagnosi',
+                  subtitle: 'Console, richieste e test delle API JS',
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const DiagnosisScreen(),
+                    ),
+                  ),
+                ),
             ],
           ),
           ShioriSettingsGroup(

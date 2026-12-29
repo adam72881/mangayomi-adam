@@ -8,6 +8,7 @@ import 'package:mangayomi/eval/lib.dart';
 import 'package:mangayomi/repositories/db.dart';
 import 'package:mangayomi/models/source.dart';
 import 'package:mangayomi/providers/storage_provider.dart';
+import 'package:mangayomi/services/diagnostics/diagnosis_log.dart';
 import 'package:mangayomi/services/http/m_client.dart';
 import 'package:mangayomi/services/source_login.dart';
 import 'package:mangayomi/utils/log/log.dart';
@@ -42,6 +43,7 @@ class _IsolateWorker {
         completer.complete(message);
       }
       if (message is String) {
+        if (recordDiagnosisLine(message)) return;
         final logged = redactHeadersInText(message);
         if (logged.startsWith('LoggerLevel.warning:')) {
           Logger.add(

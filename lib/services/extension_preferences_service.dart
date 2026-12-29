@@ -5,6 +5,7 @@ import 'package:mangayomi/eval/model/source_preference.dart';
 import 'package:mangayomi/models/source.dart';
 import 'package:mangayomi/repositories/source_preference_repository.dart';
 import 'package:mangayomi/repositories/source_repository.dart';
+import 'package:mangayomi/services/diagnostics/diagnosis_log.dart';
 import 'package:mangayomi/services/get_source_preference.dart';
 
 import 'package:mangayomi/eval/aidoku/aidoku_ext_dart.dart' as aidoku;
@@ -17,7 +18,13 @@ void setPreferenceSetting(SourcePreference sourcePreference, Source source) {
   unawaited(
     sourcePreferenceRepository
         .save(sourcePreference, source, sourcePref)
-        .catchError((_) {}),
+        .catchError((error) {
+          recordDiagnosis(
+            kind: 'preference',
+            sourceName: source.name,
+            message: error.toString(),
+          );
+        }),
   );
 
   if ((source.sourceCodeLanguage == SourceCodeLanguage.aidoku ||

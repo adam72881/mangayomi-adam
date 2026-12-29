@@ -12,6 +12,7 @@ import 'package:flutter/widgets.dart';
 import 'package:http_client_helper/http_client_helper.dart';
 import 'package:mangayomi/providers/storage_provider.dart';
 import 'package:mangayomi/repositories/settings_repository.dart';
+import 'package:mangayomi/services/diagnostics/diagnosis_log.dart';
 import 'package:mangayomi/services/http/m_client.dart';
 import 'package:mangayomi/utils/avif.dart';
 import 'package:path/path.dart';
@@ -419,6 +420,11 @@ class CustomExtendedNetworkImageProvider
         _failedUntil[md5Key] = DateTime.now().add(_failureMemo);
       }
       //result = await ui.instantiateImageCodec(kTransparentImage);
+      recordDiagnosis(
+        kind: 'image',
+        message:
+            'Failed to load $url.${lastError != null ? ' Cause: $lastError' : ''}',
+      );
       return Future<ui.Codec>.error(
         StateError(
           'Failed to load $url.${lastError != null ? ' Cause: $lastError' : ''}',

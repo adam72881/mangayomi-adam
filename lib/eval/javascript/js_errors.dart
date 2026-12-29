@@ -27,6 +27,18 @@ String jsExtensionErrorMessage({
   required String reported,
 }) {
   final detail = reported.trim();
-  return 'Extension "$sourceName" failed while $whileDoing'
+  final location = _locationSuffix(detail);
+  return 'Extension "$sourceName" failed while $whileDoing$location'
       '${detail.isEmpty ? '' : ': $detail'}';
+}
+
+String _locationSuffix(String reported) {
+  final match = RegExp(
+    r'at\s+([A-Za-z0-9_$.]+)\s+\(([^)]*?):(\d+)(?::\d+)?\)',
+  ).firstMatch(reported);
+  if (match == null) return '';
+  final functionName = match[1];
+  final line = match[3];
+  if (functionName == null && line == null) return '';
+  return ' (${[?functionName, if (line != null) 'line $line'].join(', ')})';
 }

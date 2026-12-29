@@ -13,6 +13,7 @@ import 'package:js_packer/js_packer.dart';
 import 'package:mangayomi/eval/http_response_extensions.dart';
 import 'package:mangayomi/eval/model/m_bridge.dart';
 import 'package:mangayomi/providers/storage_provider.dart';
+import 'package:mangayomi/services/diagnostics/diagnosis_log.dart';
 import 'package:mangayomi/services/http/m_client.dart';
 import 'package:mangayomi/services/http/hls_proxy.dart';
 import 'package:mangayomi/utils/cryptoaes/js_unpacker.dart';
@@ -72,6 +73,14 @@ class JsUtils {
               final data = jsonDecode(res.body) as Map<String, dynamic>;
               return data['result']?.toString() ?? '';
             }
+            recordDiagnosis(
+              kind: 'webview',
+              message: 'WebView script failed with HTTP ${res.statusCode}',
+            );
+            return '';
+          })
+          .catchError((error) {
+            recordDiagnosis(kind: 'webview', message: error.toString());
             return '';
           });
     });

@@ -47,6 +47,7 @@ import 'package:mangayomi/modules/widgets/progress_center.dart';
 import 'package:mangayomi/providers/l10n_providers.dart';
 import 'package:mangayomi/services/aniskip.dart';
 import 'package:mangayomi/services/get_video_list.dart';
+import 'package:mangayomi/services/diagnostics/diagnosis_log.dart';
 import 'package:mangayomi/services/source_error_message.dart';
 import 'package:mangayomi/services/torrent_server.dart';
 import 'package:mangayomi/utils/extensions/build_context_extensions.dart';
@@ -733,6 +734,7 @@ class _AnimeStreamPageState extends riv.ConsumerState<AnimeStreamPage>
     );
     _playerErrorSub = _player.stream.error.listen((error) {
       reportPlaybackError(error);
+      recordDiagnosis(kind: 'player', message: error);
       unawaited(_recoverExpiredVideo(error));
     });
     _tracksSub = _player.stream.tracks.listen((_) {
