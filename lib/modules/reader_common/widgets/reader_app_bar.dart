@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:mangayomi/services/photo_filter.dart' show PhotoAlbumChapter;
 import 'package:mangayomi/models/chapter.dart';
 import 'package:mangayomi/modules/reader_common/widgets/btn_chapter_list_dialog.dart';
 import 'package:mangayomi/providers/reader_state_provider.dart';
@@ -132,17 +133,18 @@ class ReaderAppBar extends ConsumerWidget {
                           context.l10n.chapters,
                           chapter,
                         ),
-                      IconButton(
-                        onPressed: onBookmarkPressed,
-                        tooltip: isBookmarked
-                            ? context.l10n.remove_bookmark
-                            : context.l10n.bookmark,
-                        icon: Icon(
-                          Symbols.bookmark_rounded,
-                          fill: isBookmarked ? 1 : 0,
-                          color: isBookmarked ? tokens.color.accentInk : null,
+                      if (chapter is! PhotoAlbumChapter)
+                        IconButton(
+                          onPressed: onBookmarkPressed,
+                          tooltip: isBookmarked
+                              ? context.l10n.remove_bookmark
+                              : context.l10n.bookmark,
+                          icon: Icon(
+                            Symbols.bookmark_rounded,
+                            fill: isBookmarked ? 1 : 0,
+                            color: isBookmarked ? tokens.color.accentInk : null,
+                          ),
                         ),
-                      ),
                       if (refresh != null || webView != null)
                         ShioriMenuButton(
                           tooltip: MaterialLocalizations.of(context)

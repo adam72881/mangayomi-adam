@@ -1,3 +1,5 @@
+import 'package:mangayomi/services/torrent_status.dart';
+
 /// A playback failure the player can show instead of spinning forever.
 class PlaybackErrorMessage {
   const PlaybackErrorMessage({required this.reason, required this.detail});
@@ -7,10 +9,51 @@ class PlaybackErrorMessage {
 }
 
 /// Classifies a player, playlist, or network failure into an Italian reason.
+PlaybackErrorMessage torrentPlaybackError(String error, TorrentStatus? status) {
+  final text = error.toLowerCase();
+  String reason;
+  if (text.contains('connection refused') || text.contains('non risponde')) {
+    reason = 'Il motore torrent locale non risponde. Riprova.';
+  } else if (text.contains('metadati')) {
+    reason = 'Metadati del torrent non ancora ricevuti. Riprova più tardi.';
+  } else if (text.contains('codec') ||
+      text.contains('decoder') ||
+      text.contains('unsupported')) {
+    reason = 'Il lettore non supporta il formato del video.';
+  } else if (status == null) {
+    reason =
+        'Impossibile aprire il flusso locale. Stato dei peer non disponibile.';
+  } else if (status.transferred > 0 || status.bytesDownloaded > 0) {
+    reason =
+        'Sono arrivati dati, ma il lettore non ha aperto il video. Riprova.';
+  } else if (status.peers == 0 && status.activePeers == 0) {
+    reason = 'Nessun peer trovato finora. Riprova più tardi.';
+  } else if (status.activePeers == 0) {
+    reason = 'Peer noti: ${status.peers}. Nessuno è connesso. Riprova.';
+  } else {
+    reason =
+        'Peer connessi: ${status.activePeers}. Non sono ancora arrivati dati del video. Riprova.';
+  }
+  // Nel messaggio copiabile non esporre il nome del file né il magnet.
+  final detail = error.replaceAll(
+    RegExp(
+      r'(?:https?://127\.0\.0\.1:\d+/torrent/|magnet:\?)[^\r\n]*',
+      caseSensitive: false,
+    ),
+    '[flusso locale]',
+  );
+  return PlaybackErrorMessage(reason: reason, detail: detail);
+}
+
 PlaybackErrorMessage describePlaybackError(String error) {
   final detail = error.trim();
   final lower = detail.toLowerCase();
 
+  if (lower.contains('/torrent/stream?') ||
+      lower.contains('motore torrent') ||
+      lower.contains('metadati del torrent')) {
+    return torrentPlaybackError(error, null);
+  }
   if (lower.contains('master') && lower.contains('playlist')) {
     return PlaybackErrorMessage(
       reason: 'La playlist principale del video non si è aperta.',
@@ -55,7 +98,9 @@ PlaybackErrorMessage describePlaybackError(String error) {
       detail: detail,
     );
   }
-  if (lower.contains('404') || lower.contains('410') || lower.contains('expired')) {
+  if (lower.contains('404') ||
+      lower.contains('410') ||
+      lower.contains('expired')) {
     return PlaybackErrorMessage(
       reason: 'Il link del video è scaduto o non esiste più.',
       detail: detail,
@@ -67,7 +112,9 @@ PlaybackErrorMessage describePlaybackError(String error) {
       detail: detail,
     );
   }
-  if (lower.contains('server') || lower.contains('502') || lower.contains('503')) {
+  if (lower.contains('server') ||
+      lower.contains('502') ||
+      lower.contains('503')) {
     return PlaybackErrorMessage(
       reason: 'Il server del video non ha risposto.',
       detail: detail,
@@ -80,10 +127,7 @@ PlaybackErrorMessage describePlaybackError(String error) {
     );
   }
   if (lower.contains('torrent') || lower.contains('peer')) {
-    return PlaybackErrorMessage(
-      reason: 'Il torrent non ha trovato abbastanza fonti.',
-      detail: detail,
-    );
+    return torrentPlaybackError(error, null);
   }
   return PlaybackErrorMessage(
     reason: 'Il video non si è avviato.',

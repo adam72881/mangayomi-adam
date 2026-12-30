@@ -43,7 +43,6 @@ import 'package:mangayomi/modules/manga/home/widget/saved_searches_sheet.dart';
 import 'package:mangayomi/modules/widgets/cover_grid_skeleton.dart';
 import 'package:mangayomi/modules/widgets/gridview_widget.dart';
 import 'package:mangayomi/utils/item_type_localization.dart';
-import 'package:marquee/marquee.dart';
 import 'package:super_sliver_list/super_sliver_list.dart';
 import 'package:mangayomi/modules/widgets/tv_menu.dart';
 import 'package:mangayomi/utils/platform_utils.dart';
@@ -211,7 +210,10 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
     _stopFilterReload();
     final revision = _filterEpoch;
     final token = _filterRequest = IsolateCancelToken();
-    final snapshot = copySourceFilters(_draft ?? filters);
+    // Chiedi i valori iniziali senza reinviare le scelte della vecchia fonte.
+    final snapshot = initial
+        ? <dynamic>[]
+        : copySourceFilters(_draft ?? filters);
     try {
       final options = await ref
           .read(browseServiceProvider)
@@ -231,7 +233,13 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
       supportsLatest = options.latest;
       final fresh = options.filters;
       if (fresh.isEmpty) return;
-      _defaultFilters = copySourceFilters(fresh);
+      // Alcune estensioni restituiscono la scelta corrente nel campo state.
+      // Non farla diventare il nuovo valore di Reset al cambio o alla riapertura.
+      if (snapshot.isEmpty ||
+          _defaultFilters.isEmpty ||
+          !listingFiltersActive(snapshot, _defaultFilters)) {
+        _defaultFilters = copySourceFilters(fresh);
+      }
       if (initial) {
         final restored = restoreSourceFilters(source.id ?? 0, fresh);
         // Non cambiare la chiave di una ricerca già in corso.
@@ -320,7 +328,10 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
             },
             onReset: () {
               _stopFilterReload();
-              update(() => _draft = copySourceFilters(_defaultFilters));
+              update(() {
+                _filterError = null;
+                _draft = copySourceFilters(_defaultFilters);
+              });
             },
             onApply: () {
               _stopFilterReload();
@@ -617,19 +628,27 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
                         ? "${source.name}"
                         : "${context.l10n.local_source} ${source.itemType.localized(context.l10n)}",
                   ),
-                  source.notes != null && source.notes!.isNotEmpty
-                      ? SizedBox(
-                          height: 20,
-                          child: Marquee(
-                            text: l10n.extension_notes(source.notes!),
-                            style: context.shiori.text.meta,
-                            blankSpace: 40.0,
-                            velocity: 30.0,
-                            pauseAfterRound: const Duration(seconds: 1),
-                            startPadding: 10.0,
-                          ),
-                        )
-                      : Container(),
+                  if (source.notes?.trim().isNotEmpty ?? false)
+                    InkWell(
+                      onTap: () => showShioriSheet<void>(
+                        context,
+                        title: source.name ?? '',
+                        builder: (context) => Padding(
+                          padding: const EdgeInsets.all(ShioriSpace.s16),
+                          child: Text(l10n.extension_notes(source.notes!)),
+                        ),
+                      ),
+                      child: Text(
+                        [
+                          if (source.version?.isNotEmpty == true)
+                            'v${source.version}',
+                          'Note della fonte',
+                        ].join(' · '),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: context.shiori.text.meta,
+                      ),
+                    ),
                 ],
               ),
         leading: !_isSearch ? null : Container(),
@@ -879,9 +898,12 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
                       } else if (_hasNextPage && !data!.hasNextPage) {
                         _listing.hasNextPage = false;
                       }
-                      if (_mangaList.isEmpty && data!.list.isNotEmpty) {
-                        _mangaList.addAll(visibleBrowseEntries(data.list));
-                        _requestMissingCovers(data.list);
+                      if (_listing.page == 1 &&
+                          _mangaList.isEmpty &&
+                          data!.list.isNotEmpty) {
+                        final visible = visibleBrowseEntries(data.list);
+                        _mangaList.addAll(visible);
+                        _requestMissingCovers(visible);
                       }
                       Widget buildProgressIndicator() {
                         if (_listing.loadMoreError != null) {
@@ -930,10 +952,19 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
                               );
                       }
 
-                      if (_mangaList.isEmpty && !_hasNextPage) {
+                      if (_mangaList.isEmpty) {
+                        if (_isLoading) return const ProgressCenter();
+                        final retry = _listing.loadMoreError;
                         return ShioriEmptyState(
                           icon: Symbols.search_off_rounded,
                           title: l10n.no_result,
+                          message:
+                              retry ??
+                              (_hasNextPage ? l10n.page(_listing.page) : null),
+                          actionLabel: _hasNextPage
+                              ? (retry == null ? l10n.load_more : l10n.retry)
+                              : null,
+                          onAction: _hasNextPage ? _retryLoadMore : null,
                           compact: true,
                         );
                       }

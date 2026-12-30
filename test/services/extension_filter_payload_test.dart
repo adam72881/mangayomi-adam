@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_qjs/flutter_qjs.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -7,6 +8,7 @@ import 'package:mangayomi/eval/model/filter.dart';
 import 'package:mangayomi/models/source.dart';
 import 'package:mangayomi/services/isolate_service.dart';
 import 'package:mangayomi/services/browse_listing_state.dart';
+import 'package:mangayomi/services/extension_cache.dart';
 import 'package:mangayomi/services/saved_source_filters.dart';
 
 /// PMVHaven's getFilterList, as published in src/pmvhaven.js. Every entry is a
@@ -86,6 +88,72 @@ Source _source(String code) => Source(
 )..sourceCodeLanguage = SourceCodeLanguage.javascript;
 
 void main() {
+  const gofilePath = String.fromEnvironment('GOFILE_SOURCE');
+  if (gofilePath.isNotEmpty) {
+    test(
+      'Gofile: riapri, Feed, pagina successiva e Reset con QuickJS',
+      () async {
+        final source = _source('''${File(gofilePath).readAsStringSync()}
+const testPrefs = new Map();
+SharedPreferences.prototype.getString = (k, d) => testPrefs.get(k) || d;
+SharedPreferences.prototype.setString = (k, v) => testPrefs.set(k, v);
+let feedCalls = 0;
+Client.prototype.get = async function (url) {
+  if (url === BK_CATALOG + '/categories') {
+    return { statusCode: 200, body: '<main><a href="/category/monti">Monti 12 albums</a></main>' };
+  }
+  if (url !== GOFILE_FEED_URL) throw new Error('Richiesta inattesa');
+  feedCalls++;
+  const posts = Array.from({length: 3000}, (_, i) => {
+    const link = 'https://gofile.io/d/Viaggio' + i;
+    return { gofile_links: [link], gofile_titles: { [link]: 'Alpi ' + i }, text: 'z'.repeat(540) };
+  });
+  return { statusCode: 200, body: JSON.stringify({ posts }) };
+};
+''');
+        extensionCache.clear(source.id!);
+        addTearDown(() => extensionCache.clear(source.id!));
+        final service = JsExtensionService(source);
+        addTearDown(service.dispose);
+        SelectFilter field(List<dynamic> list, String name) =>
+            list.whereType<SelectFilter>().singleWhere((f) => f.name == name);
+        void choose(List<dynamic> list, String name, String value) {
+          final f = field(list, name);
+          final index = f.values.indexWhere((v) => v.value == value);
+          expect(index, greaterThanOrEqualTo(0));
+          f.state = index;
+        }
+
+        final draft = (await service.getFilterListAsync()).filters;
+        choose(draft, 'Categoria Bunkr Search', 'monti');
+        choose(draft, 'Consigliati', 'it');
+        choose(draft, 'Cosa cerco', 'gofile-feed');
+        final refreshed = await service.getFilterListAsync(
+          context: {'filters': copySourceFilters(draft)},
+        );
+        final initial = copySourceFilters(refreshed.filters);
+        final selection = mergeSavedFilterList(refreshed.filters, draft);
+        expect(listingFiltersActive(selection, initial), isTrue);
+        final page = await service.search('', 1, selection);
+        expect(page.list, hasLength(25));
+        expect(page.list.first.name, 'Alpi 0');
+        expect(page.hasNextPage, isTrue);
+        final second = await service.search('', 2, selection);
+        expect(second.list.first.name, 'Alpi 25');
+        final matching = await service.search('alpi 2999', 1, selection);
+        expect(matching.list.single.name, 'Alpi 2999');
+        expect(service.runtime.evaluate('feedCalls').stringResult, '1');
+
+        final reset = copySourceFilters(initial);
+        final mode = field(reset, 'Cosa cerco');
+        expect(mode.values[mode.state].value, 'all');
+        expect(field(reset, 'Categoria Bunkr Search').state, 0);
+        expect(field(reset, 'Consigliati').state, 0);
+        expect(listingFiltersActive(reset, initial), isFalse);
+      },
+    );
+  }
+
   test(
     '139: un errore durante la lettura dei filtri non rilancia il metodo',
     () async {

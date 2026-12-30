@@ -96,22 +96,42 @@ class SourceBrowserCheck {
     onStarted?.call();
   }
 
+  // Un elenco può consultare più URL. Se la fonte recupera con una seconda
+  // risposta, non attribuire il successivo errore alla vecchia verifica.
+  void receivedResponse(Uri? address, int status) {
+    if (address == null || status < 200 || status >= 600) return;
+    if (blocked && address.host == blockedHost) {
+      blocked = false;
+      blockedHost = null;
+      blockedPage = null;
+    }
+    if (started && !blocked) {
+      note('Controllo concluso su ${address.host}: HTTP $status.');
+      started = false;
+    }
+  }
+
   String failure(Object error, String? base, {String? api}) {
     final message = error.toString();
+    final marker = message.contains('NEEDS_USER_VERIFICATION');
+    if (!marker &&
+        RegExp(
+          r'\b(?:401|404|410|429|451|timeout|timed out|annullata)\b|accesso negato|connessione non riuscita|failed host lookup|NOT_LOGGED_IN|LOGIN_FAILED',
+          caseSensitive: false,
+        ).hasMatch(message)) {
+      return message;
+    }
+    if (manualRetry && (blocked || marker)) {
+      return 'Il sito non ha confermato la verifica. Riprova più tardi.';
+    }
     // Il segnale generico della fonte può indicare la home, ma il controllo
     // ricevuto dal client riguarda l'API dichiarata. Un captcha esplicito
     // del forum ha invece il proprio indirizzo e non va sostituito.
     final page = declaredApiPage(Uri.tryParse(blockedPage ?? ''), api, base);
     if (blocked && page != null) {
-      if (manualRetry) {
-        return 'Cloudflare: ${Uri.parse(page).host} richiede ancora la verifica.';
-      }
       return 'NEEDS_USER_VERIFICATION $page Cloudflare: verifica richiesta dal sito.';
     }
-    if (!blocked ||
-        message.contains('NEEDS_USER_VERIFICATION') ||
-        base == null ||
-        !base.startsWith('https://')) {
+    if (!blocked || marker || base == null || !base.startsWith('https://')) {
       return message;
     }
     final uri = Uri.tryParse(base);
@@ -388,6 +408,47 @@ class MClient {
     await ensureCookieJar();
     cookieJar.clearHost(Uri.parse(url).host);
     await persistCookieJar();
+  }
+
+  /// Disconnette solo il sito scelto, senza svuotare tutto il browser.
+  static Future<void> clearBrowserLogin(String url) async {
+    final site = Uri.parse(url);
+    if (site.scheme != 'https' || site.host.isEmpty) {
+      throw ArgumentError('Origine di accesso non valida');
+    }
+    try {
+      if (!Platform.isLinux) {
+        final manager = flutter_inappwebview.CookieManager.instance(
+          webViewEnvironment: webViewEnvironment,
+        );
+        final target = flutter_inappwebview.WebUri(url);
+        // iOS richiede i valori esatti del dominio e del percorso. Evita
+        // anche le corrispondenze per solo suffisso restituite dal sistema.
+        bool applies(flutter_inappwebview.Cookie cookie) {
+          final domain = cookie.domain ?? '';
+          if (domain.isEmpty) return Platform.isAndroid;
+          final name = domain.replaceFirst(RegExp(r'^\.'), '');
+          return registrableDomain(name) == registrableDomain(site.host) &&
+              domainMatches(site.host, name, hostOnly: !domain.startsWith('.'));
+        }
+
+        final cookies = await manager.getCookies(url: target);
+        final scopes = {
+          for (final cookie in cookies.where(applies))
+            (cookie.domain, cookie.path ?? '/'),
+        };
+        for (final (domain, path) in scopes) {
+          await manager.deleteCookies(url: target, domain: domain, path: path);
+        }
+        if ((await manager.getCookies(url: target)).any(applies)) {
+          throw StateError('Il sito ha ancora una sessione nel browser.');
+        }
+      }
+    } finally {
+      await ensureCookieJar();
+      cookieJar.clearBrowserSession(site.host);
+      await persistCookieJar();
+    }
   }
 
   static Future<void> captureResponseCookies(BaseResponse response) async {
@@ -669,16 +730,14 @@ class LoggerInterceptor extends InterceptorContract {
         Logger.add(LoggerLevel.info, content);
       }
       final check = SourceBrowserCheck.current;
-      if (check != null && check.started && !cloudflare) {
-        check.note(
-          'Cloudflare: risposta dopo il controllo, HTTP ${response.statusCode}.',
-        );
-        check.started = false;
+      if (!cloudflare) {
+        check?.receivedResponse(response.request?.url, response.statusCode);
       }
       if (cloudflare) {
         if (check != null) {
           check.blocked = true;
           check.blockedHost = response.request?.url.host;
+          check.blockedPage = null;
           check.note(
             'Cloudflare: verifica ancora richiesta (HTTP ${response.statusCode}).',
           );
@@ -794,12 +853,39 @@ String _cloudflareErrorMessage(BaseResponse response, {String? sourceName}) {
   return '$subject: verifica Cloudflare richiesta (HTTP ${response.statusCode}).';
 }
 
-final _cloudflareInterstitial = RegExp(
-  r'_cf_chl_opt|challenge-platform/scripts|cf-browser-verification|just a moment',
+final _challengeTitle = RegExp(
+  r'<title\b[^>]*>\s*(?:Just a moment|Un attimo|Checking your browser)[.…\s]*</title\s*>',
   caseSensitive: false,
 );
 
+// Evita di decodificare un intero catalogo o un file binario per
+// controllare un documento di verifica. Un JSON non è un documento HTML.
+String _responseStart(BaseResponse response) {
+  if (response is! http.Response) return '';
+  final bytes = response.bodyBytes;
+  final length = min(bytes.length, 32768);
+  var start =
+      length >= 3 && bytes[0] == 0xef && bytes[1] == 0xbb && bytes[2] == 0xbf
+      ? 3
+      : 0;
+  while (start < length && bytes[start] <= 32) {
+    start++;
+  }
+  if (start == length) return '';
+  if (bytes[start] != 60) return String.fromCharCode(bytes[start]);
+  return utf8.decode(
+    Uint8List.sublistView(bytes, start, length),
+    allowMalformed: true,
+  );
+}
+
 bool isCloudflare(BaseResponse response) {
+  final code = response.statusCode;
+  if (code == 429 || code == 401 || code == 451) return false;
+  // Una descrizione o un errore JSON possono citare esattamente le parole
+  // della verifica. Controllare il documento, non stringhe dei risultati.
+  final body = _responseStart(response);
+  if (body.startsWith('{') || body.startsWith('[')) return false;
   // L'intestazione esplicita vale anche per una risposta HTML con stato 200.
   var sawMitigatedHeader = false;
   for (final entry in response.headers.entries) {
@@ -813,16 +899,19 @@ bool isCloudflare(BaseResponse response) {
     }
   }
   if (sawMitigatedHeader) return false;
-  final body = response is http.Response ? response.body : '';
-  if (response.statusCode != 403 && response.statusCode != 503) {
-    return response.statusCode == 200 &&
-        body.contains('_cf_chl_opt') &&
-        RegExp(
-          r'<title[^>]*>\s*(Just a moment|Un attimo)',
-          caseSensitive: false,
-        ).hasMatch(body);
+  if (code != 200 && code != 403 && code != 503) return false;
+  if (!body.startsWith('<')) return false;
+  final head = body
+      .split(RegExp(r'</head\s*>|<body\b', caseSensitive: false))
+      .first;
+  if (_challengeTitle.hasMatch(head) &&
+      (body.contains('_cf_chl_opt') ||
+          body.contains('cf-browser-verification') ||
+          body.contains('challenge-platform/') ||
+          code == 403 ||
+          code == 503)) {
+    return true;
   }
-  if (_cloudflareInterstitial.hasMatch(body)) return true;
   return isDdosGuardChallenge(response);
 }
 
@@ -833,10 +922,11 @@ bool isDdosGuardChallenge(BaseResponse response) {
       .where((entry) => entry.key.trim().toLowerCase() == 'server')
       .map((entry) => entry.value.toLowerCase())
       .join(' ');
-  final body = response is http.Response ? response.body.toLowerCase() : '';
-  return server.contains('ddos-guard') ||
-      body.contains('ddos-guard') ||
-      body.contains('ddosguard');
+  if (!server.contains('ddos-guard')) return false;
+  final body = _responseStart(response).toLowerCase();
+  return RegExp(
+    r'<(?:title|html)\b[^>]*>\s*ddos-?guard\s*</|/check\.ddos-guard\.net/',
+  ).hasMatch(body);
 }
 
 class ResolveCloudFlareChallenge extends RetryPolicy {
@@ -1074,18 +1164,28 @@ bool completedBrowserCheck({
   required String? title,
   required bool sameOrigin,
   int? mainFrameStatus,
+  String? mimeType,
   bool challenge = false,
-}) =>
-    !challenge &&
-    (mainFrameStatus == null
-        ? changed
-        : mainFrameStatus >= 200 && mainFrameStatus < 300) &&
-    sameOrigin &&
-    title != null &&
-    !RegExp(
-      'Just a moment|Un attimo|Attention Required|Verifica richiesta|Checking your browser',
-      caseSensitive: false,
-    ).hasMatch(title);
+}) {
+  if (challenge || !sameOrigin) return false;
+  if (mainFrameStatus == null) {
+    if (!changed) return false;
+  } else if (mainFrameStatus < 200 || mainFrameStatus >= 300) {
+    return false;
+  }
+  final type = mimeType?.split(';').first.trim().toLowerCase() ?? '';
+  if (mainFrameStatus == 200 &&
+      (type == 'application/json' || type.endsWith('+json'))) {
+    // WKWebView può non avere un titolo quando mostra dati API. Non è
+    // un'autorizzazione: sarà la nuova richiesta a validare i dati.
+    return true;
+  }
+  return title != null &&
+      !RegExp(
+        'Just a moment|Un attimo|Attention Required|Verifica richiesta|Checking your browser',
+        caseSensitive: false,
+      ).hasMatch(title);
+}
 
 // Una sola pagina del sito per le verifiche contemporanee. Si condivide
 // soltanto l'esito temporaneo, non il contenuto né i dati del browser.
@@ -1141,6 +1241,7 @@ Future<({bool ready, bool stale})> _readBrowserPage(
   final done = Completer<bool>();
   bool stale = false;
   int? status;
+  String? mimeType;
   bool stillChecking = false;
   try {
     final webUri = flutter_inappwebview.WebUri(url);
@@ -1170,6 +1271,7 @@ Future<({bool ready, bool stale})> _readBrowserPage(
       onLoadStart: (controller, current) async {
         load++;
         status = null;
+        mimeType = null;
         stillChecking = false;
       },
       onNavigationResponse: (controller, navigation) async {
@@ -1180,6 +1282,7 @@ Future<({bool ready, bool stale})> _readBrowserPage(
               uri.scheme == 'https' &&
               uri.origin == webUri.origin) {
             status = response?.statusCode;
+            mimeType = response?.mimeType;
             stillChecking =
                 response?.headers?.entries.any(
                   (entry) =>
@@ -1207,6 +1310,7 @@ Future<({bool ready, bool stale})> _readBrowserPage(
                     current.scheme == 'https' &&
                     current.origin == webUri.origin,
                 mainFrameStatus: status,
+                mimeType: mimeType,
                 challenge: stillChecking,
               )) {
             return;

@@ -9,11 +9,14 @@ bool playbackWatchdogFailed({
   return true;
 }
 
-/// The torrent reopen is only for a start that never happened.
+// Non riaprire una lettura solo perché è lenta. Riprova al massimo una volta
+// se l'apertura è fallita e nel frattempo sono arrivati dati.
 bool torrentRetryNeeded({
   required bool playingTorrent,
   required bool playbackStarted,
-}) => playingTorrent && !playbackStarted;
+  required bool openFailed,
+  required bool receivedData,
+}) => playingTorrent && !playbackStarted && openFailed && receivedData;
 
 bool playbackHasStarted({required Duration position, required bool playing}) =>
     playing || position > Duration.zero;

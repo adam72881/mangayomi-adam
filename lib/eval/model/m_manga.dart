@@ -33,6 +33,7 @@ class MManga {
 
   // Anteprime temporanee: non sono episodi, né dati della libreria.
   final List<String> albumPhotos;
+  final String? emptyEpisodesMessage;
 
   static List<String> _photoUrls(Object? value) {
     if (value is! List) return const [];
@@ -73,6 +74,7 @@ class MManga {
     this.videoCount,
     this.imageCount,
     this.albumPhotos = const [],
+    this.emptyEpisodesMessage,
     this.hasDiscussion = false,
   });
 
@@ -100,6 +102,7 @@ class MManga {
       videoCount: (json['videoCount'] as num?)?.toInt(),
       imageCount: (json['imageCount'] as num?)?.toInt(),
       albumPhotos: _photoUrls(json['albumPhotos']),
+      emptyEpisodesMessage: json['emptyEpisodesMessage']?.toString(),
       hasDiscussion: json['hasDiscussion'] == true,
       episodePage: first,
       chapters:

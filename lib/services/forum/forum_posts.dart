@@ -22,6 +22,11 @@ class ForumPageCursor {
 
 final forumPageCursors = <String, ForumPageCursor>{};
 
+void clearForumSession(int sourceId) {
+  forumPageCache.clearSource(sourceId);
+  forumPageCursors.removeWhere((key, _) => key.startsWith('$sourceId|'));
+}
+
 typedef ForumPageLoader = Future<MForumPage?> Function({
   required String url,
   required int page,
@@ -67,6 +72,7 @@ Future<MForumPage?> loadForumPage({
     );
     if (cached != null) return cached;
   }
+  final session = forumPageCache.sessionRevision(sourceId);
   final loaded = await loader(
     url: url,
     page: page,
@@ -74,7 +80,10 @@ Future<MForumPage?> loadForumPage({
     source: source,
     proxyServer: proxyServer,
   );
-  if (loaded == null) return null;
+  // Una risposta avviata prima di Accedi/Esci non appartiene alla nuova sessione.
+  if (loaded == null || session != forumPageCache.sessionRevision(sourceId)) {
+    return null;
+  }
   forumPageCache.set(
     sourceId: sourceId,
     url: url,

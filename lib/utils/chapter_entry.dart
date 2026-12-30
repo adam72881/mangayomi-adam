@@ -1,15 +1,35 @@
 import 'package:mangayomi/models/chapter.dart';
 
 const simpcitySourceId = 9284011652;
+const socialMediaGirlsSourceId = 9284011658;
+
+// L'estensione non può abilitare da sé le azioni riservate ai forum.
+bool isMediaForum(int? sourceId) =>
+    sourceId == simpcitySourceId || sourceId == socialMediaGirlsSourceId;
 
 // La destinazione è fissa: una discussione non può selezionare una sorgente
 // arbitraria, passare credenziali o cambiare l'host del servizio.
+final _gofileFolder = RegExp(
+  r'^https://gofile\.io/d/([A-Za-z0-9][A-Za-z0-9_-]{0,127})/?$',
+);
+final _bunkrAlbum = RegExp(
+  r'^https://bunkr\.(?:by|si|fi|cr|pk|ws|site|sx|black|ac|ci|ps|ph|ru)/a/([A-Za-z0-9_-]{1,128})/?$',
+);
+final _pixeldrainContent = RegExp(
+  r'^https://pixeldrain\.com/([ul])/([A-Za-z0-9]{1,128})/?$',
+);
+
 String? gofileForumPath(int? sourceId, String url) {
-  if (sourceId != simpcitySourceId) return null;
-  final match = RegExp(
-    r'^https://gofile\.io/d/([A-Za-z0-9][A-Za-z0-9_-]{0,127})/?$',
-  ).firstMatch(url);
-  return match == null ? null : '/d/${match[1]}';
+  if (!isMediaForum(sourceId) || url.length > 180) return null;
+  final gofile = _gofileFolder.firstMatch(url);
+  if (gofile != null) return '/d/${gofile[1]}';
+  // I codici sono gli stessi usati da Gofile nella libreria. Non trasferire
+  // alla seconda estensione host, opzioni o sessione della discussione.
+  final album = _bunkrAlbum.firstMatch(url);
+  if (album != null) return '/bk/bk~a~${album[1]}';
+  final pixel = _pixeldrainContent.firstMatch(url);
+  if (pixel != null) return '/pd/pd~${pixel[1] == 'l' ? 'l' : 'f'}~${pixel[2]}';
+  return null;
 }
 
 // A parità di istante l'ID locale dipende dal momento di inserimento, non

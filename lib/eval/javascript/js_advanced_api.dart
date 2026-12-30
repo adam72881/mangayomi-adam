@@ -6,6 +6,8 @@ import 'package:mangayomi/models/source.dart';
 import 'package:mangayomi/app_build.dart';
 import 'package:mangayomi/services/extension_cache.dart';
 import 'package:mangayomi/repositories/manga_repository.dart';
+import 'package:mangayomi/utils/chapter_entry.dart';
+import 'package:mangayomi/services/photo_filter.dart' show gofileSourceId;
 
 /// Optional APIs a source can call: capability flags and a small cache.
 void installJsAdvancedApi(
@@ -83,6 +85,8 @@ globalThis.mangayomi = {
     "isInLibrary",
     "episodeResume",
     "albumPhotos",
+    ${sourceId == gofileSourceId ? '"albumReader",' : ''}
+    ${isMediaForum(sourceId) ? '"forumMedia",' : ''}
     "forumFolders",
     "forumPreviews"
   ],

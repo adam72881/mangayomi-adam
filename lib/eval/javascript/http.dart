@@ -763,6 +763,7 @@ Future<http.Response> followRedirectsCapturingCookies({
         url: uri.origin,
       );
     }
+    check?.receivedResponse(uri, response.statusCode);
     if (!followRedirects || !_isRedirectStatus(response.statusCode)) {
       return response;
     }
@@ -791,7 +792,9 @@ Future<String> _sendHttp(
   final headers = call.headers;
   final body = call.body;
   final timeout = call.timeout;
-  final allowRetry = httpMethodMayRetry(method, retry: call.retry);
+  final allowRetry =
+      SourceBrowserCheck.current?.manualRetry != true &&
+      httpMethodMayRetry(method, retry: call.retry);
 
   final reqcopyWith = args.length > 1 && args[1] is Map
       ? (args[1] as Map).toMapStringDynamic

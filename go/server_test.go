@@ -4,13 +4,18 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/anacrolix/torrent"
+	"github.com/anacrolix/torrent/bencode"
+	"github.com/anacrolix/torrent/metainfo"
 )
 
 type fakeTorrentReader struct {
@@ -232,5 +237,135 @@ func TestCacheAttendeElencoFile(t *testing.T) {
 	}
 	if cacheTorrentMetadata(nil) != nil {
 		t.Fatal("Un torrent assente non deve produrre metadati")
+	}
+}
+
+// Due client reali isolati su loopback: niente tracker, rete esterna o dati di terzi.
+func clientDiProva(t *testing.T, directory string, seme bool) *torrent.Client {
+	t.Helper()
+	config := torrent.NewDefaultClientConfig()
+	config.DataDir = directory
+	config.ListenHost = func(string) string { return "127.0.0.1" }
+	config.ListenPort = 0
+	config.DisableIPv6 = true
+	config.DisableUTP = true
+	config.NoDHT = true
+	config.NoDefaultPortForwarding = true
+	config.DisableTrackers = true
+	config.DisablePEX = true
+	config.Seed = seme
+	c, err := torrent.NewClient(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { c.Close() })
+	return c
+}
+
+func TestRiproduzioneLocaleConPeerRitardato(t *testing.T) {
+	origine := t.TempDir()
+	nome := "Esempio 漢字 + prova [1] #2.mp4"
+	dati := bytes.Repeat([]byte("campione locale 0123456789abcdef"), 8192)
+	path := filepath.Join(origine, nome)
+	if err := os.WriteFile(path, dati, 0600); err != nil {
+		t.Fatal(err)
+	}
+	info := metainfo.Info{PieceLength: 16384}
+	if err := info.BuildFromFilePath(path); err != nil {
+		t.Fatal(err)
+	}
+	meta := metainfo.MetaInfo{}
+	meta.SetDefaults()
+	encoded, err := bencode.Marshal(info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta.InfoBytes = encoded
+	seme := clientDiProva(t, origine, true)
+	fileOrigine, err := seme.AddTorrent(&meta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fileOrigine.VerifyData()
+	lettore := clientDiProva(t, t.TempDir(), false)
+	file, err := lettore.AddTorrent(&meta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash := file.InfoHash().String()
+	prima, porta := torrentCli, listenPort
+	torrentCli, listenPort = lettore, 0
+	defer func() {
+		torrentCli, listenPort = prima, porta
+		torrentCache.Delete(hash)
+	}()
+	web := httptest.NewServer(setupRoutes())
+	defer web.Close()
+	client := web.Client()
+	client.Timeout = 16 * time.Second
+	resp, err := client.Get(web.URL + "/torrent/play?infohash=" + hash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	playlist, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	righe := strings.Split(strings.TrimSpace(string(playlist)), "\n")
+	if err != nil || resp.StatusCode != 200 || len(righe) != 3 {
+		t.Fatalf("Elenco locale non valido: HTTP %d", resp.StatusCode)
+	}
+	if !strings.HasPrefix(righe[2], web.URL+"/torrent/stream?") {
+		t.Fatal("Indirizzo del lettore inatteso")
+	}
+	// Il lettore deve poter conoscere lunghezza e intervallo prima dell'arrivo
+	// del primo pezzo, senza interrompere e riaprire il trasferimento.
+	richiedi := func(intervallo string) *http.Response {
+		t.Helper()
+		richiesta, err := http.NewRequest(http.MethodGet, righe[2], nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		richiesta.Header.Set("Range", intervallo)
+		risposta, err := client.Do(richiesta)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { risposta.Body.Close() })
+		return risposta
+	}
+	pronto := make(chan struct{})
+	connesso := make(chan int, 1)
+	go func() {
+		select {
+		case <-pronto:
+		case <-time.After(2 * time.Second):
+		}
+		connesso <- file.AddClientPeer(seme)
+	}()
+	risposta := richiedi("bytes=0-4095")
+	if file.BytesCompleted() > 0 {
+		t.Error("Il server ha trattenuto le intestazioni fino all'arrivo dei dati")
+	}
+	close(pronto)
+	if <-connesso == 0 {
+		t.Fatal("Collegamento locale non avviato")
+	}
+	confronta := func(res *http.Response, attesi []byte) {
+		t.Helper()
+		payload, err := io.ReadAll(res.Body)
+		if res.StatusCode != 206 || res.Header.Get("Content-Type") != "video/mp4" ||
+			err != nil || !bytes.Equal(payload, attesi) {
+			t.Fatalf("Intervallo errato: HTTP %d, %d byte, %v", res.StatusCode, len(payload), err)
+		}
+	}
+	confronta(risposta, dati[:4096])
+	confronta(richiedi("bytes=-512"), dati[len(dati)-512:])
+	confronta(richiedi("bytes=20001-30000"), dati[20001:30001])
+	confronta(richiedi("bytes=0-"), dati)
+	stats := parseTorrentStats(file)
+	if stats.BytesReadUsefulData == 0 || stats.ConnectedSeeders > stats.ActivePeers {
+		t.Error("I contatori non corrispondono ai byte ricevuti o ai peer connessi")
+	}
+	if file.Files()[0].Priority() != torrent.PiecePriorityHigh {
+		t.Error("Persa la priorità scelta per il video in riproduzione")
 	}
 }

@@ -3,6 +3,7 @@ import 'package:mangayomi/l10n/generated/app_localizations.dart';
 import 'package:mangayomi/models/chapter.dart';
 import 'package:mangayomi/models/manga.dart';
 import 'package:mangayomi/repositories/settings_repository.dart';
+import 'package:mangayomi/services/photo_filter.dart' show PhotoAlbumChapter;
 import 'package:mangayomi/utils/chapter_recognition.dart';
 
 /// The series whose chapters are listed by number ("Chapter 12") rather
@@ -51,4 +52,19 @@ String chapterDisplayName(
   // The word is stored in lower case, for use inside sentences.
   final label = word.isEmpty ? word : word[0].toUpperCase() + word.substring(1);
   return '$label $shown';
+}
+
+// Nel lettore le gallerie temporanee non sono capitoli numerati. Tenere
+// qui la selezione per serie evita di ricalcolarla nei widget del lettore.
+String readerChapterTitle(
+  WidgetRef ref,
+  Chapter chapter,
+  Manga manga,
+  AppLocalizations l10n,
+) {
+  if (chapter is PhotoAlbumChapter) return chapter.name ?? '';
+  final byNumber = ref.watch(
+    chapterNumberDisplayProvider.select((ids) => ids.contains(manga.id)),
+  );
+  return chapterDisplayName(chapter, manga, l10n, byNumber: byNumber);
 }

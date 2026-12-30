@@ -14,6 +14,7 @@ import 'package:mangayomi/services/forum/forum_history_store.dart';
 import 'package:mangayomi/services/forum/forum_page_cache.dart';
 import 'package:mangayomi/services/forum/forum_posts.dart';
 import 'package:mangayomi/services/forum/forum_video.dart';
+import 'package:mangayomi/services/source_login.dart';
 import 'package:mangayomi/services/translation/mlkit_translation_engine.dart';
 import 'package:mangayomi/services/translation/translation_prefs_store.dart';
 import 'package:mangayomi/utils/utils.dart';
@@ -51,7 +52,9 @@ class _ForumDiscussionViewState extends ConsumerState<ForumDiscussionView> {
   bool _loading = true;
   bool _translating = false;
   bool _openingVideo = false;
+  int _pagesWithoutNewPosts = 0;
   int _request = 0;
+  late int _session;
   int _page = 1;
   int? _totalPages;
   String? _error;
@@ -65,6 +68,8 @@ class _ForumDiscussionViewState extends ConsumerState<ForumDiscussionView> {
   @override
   void initState() {
     super.initState();
+    _session = forumPageCache.sessionRevision(widget.manga.sourceId ?? 0);
+    sourceSessionRevision.addListener(_onSessionChanged);
     widget.controller.refresh = _refresh;
     widget.controller.jumpToPage = _jumpToPage;
     widget.controller.translatePage = _translatePage;
@@ -75,6 +80,7 @@ class _ForumDiscussionViewState extends ConsumerState<ForumDiscussionView> {
 
   @override
   void dispose() {
+    sourceSessionRevision.removeListener(_onSessionChanged);
     _saveTimer?.cancel();
     widget.scrollController.removeListener(_onScroll);
     widget.controller
@@ -83,6 +89,22 @@ class _ForumDiscussionViewState extends ConsumerState<ForumDiscussionView> {
       ..translatePage = null
       ..toggleVideoOnly = null;
     super.dispose();
+  }
+
+  void _onSessionChanged() {
+    final session = forumPageCache.sessionRevision(widget.manga.sourceId ?? 0);
+    if (!mounted || _session == session) return;
+    _session = session;
+    _posts.clear();
+    _translated.clear();
+    _pageByPost.clear();
+    _visited.clear();
+    _next = null;
+    _totalPages = null;
+    _page = 1;
+    _retry = _first;
+    _retryReplace = true;
+    unawaited(_loadPage(_first, replace: true, refresh: true));
   }
 
   Future<void> _open() async {
@@ -95,10 +117,6 @@ class _ForumDiscussionViewState extends ConsumerState<ForumDiscussionView> {
 
   void _onScroll() {
     if (!widget.scrollController.hasClients || _loading) return;
-    final position = widget.scrollController.position;
-    if (position.extentAfter < 320 && position.pixels > 0 && _error == null) {
-      _loadMore();
-    }
     _saveTimer?.cancel();
     _saveTimer = Timer(const Duration(milliseconds: 350), _saveScroll);
   }
@@ -151,7 +169,7 @@ class _ForumDiscussionViewState extends ConsumerState<ForumDiscussionView> {
       final proxy = ref.read(androidProxyServerStateProvider);
       final seen = replace ? <ForumRequest>{} : {..._visited};
       final ids = replace ? <String>{} : _posts.map((post) => post.id).toSet();
-      // Scavalca le pagine senza messaggi; dopo tre letture lascia il comando manuale.
+      // Non proseguire indefinitamente se il forum restituisce pagine vuote o ripetute.
       for (var attempt = 0; attempt < 3; attempt++) {
         if (!seen.add(request)) {
           throw Exception('La fonte ha ripetuto la stessa pagina.');
@@ -188,6 +206,12 @@ class _ForumDiscussionViewState extends ConsumerState<ForumDiscussionView> {
           _visited
             ..clear()
             ..addAll(seen);
+          final visible = widget.controller.videoOnly
+              ? forumPostsWithVideo(fresh)
+              : fresh;
+          _pagesWithoutNewPosts = visible.isEmpty
+              ? (replace ? 1 : _pagesWithoutNewPosts + 1)
+              : 0;
           _posts.addAll(fresh);
           for (final post in fresh) {
             _pageByPost[post.id] = page;
@@ -254,7 +278,9 @@ class _ForumDiscussionViewState extends ConsumerState<ForumDiscussionView> {
 
   void _loadMore() {
     final request = _next;
-    if (!_loading && request != null) _loadPage(request, replace: false);
+    if (!_loading && _error == null && request != null) {
+      _loadPage(request, replace: false);
+    }
   }
 
   void _goTo(int page) {
@@ -281,6 +307,7 @@ class _ForumDiscussionViewState extends ConsumerState<ForumDiscussionView> {
   }
 
   void _toggleVideoOnly() {
+    _pagesWithoutNewPosts = 0;
     widget.controller.markVideoOnly(!widget.controller.videoOnly);
     setState(() {});
     _saveScroll();
@@ -483,64 +510,137 @@ class _ForumDiscussionViewState extends ConsumerState<ForumDiscussionView> {
         onAction: _retryPage,
       );
     }
-    if (posts.isEmpty) {
+    if (posts.isEmpty &&
+        (_next == null || _error != null || _pagesWithoutNewPosts >= 3)) {
       if (_loading) return const Center(child: ShioriLoading());
       return ShioriEmptyState(
         icon: Symbols.forum_rounded,
         title: widget.controller.videoOnly
             ? 'Nessun messaggio con video'
             : 'Nessun messaggio',
-        actionLabel: _next == null || _error != null ? null : 'Continua',
-        onAction: _next == null || _error != null ? null : _loadMore,
+        message: _next == null ? null : 'Cambia pagina con le frecce in alto.',
       );
     }
-    return ListView.builder(
+    return ForumAutoPages(
       controller: widget.scrollController,
-      itemCount:
-          posts.length +
-          (_loading || (_next != null && _error == null) ? 1 : 0),
-      itemBuilder: (context, index) {
-        if (index >= posts.length) {
-          return Padding(
-            padding: const EdgeInsets.all(ShioriSpace.s12),
-            child: Center(
-              child: _loading
-                  ? const ShioriLoading.inline()
-                  : ShioriButton.quiet(
-                      label: 'Carica altri messaggi',
-                      onPressed: _loadMore,
-                    ),
-            ),
-          );
-        }
-        final post = posts[index];
-        return ForumPostCard(
-          key: ValueKey(post.id),
-          manga: widget.manga,
-          post: post,
-          translatedText: _translated[post.id],
-          onRetry: () => _loadPage(
-            forumJump(_pageByPost[post.id] ?? _page),
-            replace: true,
-            refresh: true,
-          ),
-          onOpenVideo: (url) => _openVideo(post, url),
-          onOpenLink: _openLink,
-          onJump: () {
-            forumHistoryStore.put(
-              _threadKey,
-              forumHistoryStore
-                  .get(_threadKey)
-                  .copyWith(
-                    lastReadPostId: post.id,
-                    lastReadPage: _pageByPost[post.id] ?? _page,
-                  ),
+      enabled:
+          !_loading &&
+          _next != null &&
+          _error == null &&
+          _pagesWithoutNewPosts < 3,
+      onNext: _loadMore,
+      child: ListView.builder(
+        controller: widget.scrollController,
+        itemCount: posts.length + (_loading ? 1 : 0),
+        itemBuilder: (context, index) {
+          if (index >= posts.length) {
+            return const Padding(
+              padding: EdgeInsets.all(ShioriSpace.s12),
+              child: Center(child: ShioriLoading.inline()),
             );
-          },
-          onTranslate: () => _translatePost(post),
-          onRestore: () => setState(() => _translated.remove(post.id)),
-        );
-      },
+          }
+          final post = posts[index];
+          return ForumPostCard(
+            key: ValueKey(post.id),
+            manga: widget.manga,
+            post: post,
+            translatedText: _translated[post.id],
+            onRetry: () => _loadPage(
+              forumJump(_pageByPost[post.id] ?? _page),
+              replace: true,
+              refresh: true,
+            ),
+            onOpenVideo: (url) => _openVideo(post, url),
+            onOpenLink: _openLink,
+            onTranslate: () => _translatePost(post),
+            onRestore: () => setState(() => _translated.remove(post.id)),
+          );
+        },
+      ),
     );
   }
+}
+
+// Una lista corta non genera un evento di scroll. Controllare anche dopo
+// il layout evita il blocco quando l'ultima pagina ha un solo messaggio.
+class ForumAutoPages extends StatefulWidget {
+  const ForumAutoPages({
+    super.key,
+    required this.controller,
+    required this.enabled,
+    required this.onNext,
+    required this.child,
+  });
+  final ScrollController controller;
+  final bool enabled;
+  final VoidCallback onNext;
+  final Widget child;
+
+  @override
+  State<ForumAutoPages> createState() => _ForumAutoPagesState();
+}
+
+class _ForumAutoPagesState extends State<ForumAutoPages> {
+  bool _pending = false;
+  bool _active = true;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.addListener(_schedule);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _active = TickerMode.valuesOf(context).enabled;
+    _schedule();
+  }
+
+  @override
+  void didUpdateWidget(ForumAutoPages oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.removeListener(_schedule);
+      widget.controller.addListener(_schedule);
+    }
+    _schedule();
+  }
+
+  void _schedule() {
+    if (_pending || !_active || !widget.enabled) return;
+    _pending = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _pending = false;
+      if (!mounted ||
+          !_active ||
+          !widget.enabled ||
+          widget.controller.positions.length != 1) {
+        return;
+      }
+      final position = widget.controller.position;
+      if (!position.hasContentDimensions) return;
+      if (position.maxScrollExtent <= 0 ||
+          (position.pixels > 0 && position.extentAfter < 250)) {
+        widget.onNext();
+      }
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_schedule);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      NotificationListener<ScrollMetricsNotification>(
+        onNotification: (notification) {
+          if (notification.depth == 0) _schedule();
+          return false;
+        },
+        child: widget.child,
+      );
 }

@@ -32,6 +32,27 @@ mixin _AnimePlaybackRecovery on riv.ConsumerState<AnimeStreamPage> {
           )) {
         return;
       }
+      if (_page._playingTorrent) {
+        final state = _page._torrentStatus;
+        if (!_page._torrentRetryAttempted &&
+            torrentRetryNeeded(
+              playingTorrent: true,
+              playbackStarted: _sawPlaybackProgress,
+              openFailed: error.toLowerCase().contains('failed to open'),
+              receivedData: (state?.transferred ?? 0) > 0,
+            )) {
+          _page._torrentRetryAttempted = true;
+          unawaited(
+            _page._openMedia(_page._video.value!, _page._currentPosition.value),
+          );
+          return;
+        }
+        final failure = torrentPlaybackError(error, state);
+        setState(
+          () => _playbackFailure = '${failure.reason}\n${failure.detail}',
+        );
+        return;
+      }
       final classified = describePlaybackError(error);
       setState(
         () => _playbackFailure = '${classified.reason}\n${classified.detail}',
@@ -60,14 +81,19 @@ mixin _AnimePlaybackRecovery on riv.ConsumerState<AnimeStreamPage> {
               ? _page._player.state.position
               : Duration.zero,
           playing:
-              _page._player.state.playing && !_page._player.state.buffering,
+              !_page._playingTorrent &&
+              _page._player.state.playing &&
+              !_page._player.state.buffering,
           sawProgress: _sawPlaybackProgress,
         )) {
           return;
         }
         if (_page._playingTorrent) {
           setState(
-            () => _playbackFailure = 'Torrent: i dati non sono arrivati in tempo. Controlla i peer e riprova.',
+            () => _playbackFailure = torrentPlaybackError(
+              'Attesa dati scaduta',
+              _page._torrentStatus,
+            ).reason,
           );
           return;
         }

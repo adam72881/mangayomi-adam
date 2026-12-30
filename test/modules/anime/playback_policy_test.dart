@@ -54,15 +54,17 @@ void main() {
     expect(recoveryResumePosition(before), before);
   });
 
-  test('torrent retry runs only when playback never started', () {
-    expect(
-      torrentRetryNeeded(playingTorrent: true, playbackStarted: true),
-      isFalse,
+  test('Il torrent lento non viene interrotto; recupero solo dopo un errore e con dati', () {
+    bool retry(bool started, bool error, bool data) => torrentRetryNeeded(
+      playingTorrent: true,
+      playbackStarted: started,
+      openFailed: error,
+      receivedData: data,
     );
-    expect(
-      torrentRetryNeeded(playingTorrent: true, playbackStarted: false),
-      isTrue,
-    );
+    expect(retry(true, true, true), isFalse);
+    expect(retry(false, false, true), isFalse);
+    expect(retry(false, true, false), isFalse);
+    expect(retry(false, true, true), isTrue);
   });
 
   test('HLS detection ignores query strings and letter case', () {

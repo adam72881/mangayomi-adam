@@ -5,6 +5,7 @@ import 'dart:math';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show ProviderListenable;
+import 'package:mangayomi/services/photo_filter.dart' show PhotoAlbumChapter;
 import 'package:mangayomi/models/chapter.dart';
 import 'package:mangayomi/models/settings.dart';
 import 'package:mangayomi/modules/reader_common/widgets/btn_chapter_list_dialog.dart';
@@ -353,15 +354,16 @@ class ReaderBottomBar extends ConsumerWidget {
         children: [
           // The chapter list, down here within reach rather than in the
           // top bar.
-          IconButton(
-            tooltip: l10n.chapters,
-            onPressed: () => showChapterListPanel(
-              context,
-              title: l10n.chapters,
-              chapter: chapter,
+          if (chapter is! PhotoAlbumChapter)
+            IconButton(
+              tooltip: l10n.chapters,
+              onPressed: () => showChapterListPanel(
+                context,
+                title: l10n.chapters,
+                chapter: chapter,
+              ),
+              icon: const Icon(Symbols.format_list_numbered_rounded),
             ),
-            icon: const Icon(Symbols.format_list_numbered_rounded),
-          ),
 
           // The reading mode, shown by its direction, opening the same
           // picker as the settings sheet: tiles, the series' own mode and

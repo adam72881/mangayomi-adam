@@ -70,6 +70,54 @@ typedef EpisodeProgress = ({
 final episodePageCursors = <int, EpisodeProgress>{};
 final episodeRefreshLoads = <int, IsolateCancelToken>{};
 final episodeRefreshErrors = <int, String>{};
+
+// Il cambio di modalità non deve cancellare gli episodi e i progressi
+// già salvati. La disponibilità dipende dalla scheda appena richiesta.
+const asianSourceId = 9284011654;
+bool isAsianTorrentTitle(int? sourceId, String? link) {
+  if (sourceId != asianSourceId || link == null) return false;
+  final path = Uri.tryParse(link)?.pathSegments;
+  return path != null &&
+      path.length == 3 &&
+      path.first == 'meta' &&
+      path.last.startsWith('jstrm:') &&
+      path.last.endsWith('.json');
+}
+
+final _emptyReasons = <int, ({String link, String reason})>{};
+void rememberEpisodeAvailability(
+  int id,
+  int? sourceId,
+  String? link,
+  String? message, {
+  required bool empty,
+}) {
+  _emptyReasons.remove(id);
+  if (!empty || !isAsianTorrentTitle(sourceId, link)) return;
+  final text = message?.trim() ?? '';
+  final safe =
+      text.isNotEmpty &&
+      text.length < 260 &&
+      !RegExp(r'magnet:|https?://|[\r\n]', caseSensitive: false).hasMatch(text);
+  if (_emptyReasons.length >= 50) {
+    _emptyReasons.remove(_emptyReasons.keys.first);
+  }
+  _emptyReasons[id] = (
+    link: link!,
+    reason: safe ? text : 'Nessun episodio. Controlla 98T · Riproduzione nelle preferenze di Asian e aggiorna la scheda.',
+  );
+}
+
+String? episodeAvailability(int? id, int? sourceId, String? link) {
+  final stored = _emptyReasons[id];
+  if (stored == null ||
+      stored.link != link ||
+      !isAsianTorrentTitle(sourceId, link)) {
+    return null;
+  }
+  return stored.reason;
+}
+
 final episodeProgressRevision = ValueNotifier<(int, int)>((0, 0));
 
 void notifyEpisodeProgress(int id) {

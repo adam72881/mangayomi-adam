@@ -21,6 +21,7 @@ import 'package:shiori/shiori.dart';
 import 'package:mangayomi/modules/reader_common/providers/chapter_display.dart';
 import 'package:go_router/go_router.dart';
 import 'package:mangayomi/services/discord_rpc.dart';
+import 'package:mangayomi/services/photo_filter.dart' show PhotoAlbumChapter;
 import 'package:mangayomi/models/chapter.dart';
 import 'package:mangayomi/models/settings.dart';
 import 'package:mangayomi/modules/manga/reader/mixins/reader_double_page_mixin.dart';
@@ -399,6 +400,9 @@ class _MangaChapterPageGalleryState
   late GetChapterPagesModel _chapterUrlModel = widget.chapterUrlModel;
 
   late Chapter chapter = widget.chapter;
+  bool get _onlineChapter =>
+      chapter is! PhotoAlbumChapter &&
+      !(chapter.manga.value!.isLocalArchive ?? false);
 
   final _failedPageIndexes = ValueNotifier<Set<int>>({});
   final _hasCurrentPageImageError = ValueNotifier<bool>(false);
@@ -500,7 +504,7 @@ class _MangaChapterPageGalleryState
       applyReaderScreenBrightness(
         ref.read(readerScreenBrightnessStateProvider),
       );
-      downloadAhead(ref, chapter);
+      if (chapter is! PhotoAlbumChapter) downloadAhead(ref, chapter);
     });
 
     final saved = _savedPageIndex;
@@ -517,8 +521,10 @@ class _MangaChapterPageGalleryState
       extendedController: _extendedController,
     );
     _initCurrentIndex();
-    _discordReaderSession = discordRpc?.beginReaderSession();
-    discordRpc?.showChapterDetails(ref, chapter);
+    if (chapter is! PhotoAlbumChapter) {
+      _discordReaderSession = discordRpc?.beginReaderSession();
+      discordRpc?.showChapterDetails(ref, chapter);
+    }
     WidgetsBinding.instance.addObserver(this);
     _autoScroll.addListener(onAutoScrollChanged);
     if (_autoScroll.value && isContinuousMode()) {
@@ -867,16 +873,11 @@ class _MangaChapterPageGalleryState
                 ReaderAppBar(
                   chapter: chapter,
                   mangaName: _readerController.getMangaName(),
-                  // Named as in the series' own list.
-                  chapterTitle: chapterDisplayName(
+                  chapterTitle: readerChapterTitle(
+                    ref,
                     chapter,
                     _readerController.getManga(),
                     context.l10n,
-                    byNumber: ref.watch(
-                      chapterNumberDisplayProvider.select(
-                        (ids) => ids.contains(_readerController.getManga().id),
-                      ),
-                    ),
                   ),
                   isVisible: _isView,
                   isBookmarked: _isBookmarked,
@@ -890,8 +891,7 @@ class _MangaChapterPageGalleryState
                       _isBookmarked = !_isBookmarked;
                     });
                   },
-                  onWebViewPressed:
-                      (chapter.manga.value!.isLocalArchive ?? false) == false
+                  onWebViewPressed: _onlineChapter
                       ? () {
                           final data = buildWebViewData(chapter);
                           if (data != null) {
@@ -899,8 +899,7 @@ class _MangaChapterPageGalleryState
                           }
                         }
                       : null,
-                  onRefreshPressed:
-                      (chapter.manga.value!.isLocalArchive ?? false) == false
+                  onRefreshPressed: _onlineChapter
                       ? () async {
                           // Drop the cached page list first: rebuilding the
                           // reader reads it, and a list left in place would be

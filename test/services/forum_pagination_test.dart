@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mangayomi/eval/model/m_forum_post.dart';
 import 'package:mangayomi/models/source.dart';
 import 'package:mangayomi/services/forum/forum_page_cache.dart';
 import 'package:mangayomi/services/forum/forum_posts.dart';
+import 'package:mangayomi/services/source_login.dart';
 
 void main() {
   test(
@@ -82,6 +85,46 @@ void main() {
     forumPageCache.clearSource(7);
     forumPageCursors.clear();
   });
+
+  test(
+    'Il cambio di sessione elimina i messaggi e ignora le risposte in volo',
+    () async {
+      final page = MForumPage(
+        posts: [MForumPost(id: '1', text: 'Prova')],
+        page: 1,
+        hasNextPage: true,
+      );
+      for (final id in [7, 70]) {
+        forumPageCache.set(sourceId: id, url: '/t/1', page: 1, value: page);
+        forumPageCursors['$id|/t/1'] = const ForumPageCursor(page: 1);
+      }
+      addTearDown(() => clearForumSession(70));
+      final response = Completer<MForumPage?>();
+      final pending = loadForumPage(
+        sourceId: 7,
+        url: '/t/1',
+        page: 2,
+        source: Source(id: 7),
+        proxyServer: '',
+        loader: ({
+          required url,
+          required page,
+          cursor,
+          required source,
+          required proxyServer,
+        }) => response.future,
+      );
+      invalidateSourceSession(7);
+      response.complete(page);
+      expect(await pending, isNull);
+      for (final n in [1, 2]) {
+        expect(forumPageCache.get(sourceId: 7, url: '/t/1', page: n), isNull);
+      }
+      expect(forumPageCursors['7|/t/1'], isNull);
+      expect(forumPageCursors['70|/t/1'], isNotNull);
+      expect(forumPageCache.get(sourceId: 70, url: '/t/1', page: 1), page);
+    },
+  );
 
   test('caches a page per extension and reuses it', () async {
     var loads = 0;

@@ -4,6 +4,111 @@ import 'package:mangayomi/services/http/m_client.dart';
 import 'package:mangayomi/services/user_verification.dart';
 
 void main() {
+  test('141: una risposta JSON su iPhone può non avere il titolo', () {
+    bool check(
+      String mime, {
+      int code = 200,
+      bool same = true,
+      bool blocked = false,
+    }) => completedBrowserCheck(
+      changed: false,
+      title: null,
+      sameOrigin: same,
+      mimeType: mime,
+      mainFrameStatus: code,
+      challenge: blocked,
+    );
+    expect(check('application/json; charset=utf-8'), isTrue);
+    expect(check('application/vnd.api+json'), isTrue);
+    expect(check('text/html'), isFalse);
+    expect(check('application/json', same: false), isFalse);
+    expect(check('application/json', blocked: true), isFalse);
+    expect(check('application/json', code: 403), isFalse);
+  });
+
+  test('141: testi, errori JSON, script e titoli di contenuti non aprono una verifica', () {
+    const signal = {'cf-mitigated': 'challenge'};
+    const title = '<title>Just a moment...</title>';
+    for (final status in [200, 403, 503]) {
+      expect(
+        isCloudflare(
+          http.Response(
+            '  {"results": ["$title _cf_chl_opt"]}',
+            status,
+            headers: signal,
+          ),
+        ),
+        isFalse,
+      );
+      expect(
+        isCloudflare(
+          http.Response(
+            '<html><title>Just a moment - Film</title></html>',
+            status,
+          ),
+        ),
+        isFalse,
+      );
+      expect(
+        isCloudflare(
+          http.Response('<html><body>$title _cf_chl_opt</body></html>', status),
+        ),
+        isFalse,
+      );
+      expect(
+        isCloudflare(
+          http.Response(
+            'Sito non disponibile',
+            status,
+            headers: {'server': 'ddos-guard'},
+          ),
+        ),
+        isFalse,
+      );
+    }
+    for (final status in [401, 429, 451]) {
+      expect(
+        isCloudflare(http.Response(title, status, headers: signal)),
+        isFalse,
+      );
+    }
+    expect(
+      isCloudflare(
+        http.Response('<head>$title</head><body>_cf_chl_opt</body>', 200),
+      ),
+      isTrue,
+    );
+  });
+
+  test(
+    '141: lo stato non sopravvive a una risposta normale della stessa origine',
+    () {
+      const origin = 'https://esempio.test';
+      final first = SourceBrowserCheck('Prova')
+        ..blocked = true
+        ..blockedHost = 'esempio.test';
+      first.receivedResponse(Uri.parse('https://altro.test/'), 200);
+      expect(first.blocked, isTrue);
+      first.receivedResponse(Uri.parse('$origin/api'), 200);
+      expect(
+        first.failure('Risposta non valida', origin),
+        'Risposta non valida',
+      );
+      first.blocked = true;
+      first.blockedHost = 'esempio.test';
+      first.receivedResponse(Uri.parse('$origin/api'), 403);
+      expect(first.failure('HTTP 403', origin), 'HTTP 403');
+      final second = SourceBrowserCheck('Prova', manualRetry: true)
+        ..blocked = true;
+      expect(second.failure('HTTP 429', origin), 'HTTP 429');
+      expect(second.failure('timeout', origin), 'timeout');
+      expect(
+        second.failure('NEEDS_USER_VERIFICATION $origin', origin),
+        contains('non ha confermato'),
+      );
+    },
+  );
+
   test('140: su iOS solo un documento valido della stessa origine consente di riprovare', () {
     bool ready(int? status, {bool blocked = false, String title = 'Pagina'}) =>
         completedBrowserCheck(

@@ -33,7 +33,9 @@ import 'package:mangayomi/providers/browse_state_provider.dart';
 import 'package:mangayomi/repositories/manga_repository.dart';
 import 'package:mangayomi/utils/chapter_entry.dart';
 import 'package:mangayomi/services/photo_filter.dart';
-import 'package:mangayomi/utils/cached_network.dart';
+import 'package:mangayomi/modules/manga/reader/reader_view.dart';
+import 'package:mangayomi/services/get_chapter_pages.dart'
+    show GetChapterPagesModel;
 import 'package:mangayomi/services/episode_pages.dart';
 import 'package:mangayomi/services/episode_page_store.dart';
 import 'package:mangayomi/services/source_error_message.dart';
@@ -398,12 +400,31 @@ class _MangaDetailViewState extends ConsumerState<MangaDetailView>
                     ),
               )
               .toList();
+          final item = widget.manga!;
+          if (episodeAvailability(item.id, item.sourceId, item.link) != null) {
+            // Non mostrare il vecchio collegamento remoto in modalità catalogo.
+            // Le copie scaricate, gli episodi in archivio e la cronologia restano.
+            final ids = ref.watch(downloadedChapterIdsProvider).asData?.value;
+            chapters = chapters
+                .where(
+                  (c) =>
+                      ids?.contains(c.id) == true ||
+                      (c.archivePath?.isNotEmpty ?? false),
+                )
+                .toList();
+          }
           _visibleChapters = chapters;
           ref.read(chaptersListttStateProvider.notifier).set(chapters);
           if (stored.isEmpty) {
-            final item = widget.manga!;
             final photos = albumPhotosFor(item.id, item.sourceId, item.link);
-            if (photos.isNotEmpty) return _albumPreview(photos);
+            if (photos.isNotEmpty) {
+              final album = PhotoAlbumChapter(item, photos.length);
+              return MangaChapterPageGallery(
+                key: ValueKey((item.id, item.link, photos)),
+                chapter: album,
+                chapterUrlModel: GetChapterPagesModel.album(album, photos),
+              );
+            }
           }
           if (paging?.autoContinue != true) _notifyUnrecognizedChapterNumbers();
           return _buildWidget(chapters: chapters);
@@ -536,63 +557,6 @@ class _MangaDetailViewState extends ConsumerState<MangaDetailView>
               ),
           ],
         ],
-      ),
-    );
-  }
-
-  // Lascia alla lista il caricamento delle sole anteprime visibili.
-  Widget _albumPreview(List<String> photos) {
-    return Scaffold(
-      appBar: AppBar(
-        toolbarHeight: 48,
-        title: Text(
-          widget.manga!.name ?? 'Album',
-          overflow: TextOverflow.ellipsis,
-        ),
-      ),
-      body: SafeArea(
-        child: ListView.builder(
-          physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.symmetric(horizontal: 8),
-          itemCount: photos.length + 1,
-          itemBuilder: (context, index) {
-            if (index == 0) {
-              return Padding(
-                padding: const EdgeInsets.all(8),
-                child: Text(
-                  photos.length == 1
-                      ? '1 anteprima fotografica'
-                      : '${photos.length} anteprime fotografiche',
-                ),
-              );
-            }
-            return Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Image(
-                image: coverProvider(
-                  photos[index - 1],
-                  maxBytes: 1536 * 1024,
-                  cache: false,
-                ),
-                fit: BoxFit.contain,
-                semanticLabel: 'Anteprima $index di ${photos.length}',
-                frameBuilder: (context, child, frame, sync) =>
-                    frame == null && !sync
-                    ? const SizedBox(
-                        height: 260,
-                        child: Center(child: CircularProgressIndicator()),
-                      )
-                    : child,
-                errorBuilder: (context, error, stack) => SizedBox(
-                  height: 96,
-                  child: Center(
-                    child: Text('Anteprima $index non disponibile'),
-                  ),
-                ),
-              ),
-            );
-          },
-        ),
       ),
     );
   }

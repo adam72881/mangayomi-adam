@@ -3,11 +3,64 @@ import 'package:http/http.dart' as http;
 import 'package:mangayomi/eval/model/m_manga.dart';
 import 'package:mangayomi/models/source.dart';
 import 'package:mangayomi/services/http/m_client.dart';
+import 'package:mangayomi/services/episode_pages.dart';
+import 'package:mangayomi/services/extension_preferences_service.dart';
 import 'package:mangayomi/services/missing_cover_fetcher.dart';
 import 'package:mangayomi/services/source_error_message.dart';
 import 'package:mangayomi/services/source_login_store.dart';
 
 void main() {
+  test('141: indicazione 98T mirata, cancellata al ritorno in automatico', () {
+    const id = 115;
+    const link = 'https://example.test/meta/Porn/jstrm%3Atest.json';
+    const msg = 'Solo catalogo. Seleziona Automatico.';
+    expect(changesAsianPlayback(asianSourceId, 'asian_98t_playback'), isTrue);
+    expect(changesAsianPlayback(asianSourceId, 'asian_stremio_local'), isTrue);
+    expect(changesAsianPlayback(1, 'asian_98t_playback'), isFalse);
+    expect(changesAsianPlayback(asianSourceId, 'asian_translation'), isFalse);
+    final detail = MManga.fromJson({
+      'emptyEpisodesMessage': msg,
+      'chapters': [],
+    });
+    rememberEpisodeAvailability(
+      id,
+      asianSourceId,
+      link,
+      detail.emptyEpisodesMessage,
+      empty: true,
+    );
+    expect(episodeAvailability(id, asianSourceId, link), msg);
+    expect(episodeAvailability(id, 1, link), isNull);
+    expect(episodeAvailability(id, asianSourceId, '$link?other'), isNull);
+    rememberEpisodeAvailability(
+      id,
+      asianSourceId,
+      link,
+      'magnet:?dati',
+      empty: true,
+    );
+    expect(
+      episodeAvailability(id, asianSourceId, link),
+      isNot(contains('magnet')),
+    );
+    rememberEpisodeAvailability(id, asianSourceId, link, null, empty: false);
+    expect(episodeAvailability(id, asianSourceId, link), isNull);
+  });
+
+  test('141: distinguere un blocco HTTP da un controllo interattivo', () {
+    const message =
+        'Stripchat: richiesta bloccata (HTTP 403, Cloudflare 1010).';
+    final info = describeSourceError(
+      'Exception: Error: $message\n    at checkedGet (<eval>:182:20)',
+    );
+    expect(info.reason, message);
+    expect(info.detail, contains('checkedGet'));
+    expect(
+      describeSourceError('Cloudflare timeout').reason,
+      contains('attesa'),
+    );
+  });
+
   test('classifies source failures without dropping the detail', () {
     final login = describeSourceError(
       Exception('NOT_LOGGED_IN'),

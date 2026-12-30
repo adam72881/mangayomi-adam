@@ -62,7 +62,9 @@ Future<dynamic> updateMangaDetail(
       await restoreEpisodePage(mangaId, manga: manga);
     }
     final stored = episodePageStore.get(mangaId);
-    if (isInit) {
+    // Anche se contiene vecchi episodi, una scheda 98T va rivalutata:
+    // il lettore selezionato può essere cambiato da quando era in libreria.
+    if (isInit && !isAsianTorrentTitle(manga.sourceId, manga.link)) {
       if (stored?.autoContinue == true) {
         if (!stored!.failed &&
             !stored.needsCheck(DateTime.now().millisecondsSinceEpoch)) {
@@ -472,6 +474,13 @@ Future<dynamic> updateMangaDetail(
       }
     }, afterCommit: () => chapterRepository.publishAliases(aliases));
     if (!accepted || cancelToken.isCancelled) return;
+    rememberEpisodeAvailability(
+      mangaId,
+      manga.sourceId,
+      manga.link,
+      getManga.emptyEpisodesMessage,
+      empty: returnedChapters.isEmpty,
+    );
     if (rememberAlbumPhotos(mangaId, manga.sourceId, manga.link, getManga)) {
       listingPageCache.clearSource(manga.sourceId);
     }

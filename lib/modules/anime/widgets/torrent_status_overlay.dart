@@ -13,20 +13,41 @@ class TorrentStatusSampler {
   int bytesPerSecond = 0;
   int _bytesAtLastSample = 0;
   DateTime? _sampleAt;
+  String? _hash;
+  bool _busy = false;
 
   Future<bool> refresh(String hash) async {
-    final next = await MTorrentServer().status(hash);
-    if (next == null) return false;
+    if (_busy) return false;
+    _busy = true;
+    if (hash != _hash) {
+      status = null;
+      _sampleAt = null;
+      _hash = hash;
+      bytesPerSecond = 0;
+    }
+    final TorrentStatus? next;
+    try {
+      next = await MTorrentServer().status(hash);
+    } finally {
+      _busy = false;
+    }
+    if (next == null) {
+      final wasVisible = status != null;
+      _sampleAt = null;
+      status = null;
+      bytesPerSecond = 0;
+      return wasVisible;
+    }
     final now = DateTime.now();
     final previousAt = _sampleAt;
     if (previousAt != null) {
       final seconds = now.difference(previousAt).inMilliseconds / 1000;
       if (seconds > 0) {
-        bytesPerSecond = ((next.bytesDownloaded - _bytesAtLastSample) / seconds)
-            .round();
+        final bytes = next.transferred - _bytesAtLastSample;
+        bytesPerSecond = bytes > 0 ? (bytes / seconds).round() : 0;
       }
     }
-    _bytesAtLastSample = next.bytesDownloaded;
+    _bytesAtLastSample = next.transferred;
     _sampleAt = now;
     status = next;
     return true;
@@ -55,9 +76,10 @@ class TorrentStatusOverlay extends StatelessWidget {
       top: top,
       child: PlayerOverlaySurface(
         child: Text(
-          'Peer ${status.activePeers}/${status.peers}'
-          ' · ${(bytesPerSecond / 1024).toStringAsFixed(0)} KB/s'
-          ' · buffer ${status.bufferPercent}%'
+          'Peer: ${status.activePeers} attivi, ${status.peers} noti'
+          '${status.seeders == null ? '' : ', ${status.seeders} completi'}\n'
+          '${(bytesPerSecond / 1024).toStringAsFixed(0)} KB/s'
+          ' · scaricato ${status.bufferPercent}%'
           '${status.files.isEmpty ? '' : ' · ${status.files.length} file'}',
         ),
       ),

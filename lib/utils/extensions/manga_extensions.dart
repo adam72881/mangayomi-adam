@@ -184,7 +184,7 @@ extension MangaExtensions on Manga {
             ? first.compareTo(second)
             : second.compareTo(first);
         if (byDate != 0) return byDate;
-        if (sourceId == simpcitySourceId) {
+        if (isMediaForum(sourceId)) {
           final left = ranks.putIfAbsent(a, () => forumOrderKey(a));
           final right = ranks.putIfAbsent(b, () => forumOrderKey(b));
           final page = left.$1.compareTo(right.$1);

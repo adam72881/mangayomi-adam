@@ -1,12 +1,39 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mangayomi/eval/model/m_pages.dart';
+import 'package:mangayomi/models/source.dart';
 import 'package:mangayomi/services/extension_cache.dart';
 import 'package:mangayomi/services/listing_page_cache.dart';
 import 'package:mangayomi/services/source_error_message.dart';
 import 'package:mangayomi/services/source_login.dart';
 import 'package:mangayomi/services/source_login_store.dart';
+import 'package:mangayomi/utils/chapter_entry.dart';
 
 void main() {
+  test(
+    'Accesso dal browser solo per il forum e la sua origine HTTPS esatta',
+    () {
+      const base = 'https://forums.socialmediagirls.com';
+      final source = Source(id: socialMediaGirlsSourceId, baseUrl: base);
+      expect(browserLoginUrl(source), '$base/login/');
+      source.baseUrl = '$base/';
+      expect(browserLoginUrl(source), '$base/login/');
+      for (final other in [
+        'http://forums.socialmediagirls.com',
+        '$base.example.org',
+        '$base@altro.example',
+        '$base:8443',
+        '$base/redirect',
+      ]) {
+        source.baseUrl = other;
+        expect(browserLoginUrl(source), isNull);
+      }
+      source
+        ..id = simpcitySourceId
+        ..baseUrl = base;
+      expect(browserLoginUrl(source), isNull);
+    },
+  );
+
   test('a worker re-reads the session another isolate saved', () async {
     final memory = <String, String>{};
     SourceLoginStore store() => SourceLoginStore(

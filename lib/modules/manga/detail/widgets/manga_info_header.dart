@@ -6,6 +6,7 @@ import 'package:mangayomi/eval/model/m_bridge.dart';
 import 'package:mangayomi/l10n/generated/app_localizations.dart';
 import 'package:mangayomi/eval/model/m_manga.dart';
 import 'package:mangayomi/models/manga.dart';
+import 'package:mangayomi/services/episode_pages.dart';
 import 'package:mangayomi/models/track.dart';
 import 'package:mangayomi/models/track_preference.dart';
 import 'package:mangayomi/modules/library/library_screen.dart';
@@ -255,6 +256,23 @@ class _MangaInfoHeaderState extends ConsumerState<MangaInfoHeader> {
                             ],
                           ),
                         ),
+                        if (widget.chapterLength == 0)
+                          if (episodeAvailability(
+                                widget.manga.id,
+                                widget.manga.sourceId,
+                                widget.manga.link,
+                              )
+                              case final String reason)
+                            Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: ShioriSpace.s16,
+                                vertical: ShioriSpace.s8,
+                              ),
+                              child: Text(
+                                reason,
+                                style: context.shiori.text.meta,
+                              ),
+                            ),
                         ?widget.chapterFilters,
                       ],
                     ),

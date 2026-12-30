@@ -453,7 +453,7 @@ class _AnimeStreamPageState extends riv.ConsumerState<AnimeStreamPage>
   final Stopwatch _watchStopwatch = Stopwatch();
   StreamSubscription<bool>? _playingSub;
   StreamSubscription<bool>? _bufferingSub;
-  bool _torrentPlaybackStarted = false;
+  bool _torrentRetryAttempted = false;
   late final _firstVid = widget.videos.first;
 
   bool get _playingTorrent =>
@@ -620,9 +620,6 @@ class _AnimeStreamPageState extends riv.ConsumerState<AnimeStreamPage>
   void _unifiedPositionHandler(Duration position) {
     final currentSecs = position.inSeconds;
     _observeProgress(position);
-    if (position > Duration.zero || _player.state.playing) {
-      _torrentPlaybackStarted = true;
-    }
     _syncWatchStopwatch();
     _setCurrentAudSub(position, currentSecs);
     _setSkipPhase(currentSecs);
@@ -758,12 +755,14 @@ class _AnimeStreamPageState extends riv.ConsumerState<AnimeStreamPage>
       _unifiedPositionHandler,
     );
     _playerErrorSub = _player.stream.error.listen((error) {
-      reportPlaybackError(error);
-      recordDiagnosis(kind: 'player', message: error);
+      final safe = _playingTorrent
+          ? torrentPlaybackError(error, _torrentStatus).detail
+          : error;
+      reportPlaybackError(safe);
+      recordDiagnosis(kind: 'player', message: safe);
       _considerFailure(error);
     });
-    _playingSub = _player.stream.playing.listen((playing) {
-      if (playing) _torrentPlaybackStarted = true;
+    _playingSub = _player.stream.playing.listen((_) {
       _syncWatchStopwatch();
     });
     _bufferingSub = _player.stream.buffering.listen((_) {
@@ -789,18 +788,6 @@ class _AnimeStreamPageState extends riv.ConsumerState<AnimeStreamPage>
     loadAndroidFont().then((_) {
       if (!mounted) return;
       _openMedia(_video.value!, _streamController.getCurrentPosition());
-      if (_playingTorrent) {
-        Future.delayed(const Duration(seconds: 10)).then((_) {
-          if (!mounted) return;
-          if (!torrentRetryNeeded(
-            playingTorrent: _playingTorrent,
-            playbackStarted: _torrentPlaybackStarted,
-          )) {
-            return;
-          }
-          _openMedia(_video.value!, _streamController.getCurrentPosition());
-        });
-      }
       _setPlaybackSpeed(ref.read(defaultPlayBackSpeedStateProvider));
       if (ref.read(enableAniSkipStateProvider)) _initAniSkip();
     });
@@ -853,7 +840,10 @@ class _AnimeStreamPageState extends riv.ConsumerState<AnimeStreamPage>
       );
     } catch (error) {
       if (attempt == _mediaAttempt && mounted) {
-        recordDiagnosis(kind: 'player', message: error.toString());
+        final safe = _playingTorrent
+            ? torrentPlaybackError(error.toString(), _torrentStatus).detail
+            : error.toString();
+        recordDiagnosis(kind: 'player', message: safe);
         _considerFailure(error.toString());
       }
       return;

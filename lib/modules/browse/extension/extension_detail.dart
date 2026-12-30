@@ -61,6 +61,7 @@ class _ExtensionDetailState extends ConsumerState<ExtensionDetail> {
   }();
   bool _supportsLogin = false;
   bool _loggedIn = false;
+  bool _authBusy = false;
 
   List<SourcePreference>? _storedPreferences() {
     try {
@@ -97,35 +98,58 @@ class _ExtensionDetailState extends ConsumerState<ExtensionDetail> {
   }
 
   Future<void> _login() async {
-    final fields = await sourceLoginFields(source);
-    if (!mounted) return;
-    final values = await showDialog<Map<String, String>>(
-      context: context,
-      builder: (context) => _LoginDialog(fields: fields),
-    );
-    if (values == null) return;
+    if (_authBusy) return;
+    _authBusy = true;
+    final target = source;
     try {
-      await loginSource(source, values);
-      if (mounted) setState(() => _loggedIn = true);
+      final browser = browserLoginUrl(target) != null;
+      final Map<String, String> values;
+      if (browser) {
+        values = const {};
+      } else {
+        final fields = await sourceLoginFields(target);
+        if (!mounted) return;
+        final entered = await showDialog<Map<String, String>>(
+          context: context,
+          builder: (context) => _LoginDialog(fields: fields),
+        );
+        if (entered == null || !mounted) return;
+        values = entered;
+      }
+      await afterUserVerification<void>(
+        initial: () => loginSource(target, values),
+        prompt: (error) async {
+          if (!mounted) return false;
+          return promptUserVerification(
+            target,
+            error,
+            fromLoginButton: browser,
+          );
+        },
+        retry: () => loginSource(target, values),
+      );
+      if (!mounted) return;
+      setState(() => _loggedIn = true);
       botToast('Accesso effettuato');
     } catch (error) {
-      if (needsUserVerification(error)) {
-        final verified = await promptUserVerification(source, error);
-        if (verified) {
-          try {
-            await loginSource(source, values);
-            if (mounted) setState(() => _loggedIn = true);
-            botToast('Accesso effettuato');
-            return;
-          } catch (retryError) {
-            botToast(
-              describeSourceError(retryError, sourceName: source.name).reason,
-            );
-            return;
-          }
-        }
+      if (mounted) {
+        botToast(describeSourceError(error, sourceName: target.name).reason);
       }
-      botToast(describeSourceError(error, sourceName: source.name).reason);
+    } finally {
+      _authBusy = false;
+    }
+  }
+
+  Future<void> _logout() async {
+    if (_authBusy) return;
+    _authBusy = true;
+    try {
+      await logoutSource(source);
+      if (mounted) setState(() => _loggedIn = false);
+    } catch (_) {
+      if (mounted) botToast('Disconnessione non completata. Riprova.');
+    } finally {
+      _authBusy = false;
     }
   }
 
@@ -268,17 +292,18 @@ class _ExtensionDetailState extends ConsumerState<ExtensionDetail> {
                   ShioriSettingRow(
                     icon: Symbols.logout_rounded,
                     title: 'Esci',
-                    onTap: () async {
-                      await logoutSource(source);
-                      if (mounted) setState(() => _loggedIn = false);
-                    },
+                    onTap: _logout,
                   ),
                 ShioriSettingRow(
                   icon: Symbols.cookie_rounded,
                   title: l10n.delete_all_cookies,
-                  onTap: () {
-                    MClient.deleteAllCookies(source.baseUrl ?? "");
-                    botToast(l10n.cookies_deleted);
+                  onTap: () async {
+                    if (browserLoginUrl(source) != null) {
+                      await _logout();
+                      return;
+                    }
+                    await MClient.deleteAllCookies(source.baseUrl ?? "");
+                    if (mounted) botToast(l10n.cookies_deleted);
                   },
                 ),
                 ShioriSettingRow(

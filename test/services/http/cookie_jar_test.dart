@@ -4,6 +4,27 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mangayomi/services/http/cookie_jar.dart';
 
 void main() {
+  test('Esci dal forum: elimina la sessione ma non gli altri siti', () {
+    final jar = CookieJar();
+    final forum = Uri.parse('https://forums.example.org/');
+    final home = Uri.parse('https://example.org/');
+    final other = Uri.parse('https://other.example.org/');
+    jar.rememberBrowser(forum, 'browser');
+    jar.mergeSetCookie(forum, 'test1=one; Path=/');
+    jar.mergeSetCookie(forum, 'test2=two; Domain=.example.org; Path=/forum');
+    jar.mergeSetCookie(home, 'home=three; Path=/');
+    jar.mergeSetCookie(other, 'other=four; Path=/');
+    expect(jar.cookieHeader(forum.resolve('/forum')), contains('test2=two'));
+    final revision = jar.revision;
+    jar.clearBrowserSession(forum.host);
+    expect(jar.revision, greaterThan(revision));
+    expect(jar.browserAgent(forum), isNull);
+    expect(jar.cookieHeader(forum), isEmpty);
+    expect(jar.cookieHeader(forum.resolve('/forum')), isEmpty);
+    expect(jar.cookieHeader(home), 'home=three');
+    expect(jar.cookieHeader(other), 'other=four');
+  });
+
   test('parses Set-Cookie attributes and folded headers', () {
     final parsed = parseSetCookie(
       'sid=abc; Domain=.Example.com; Path=/app; Max-Age=60; Secure; HttpOnly',

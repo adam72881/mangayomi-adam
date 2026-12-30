@@ -9,7 +9,11 @@ import 'package:crypto/crypto.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
+import 'package:mangayomi/models/page.dart';
+import 'package:mangayomi/services/isolate_service.dart';
+import 'package:mangayomi/services/photo_filter.dart';
 import 'package:mangayomi/services/reader/u_chap_data_preload.dart';
+import 'package:mangayomi/utils/utils.dart' show getSource;
 import 'package:mangayomi/services/http/custom_extended_image_provider.dart';
 import 'package:mangayomi/utils/constant.dart';
 import 'package:mangayomi/utils/downloaded_page_file.dart';
@@ -152,6 +156,19 @@ extension UChapDataPreloadExtensions on UChapDataPreload {
       return const AssetImage(transparentAsset) as ImageProvider<Object>;
     }
 
+    if (data.chapter is PhotoAlbumChapter) {
+      final link = data.pageUrl!.url;
+      return CustomExtendedNetworkImageProvider(
+        link,
+        imageCacheFolderName: 'cacheimagemanga',
+        cacheMaxAge: const Duration(days: 7),
+        timeLimit: const Duration(seconds: 25),
+        retries: 1,
+        resolvePhoto: isAlbumFilePage(link)
+            ? () => _resolveAlbumPage(link)
+            : null,
+      );
+    }
     final isLocale = data.isLocale!;
     final archiveImage = data.archiveImage;
     return isLocale
@@ -196,6 +213,50 @@ extension UChapDataPreloadExtensions on UChapDataPreload {
             sourceLang: data.chapter!.manga.value!.lang,
           ) as ImageProvider<Object>;
   }
+}
+
+// La destinazione e le intestazioni sono limitate alla pagina del lettore.
+// Mai inoltrare cookie o intestazioni di accesso alla sorgente delle immagini.
+({Uri uri, Map<String, String> headers}) albumImageRequest(PageUrl page) {
+  final uri = Uri.tryParse(page.url);
+  if (uri == null ||
+      uri.scheme != 'https' ||
+      uri.port != 443 ||
+      uri.userInfo.isNotEmpty ||
+      !RegExp(r'^[a-z0-9.-]+\.cdn\.cr$').hasMatch(uri.host) ||
+      !RegExp(
+        r'\.(?:png|jpe?g|webp|bmp|avif|gif)$',
+        caseSensitive: false,
+      ).hasMatch(uri.path)) {
+    throw const FormatException('Indirizzo della foto non valido.');
+  }
+  final headers = <String, String>{};
+  for (final entry in (page.headers ?? const <String, String>{}).entries) {
+    if (entry.value.contains(RegExp(r'[\r\n]'))) continue;
+    if (entry.key.toLowerCase() == 'user-agent') {
+      headers['User-Agent'] = entry.value;
+    }
+    if (entry.key.toLowerCase() == 'referer' &&
+        RegExp(r'^https://bunkr\.(?:cr|si|fi|ph|ws|site|pk)/$')
+            .hasMatch(entry.value)) {
+      headers['Referer'] = entry.value;
+    }
+  }
+  return (uri: uri, headers: headers);
+}
+
+Future<({Uri uri, Map<String, String> headers})> _resolveAlbumPage(
+  String link,
+) async {
+  final source = getSource('it', 'Gofile', gofileSourceId, installedOnly: true);
+  if (source == null) throw StateError('Gofile non è installata.');
+  final pages = await getIsolateService.get<List<PageUrl>>(
+    url: link,
+    source: source,
+    serviceType: 'getPageList',
+  );
+  if (pages.length != 1) throw StateError('Il sito non ha fornito la foto.');
+  return albumImageRequest(pages.single);
 }
 
 Future<File?> _getCachedImageFile(String url) async {

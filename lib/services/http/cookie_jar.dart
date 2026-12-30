@@ -398,6 +398,18 @@ class CookieJar {
     return result;
   }
 
+  /// Cancella solo i cookie inviabili a questo host, non quelli riservati
+  /// al sito principale o a un altro sottodominio.
+  void clearBrowserSession(String host) {
+    final count = memory.length;
+    final agent = _agents.remove(host.toLowerCase());
+    memory.removeWhere(
+      (_, cookie) =>
+          domainMatches(host, cookie.domain, hostOnly: cookie.hostOnly),
+    );
+    if (agent != null || memory.length != count) revision++;
+  }
+
   void clearHost(String host) {
     final needle = host.toLowerCase();
     _agents.removeWhere(

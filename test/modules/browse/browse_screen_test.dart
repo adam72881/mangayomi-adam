@@ -238,16 +238,17 @@ void main() {
       );
       await settle(tester);
       expect(ricerche, isEmpty);
-      Future<void> cambiaScelta() async {
+      Future<void> cambiaScelta({bool reset = false}) async {
         await tester.ensureVisible(find.text('Filtro'));
         await tester.pump();
         await tester.tap(find.text('Filtro'));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 500));
         await tester.pump();
-        await tester.ensureVisible(find.text('Scelta di prova'));
+        final comando = find.text(reset ? 'Reset' : 'Scelta di prova');
+        await tester.ensureVisible(comando);
         await tester.pump();
-        await tester.tap(find.text('Scelta di prova'));
+        await tester.tap(comando);
         await tester.pump();
         await tester.ensureVisible(find.text('Applica'));
         await tester.pump();
@@ -262,7 +263,7 @@ void main() {
         expect(sblocco.isCompleted, isFalse);
         expect(salvataggi.single.state, isTrue);
         await tester.pump(const Duration(milliseconds: 600));
-        await cambiaScelta();
+        await cambiaScelta(reset: true);
         expect(ricerche, [true, false]);
         await tester.pump(const Duration(milliseconds: 600));
         // La prima risposta arriva dopo la seconda, senza sostituirne l'errore.
@@ -309,7 +310,12 @@ class _FiltriDiProva extends GetIsolateService {
     if (serviceType == 'getHomeSections') return null as T;
     expect(serviceType, 'browseFilters');
     letture++;
-    final BrowseFilters dati = (filters: <dynamic>[scelta()], latest: true);
+    // Come un'estensione che rimanda la selezione attiva al posto dei default.
+    final filtro = scelta();
+    if (filterList != null && filterList.isNotEmpty) {
+      filtro.state = (filterList.single as CheckBoxFilter).state;
+    }
+    final BrowseFilters dati = (filters: <dynamic>[filtro], latest: true);
     return dati as T;
   }
 }

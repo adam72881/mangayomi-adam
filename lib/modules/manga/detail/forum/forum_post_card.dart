@@ -16,7 +16,6 @@ class ForumPostCard extends StatelessWidget {
     required this.onRetry,
     required this.onOpenVideo,
     required this.onOpenLink,
-    required this.onJump,
     required this.onTranslate,
     required this.onRestore,
   });
@@ -27,7 +26,6 @@ class ForumPostCard extends StatelessWidget {
   final VoidCallback onRetry;
   final void Function(String url) onOpenVideo;
   final void Function(String url) onOpenLink;
-  final VoidCallback onJump;
   final VoidCallback onTranslate;
   final VoidCallback onRestore;
 
@@ -146,13 +144,6 @@ class ForumPostCard extends StatelessWidget {
       builder: (context) => Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          ShioriListRow(
-            title: 'Vai al messaggio',
-            onTap: () {
-              Navigator.pop(context);
-              onJump();
-            },
-          ),
           ShioriListRow(
             title: 'Copia link',
             onTap: () async {

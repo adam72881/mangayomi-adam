@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:mangayomi/services/data_image.dart';
+import 'package:mangayomi/services/http/custom_extended_image_provider.dart';
 import 'package:mangayomi/services/source_login.dart';
 import 'package:mangayomi/utils/chapter_entry.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -572,10 +574,11 @@ class _EpisodeCoverThumbnailState extends ConsumerState<EpisodeCoverThumbnail> {
   bool _scheduled = false;
   bool _enabled = false;
   bool _resolving = false;
+  bool _unavailable = false;
   int _generation = 0;
   ScrollPosition? _position;
 
-  bool get _forum => widget.manga.sourceId == simpcitySourceId;
+  bool get _forum => isMediaForum(widget.manga.sourceId);
   bool get _photo => widget.onOpenPhotoLink != null;
 
   @override
@@ -601,12 +604,22 @@ class _EpisodeCoverThumbnailState extends ConsumerState<EpisodeCoverThumbnail> {
     _ready = !_forum;
     _requested = false;
     _resolving = false;
+    _unavailable = false;
     final stored = widget.chapter.thumbnailUrl?.trim() ?? '';
     // Le vecchie righe possono avere la stessa copertina per tutti i video.
     final generic =
         _forum &&
-        (stored == widget.manga.imageUrl || isFolderChapter(widget.chapter));
+        !isFolderChapter(widget.chapter) &&
+        stored == widget.manga.imageUrl;
     final key = _thumbnailKey(widget.manga, widget.chapter.url ?? '');
+    if (isFolderChapter(widget.chapter)) {
+      // Non aprire la cartella per cercare una miniatura: usa solo quella
+      // fornita dal messaggio, se il servizio ne ha pubblicata una.
+      _url = _forum && stored.isNotEmpty ? stored : null;
+      _ready = true;
+      _requested = true;
+      return;
+    }
     _url = stored.isNotEmpty && !generic ? stored : episodeThumbnailCache[key];
   }
 
@@ -617,8 +630,10 @@ class _EpisodeCoverThumbnailState extends ConsumerState<EpisodeCoverThumbnail> {
     final position = _forum ? Scrollable.maybeOf(context)?.position : null;
     if (_position != position) {
       _position?.isScrollingNotifier.removeListener(_schedule);
+      _position?.removeListener(_schedule);
       _position = position;
       _position?.isScrollingNotifier.addListener(_schedule);
+      _position?.addListener(_schedule);
     }
     _schedule();
   }
@@ -644,7 +659,11 @@ class _EpisodeCoverThumbnailState extends ConsumerState<EpisodeCoverThumbnail> {
     _scheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _scheduled = false;
-      if (!_visible()) return;
+      if (!mounted ||
+          !_visible() ||
+          (_position?.isScrollingNotifier.value ?? false)) {
+        return;
+      }
       if (!_ready) setState(() => _ready = true);
       if (_url == null && !_requested) unawaited(_load());
     });
@@ -654,33 +673,30 @@ class _EpisodeCoverThumbnailState extends ConsumerState<EpisodeCoverThumbnail> {
   Future<void> _load() async {
     final manga = widget.manga;
     final episodeUrl = widget.chapter.url ?? '';
-    if (episodeUrl.isEmpty || manga.lang == null || manga.source == null) {
-      return;
-    }
     final key = _thumbnailKey(manga, episodeUrl);
     _requested = true;
     final cached = episodeThumbnailCache[key];
-    if (cached != null) {
+    if (cached != null && cached.isNotEmpty) {
       setState(() => _url = cached);
       return;
     }
-    if (episodeThumbnailMisses.contains(key)) {
-      if (_photo) setState(() {});
-      return;
-    }
-    final source = getSource(
-      manga.lang!,
-      manga.source!,
-      manga.sourceId,
-      installedOnly: true,
-    );
-    if (source == null) {
-      if (_photo) setState(() {});
+    // Una foto non disponibile adesso può tornare disponibile riaprendo il post.
+    if (!_photo && episodeThumbnailMisses.contains(key)) return;
+    if (episodeUrl.isEmpty || manga.lang == null || manga.source == null) {
+      if (_photo) setState(() => _unavailable = true);
       return;
     }
     final generation = _generation;
+    final photo = _photo;
     bool current() => mounted && generation == _generation && _visible();
     final result = await _episodePreviews.get(key, current, () async {
+      final source = getSource(
+        manga.lang!,
+        manga.source!,
+        manga.sourceId,
+        installedOnly: true,
+      );
+      if (source == null) return null;
       final url = await getIsolateService.get<String?>(
         source: source,
         serviceType: 'getThumbnail',
@@ -688,16 +704,17 @@ class _EpisodeCoverThumbnailState extends ConsumerState<EpisodeCoverThumbnail> {
         priority: IsolateCallPriority.background,
       );
       final trimmed = url?.trim() ?? '';
-      _rememberThumb(key, trimmed);
+      if (trimmed.isNotEmpty || !photo) _rememberThumb(key, trimmed);
       return trimmed.isEmpty ? null : trimmed;
     });
     if (!mounted || _generation != generation) return;
     if (result != null && result.isNotEmpty) {
       setState(() => _url = result);
-    } else if (!episodeThumbnailMisses.contains(key) && !_visible()) {
+    } else if (!_visible()) {
+      // La coda scarta il lavoro fuori schermo, non è un errore del sito.
       _requested = false;
     } else if (_photo) {
-      setState(() {});
+      setState(() => _unavailable = true);
     }
   }
 
@@ -709,14 +726,111 @@ class _EpisodeCoverThumbnailState extends ConsumerState<EpisodeCoverThumbnail> {
       if (!mounted || generation != _generation || _url != url) return;
       final key = _thumbnailKey(widget.manga, widget.chapter.url ?? '');
       episodeThumbnailCache.remove(key);
-      setState(() => _url = null);
+      setState(() {
+        _resolving = false;
+        _url = null;
+        _unavailable = _requested;
+      });
+      // Se la miniatura salvata è scaduta, richiederne una aggiornata una volta.
       if (!_requested) _schedule();
     });
+  }
+
+  void _retryPhoto() {
+    final key = _thumbnailKey(widget.manga, widget.chapter.url ?? '');
+    episodeThumbnailCache.remove(key);
+    episodeThumbnailMisses.remove(key);
+    setState(_reset);
+    _schedule();
+  }
+
+  Widget _photoStatus() {
+    if (!_unavailable) {
+      return const SizedBox(
+        height: 58,
+        child: Center(
+          child: SizedBox.square(
+            dimension: 18,
+            child: CircularProgressIndicator(
+              strokeWidth: 2,
+              semanticsLabel: 'Caricamento foto',
+            ),
+          ),
+        ),
+      );
+    }
+    return Wrap(
+      alignment: WrapAlignment.center,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        TextButton(onPressed: _retryPhoto, child: const Text('Riprova')),
+        IconButton(
+          tooltip: 'Apri foto sul sito',
+          icon: const Icon(Symbols.open_in_new_rounded),
+          onPressed: widget.onOpenPhotoLink,
+        ),
+      ],
+    );
+  }
+
+  void _showPhoto(String url) {
+    final bytes = decodeDataImage(url);
+    final manga = widget.manga;
+    final ImageProvider full = bytes == null
+        ? CustomExtendedNetworkImageProvider(
+            url,
+            sourceId: manga.sourceId,
+            sourceName: manga.source,
+            sourceLang: manga.lang,
+            retries: 1,
+            timeLimit: const Duration(seconds: 20),
+          )
+        : MemoryImage(bytes);
+    showDialog<void>(
+      context: context,
+      builder: (dialog) => Dialog.fullscreen(
+        backgroundColor: Colors.black,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            InteractiveViewer(
+              minScale: 1,
+              maxScale: 6,
+              child: Image(
+                image: full,
+                fit: BoxFit.contain,
+                filterQuality: FilterQuality.high,
+                errorBuilder: (_, _, _) => Center(
+                  child: FilledButton(
+                    onPressed: () {
+                      Navigator.pop(dialog);
+                      if (mounted) _retryPhoto();
+                    },
+                    child: const Text('Foto non disponibile · Riprova'),
+                  ),
+                ),
+              ),
+            ),
+            SafeArea(
+              child: Align(
+                alignment: Alignment.topRight,
+                child: IconButton.filledTonal(
+                  tooltip: 'Chiudi',
+                  onPressed: () => Navigator.pop(dialog),
+                  icon: const Icon(Symbols.close_rounded),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   @override
   void dispose() {
     _position?.isScrollingNotifier.removeListener(_schedule);
+    _position?.removeListener(_schedule);
     super.dispose();
   }
 
@@ -733,14 +847,8 @@ class _EpisodeCoverThumbnailState extends ConsumerState<EpisodeCoverThumbnail> {
         ),
       ),
     );
-    if (folder || !_ready || url == null || url.isEmpty) {
-      if (_photo && _ready && _requested && url == null) {
-        return TextButton.icon(
-          onPressed: widget.onOpenPhotoLink,
-          icon: const Icon(Symbols.image_rounded),
-          label: const Text('Apri foto'),
-        );
-      }
+    if (!_ready || url == null || url.isEmpty) {
+      if (_photo) return _ready ? _photoStatus() : const SizedBox(height: 58);
       return placeholder;
     }
     final manga = widget.manga;
@@ -756,7 +864,7 @@ class _EpisodeCoverThumbnailState extends ConsumerState<EpisodeCoverThumbnail> {
     final provider = coverProvider(
       url,
       headers: headers,
-      sourceId: _photo ? null : manga.sourceId,
+      sourceId: manga.sourceId,
       sourceName: manga.source,
       sourceLang: manga.lang,
       maxBytes: _photo ? 768 * 1024 : 200 * 1024,
@@ -766,37 +874,13 @@ class _EpisodeCoverThumbnailState extends ConsumerState<EpisodeCoverThumbnail> {
       fit: BoxFit.cover,
       errorBuilder: (_, _, _) {
         _failed(url);
-        if (_photo) {
-          return TextButton(
-            onPressed: widget.onOpenPhotoLink,
-            child: const Text('Apri foto'),
-          );
-        }
-        return placeholder;
+        return _photo ? const SizedBox.shrink() : placeholder;
       },
     );
     if (!_photo) return image;
     return InkWell(
-      onTap: () => showDialog<void>(
-        context: context,
-        builder: (context) => Dialog(
-          clipBehavior: Clip.antiAlias,
-          child: Stack(
-            alignment: Alignment.topRight,
-            children: [
-              InteractiveViewer(
-                child: Image(image: provider, fit: BoxFit.contain),
-              ),
-              IconButton.filledTonal(
-                tooltip: 'Chiudi',
-                onPressed: () => Navigator.pop(context),
-                icon: const Icon(Symbols.close_rounded),
-              ),
-            ],
-          ),
-        ),
-      ),
-      child: image,
+      onTap: () => _showPhoto(url),
+      child: AspectRatio(aspectRatio: 1.2, child: image),
     );
   }
 }

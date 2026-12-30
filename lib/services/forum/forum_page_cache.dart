@@ -7,6 +7,9 @@ class ForumPageCache {
   final int limit;
   final Map<String, MForumPage> _pages = {};
   final List<String> _order = [];
+  final _sessions = <int, int>{};
+
+  int sessionRevision(int sourceId) => _sessions[sourceId] ?? 0;
 
   static String key({
     required int sourceId,
@@ -49,6 +52,7 @@ class ForumPageCache {
   }
 
   void clearSource(int sourceId) {
+    _sessions[sourceId] = sessionRevision(sourceId) + 1;
     final prefix = '$sourceId|';
     _order.removeWhere((id) {
       if (!id.startsWith(prefix)) return false;

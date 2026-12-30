@@ -22,6 +22,43 @@ void main() {
   // Integrazione facoltativa con il sorgente reale, senza rete e senza credenziali.
   const percorso = String.fromEnvironment('SIMPCITY_SOURCE');
   test(
+    '141: anteprime Filester e foto con il parser reale, solo la prima pagina',
+    () async {
+      final source = Source(
+        id: 9284011652,
+        name: 'SimpCity',
+        lang: 'en',
+        baseUrl: 'https://example.test',
+        sourceCode:
+            await File(percorso).readAsString() +
+            r'''
+let galleryVisits = 0;
+DefaultExtension.prototype.external = async (album, url) => {
+  galleryVisits++;
+  if (url !== 'https://filester.me/f/Test') throw Error('Pagina inattesa');
+  return `<button id="loadAllPagesBtn" data-total="15"></button>
+    <div class="file-item" data-type="videos" onclick="window.location.href='/d/Demo'">
+      <div class="file-preview"><img src="/covers/card.jpg"></div>
+    </div>`;
+};
+Client.prototype.get = async () => ({statusCode:200,body:JSON.stringify({image:{original_url:'/original.jpg'}})});
+''',
+      )..sourceCodeLanguage = SourceCodeLanguage.javascript;
+      final js = JsExtensionService(source);
+      addTearDown(js.dispose);
+      expect(
+        await js.generatedThumbnail('https://filester.me/f/Test'),
+        'https://filester.me/covers/card.jpg',
+      );
+      expect(
+        await js.generatedThumbnail('https://goonbox.cr/img/Test'),
+        'https://goonbox.cr/original.jpg',
+      );
+      expect(js.runtime.evaluate('galleryVisits').stringResult, '1');
+    },
+    skip: percorso.isEmpty,
+  );
+  test(
     '140: HTML con collegamenti adiacenti, una cartella, un video e un archivio',
     () async {
       final code = await File(percorso).readAsString();
@@ -85,6 +122,60 @@ impl.external = async () => '<video data-poster="https://example.test/video.jpg"
         ? 'Richiede il sorgente SimpCity tramite SIMPCITY_SOURCE.'
         : false,
   );
+  test('141: video senza classe, riquadri con anteprima e link visibili nei due pannelli', () async {
+    final source = Source(
+      id: 9284011652,
+      name: 'SimpCity',
+      lang: 'en',
+      baseUrl: 'https://example.test',
+      sourceCode:
+          await File(percorso).readAsString() +
+          r'''
+const impl = DefaultExtension.prototype;
+impl.readStore = () => '';
+impl.loadProgress = () => null;
+impl.oldestFirst = () => false;
+impl.threadInfo = () => ({name: 'Pagina', genre: [], cover: ''});
+impl.updatePreviews = async () => {};
+impl.page = async function(){
+  this._viewer = '42';
+  return new Document(`<article class="message--post" id="js-post-125">
+  <article class="message-body"><div class="bbWrapper">
+    <iframe src="https://turbo.cr/embed/Prova"></iframe>
+    <div class="bbCodeBlock--unfurl"><a href="https://gofile.io/d/Viaggio">Gofile</a></div>
+    <div class="bbCodeBlock--unfurl"><a href="https://filester.si/d/Video">Viaggio.mp4</a>
+    <img class="bbCodeBlockUnfurl-image" src="https://cdn.example.org/v.jpg"></div>
+    <a href="https://pixeldrain.com/l/Lista">Lista</a>
+    <video><source src="https://media.example.org/clip.webm"></video>
+    <a href="https://media.example.org/clip.mp4">Film</a>
+    <div class="bbCodeBlock--hide"><a href="https://media.example.org/escluso.mp4">Riservato</a></div>
+  </div></article></article>`);
+};
+''',
+    )..sourceCodeLanguage = SourceCodeLanguage.javascript;
+    final service = JsExtensionService(source);
+    addTearDown(service.dispose);
+    const link = '/threads/guida.125/';
+    final entries = (await service.getDetail(link)).episodePage!.episodes;
+    final post = (await service.getForumPosts(link, 1, null))!.posts.single;
+    final videos = post.blocks.where((b) => b.isVideo);
+    expect(entries.length, 6);
+    expect(entries.where((e) => e.kind == 'folder').length, 2);
+    expect(videos.length, 4);
+    expect(
+      videos.where((b) => b.url!.contains('filester')).single.thumbnailUrl,
+      'https://cdn.example.org/v.jpg',
+    );
+    expect(post.blocks.where((b) => b.type == 'folder').length, 2);
+    expect(entries.any((e) => e.url!.contains('escluso')), isFalse);
+    expect(
+      (await service.getVideoList('https://media.example.org/clip.mp4'))
+          .single
+          .url,
+      'https://media.example.org/clip.mp4',
+    );
+  }, skip: percorso.isEmpty);
+
   test(
     '139: SimpCity, passaggio tra due istanze QuickJS e pagine reali del forum',
     () async {

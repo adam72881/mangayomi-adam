@@ -28,7 +28,11 @@ Future<bool> openForumFolder(
   await _showFolder(
     context,
     link: path,
-    name: 'Cartella Gofile',
+    name: path.startsWith('/bk/')
+        ? 'Album Bunkr'
+        : path.startsWith('/pd/')
+        ? 'Pixeldrain'
+        : 'Cartella Gofile',
     source: target.name,
     lang: target.lang,
     sourceId: target.id,
@@ -46,7 +50,7 @@ Future<void> openFolderChapter(
   if (link.isEmpty) return;
   final manga = parent ?? chapter.manga.value;
   if (manga == null) return;
-  if (manga.sourceId == simpcitySourceId) {
+  if (isMediaForum(manga.sourceId)) {
     if (!await openForumFolder(context, manga, link) && context.mounted) {
       botToast('Collegamento alla cartella non valido.');
     }

@@ -14,6 +14,7 @@ import 'package:mangayomi/repositories/source_repository.dart';
 import 'package:mangayomi/services/photo_filter.dart';
 import 'package:mangayomi/services/episode_pages.dart';
 import 'package:mangayomi/services/source_login.dart';
+import 'package:mangayomi/services/extension_preferences_service.dart';
 
 class MangaReaderDetail extends ConsumerStatefulWidget {
   final int mangaId;
@@ -28,13 +29,39 @@ class _MangaReaderDetailState extends ConsumerState<MangaReaderDetail> {
   void initState() {
     super.initState();
     sourceSessionRevision.addListener(_onSourceSessionChanged);
+    asianPlaybackRevision.addListener(_onPlaybackChanged);
+    episodeProgressRevision.addListener(_refreshAfterLoad);
     _init();
   }
 
   @override
   void dispose() {
     sourceSessionRevision.removeListener(_onSourceSessionChanged);
+    asianPlaybackRevision.removeListener(_onPlaybackChanged);
+    episodeProgressRevision.removeListener(_refreshAfterLoad);
     super.dispose();
+  }
+
+  bool _pendingPlaybackChange = false;
+
+  void _onPlaybackChanged() {
+    final manga = mangaRepository.findById(widget.mangaId);
+    if (!mounted || !isAsianTorrentTitle(manga?.sourceId, manga?.link)) return;
+    _pendingPlaybackChange = true;
+    _refreshAfterLoad();
+  }
+
+  void _refreshAfterLoad() {
+    if (!_pendingPlaybackChange ||
+        !mounted ||
+        _isLoading ||
+        episodeRefreshLoads.containsKey(widget.mangaId)) {
+      return;
+    }
+    _pendingPlaybackChange = false;
+    scheduleMicrotask(() {
+      if (mounted) unawaited(_reload(widget.mangaId));
+    });
   }
 
   void _onSourceSessionChanged() {
@@ -65,6 +92,7 @@ class _MangaReaderDetailState extends ConsumerState<MangaReaderDetail> {
       setState(() {
         _isLoading = false;
       });
+      _refreshAfterLoad();
     }
   }
 

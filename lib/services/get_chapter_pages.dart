@@ -6,6 +6,7 @@ import 'package:mangayomi/providers/browse_state_provider.dart';
 import 'package:mangayomi/services/isolate_service.dart';
 import 'package:mangayomi/services/chapter_cache.dart';
 import 'package:mangayomi/utils/downloaded_page_file.dart';
+import 'package:mangayomi/services/photo_filter.dart' show PhotoAlbumChapter;
 import 'package:mangayomi/models/chapter.dart';
 import 'package:mangayomi/models/page.dart';
 import 'package:mangayomi/services/local_folders.dart';
@@ -28,6 +29,38 @@ class GetChapterPagesModel {
   // isn't a plain folder page (archive entries, downloaded/remote pages).
   List<String?> localImagePaths = [];
   List<UChapDataPreload> uChapDataPreload;
+
+  /// Prepara solo i riferimenti in ordine: la rete viene usata dal lettore
+  /// quando una foto entra nella finestra di lettura.
+  factory GetChapterPagesModel.album(
+    PhotoAlbumChapter chapter,
+    List<String> urls,
+  ) {
+    final result = GetChapterPagesModel(
+      path: null,
+      pageUrls: [for (final url in urls) PageUrl(url)],
+      isLocaleList: List.filled(urls.length, false),
+      archiveImages: List.filled(urls.length, null),
+      localImagePaths: List.filled(urls.length, null),
+      uChapDataPreload: [],
+    );
+    for (var i = 0; i < urls.length; i++) {
+      result.uChapDataPreload.add(
+        UChapDataPreload(
+          chapter,
+          null,
+          result.pageUrls[i],
+          false,
+          null,
+          i,
+          result,
+          i,
+        ),
+      );
+    }
+    return result;
+  }
+
   GetChapterPagesModel({
     required this.path,
     required this.pageUrls,

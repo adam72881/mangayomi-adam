@@ -6,6 +6,57 @@ import 'package:mangayomi/services/playback_error.dart';
 import 'package:mangayomi/services/torrent_status.dart';
 
 void main() {
+  test('141: i peer noti non sono fonti complete, i byte su disco non sono il buffer', () {
+    TorrentStatus state(int active, int bytes) => TorrentStatus.fromJson({
+      'TotalPeers': 43,
+      'ActivePeers': active,
+      'ConnectedSeeders': 0,
+      'BytesReadUsefulData': bytes,
+      'Files': {
+        'OnDisk': [],
+        'OnTorrent': [
+          {'FileName': 'A.mp4', 'FileSizeBytes': 1000},
+          {'FileName': 'B.mp4', 'FileSizeBytes': 1200},
+        ],
+      },
+    });
+    final waiting = state(1, 0);
+    expect(waiting.activePeers, 1);
+    expect(waiting.seeders, 0);
+    expect(waiting.fileSizeBytes, 2200);
+    expect(waiting.files.length, 2);
+    const message =
+        'Failed to open http://127.0.0.1:52110/torrent/stream?infohash=prova&file=privato';
+    expect(
+      torrentPlaybackError(message, waiting).reason,
+      contains('Non sono ancora arrivati'),
+    );
+    expect(
+      torrentPlaybackError(message, waiting).detail,
+      isNot(contains('privato')),
+    );
+    expect(
+      torrentPlaybackError(message, state(0, 0)).reason,
+      contains('Nessuno è connesso'),
+    );
+    expect(
+      torrentPlaybackError(message, state(1, 900)).reason,
+      contains('Sono arrivati dati'),
+    );
+    expect(
+      torrentPlaybackError('decoder error', waiting).reason,
+      contains('formato'),
+    );
+    expect(
+      describePlaybackError('connection refused: motore torrent').reason,
+      contains('non risponde'),
+    );
+    expect(
+      describePlaybackError('Errore torrent').reason,
+      isNot(contains('abbastanza fonti')),
+    );
+  });
+
   test('episode pages read chapters, cursor, and the next-page flag', () {
     final page = MEpisodePage.fromJson({
       'episodes': [
@@ -39,10 +90,7 @@ void main() {
       describePlaybackError('Failed to load master playlist').reason,
       contains('playlist principale'),
     );
-    expect(
-      describePlaybackError('HTTP 403').reason,
-      contains('rifiutato'),
-    );
+    expect(describePlaybackError('HTTP 403').reason, contains('rifiutato'));
     expect(
       describePlaybackError('HTTP 410 expired').reason,
       contains('scaduto'),

@@ -1,7 +1,14 @@
 import 'package:mangayomi/services/episode_pages.dart';
+import 'package:mangayomi/services/photo_filter.dart';
+import 'package:mangayomi/services/get_chapter_pages.dart';
+import 'package:mangayomi/utils/extensions/others.dart' show albumImageRequest;
+import 'package:mangayomi/modules/manga/reader/providers/reader_controller_provider.dart';
+import 'package:mangayomi/models/page.dart';
 import 'package:mangayomi/services/episode_page_store.dart';
 import 'package:mangayomi/eval/model/m_episode_page.dart';
 import 'package:mangayomi/eval/model/m_forum_post.dart';
+import 'package:mangayomi/modules/manga/detail/forum/forum_discussion_view.dart';
+import 'package:mangayomi/modules/manga/detail/forum/forum_post_blocks.dart';
 import 'package:mangayomi/modules/manga/detail/forum/forum_post_card.dart';
 
 import 'dart:async';
@@ -51,21 +58,50 @@ void main() {
   );
 
   test(
-    '140: la cartella esterna accetta solo link Gofile dalla sorgente corretta',
+    '141: le cartelle esterne accettano solo indirizzi e sorgenti riconosciuti',
     () {
       const link = 'https://gofile.io/d/album-Test_1';
       expect(gofileForumPath(simpcitySourceId, link), '/d/album-Test_1');
+      expect(
+        gofileForumPath(socialMediaGirlsSourceId, link),
+        '/d/album-Test_1',
+      );
       expect(gofileForumPath(1, link), isNull);
+      for (final id in [simpcitySourceId, socialMediaGirlsSourceId]) {
+        expect(
+          gofileForumPath(id, 'https://bunkr.pk/a/AlbuM_1'),
+          '/bk/bk~a~AlbuM_1',
+        );
+        expect(
+          gofileForumPath(id, 'https://bunkr.cr/a/AlbuM_1/'),
+          '/bk/bk~a~AlbuM_1',
+        );
+        expect(
+          gofileForumPath(id, 'https://pixeldrain.com/u/Demo'),
+          '/pd/pd~f~Demo',
+        );
+        expect(
+          gofileForumPath(id, 'https://pixeldrain.com/l/Lista'),
+          '/pd/pd~l~Lista',
+        );
+      }
       for (final other in [
         '$link/extra',
         '$link?cookie=privato',
         'https://gofile.io.altro.test/d/aaa',
         'https://nome@gofile.io/d/a',
         'https://gofile.io/d/..',
+        'https://bunkr.pk/f/Album',
+        'https://bunkr.pk/a/Album?extra=1',
+        'https://bunkr.pk.example.org/a/Album',
+        'https://bunkr.pk/a/Album~altro',
+        'https://pixeldrain.com/u/A#frammento',
+        'https://pixeldrain.com/l/A/B',
         '/d/a',
         'http://gofile.io/d/a',
       ]) {
         expect(gofileForumPath(simpcitySourceId, other), isNull);
+        expect(gofileForumPath(socialMediaGirlsSourceId, other), isNull);
       }
       final folder = Chapter(
         mangaId: 1,
@@ -74,6 +110,344 @@ void main() {
         url: link,
       );
       expect(isPlayableChapter(folder), isFalse);
+    },
+  );
+
+  test(
+    'Un album apre 42 pagine del lettore in ordine senza creare un episodio',
+    () {
+      final parent = _manga()
+        ..id = 42
+        ..source = 'Gofile'
+        ..sourceId = gofileSourceId
+        ..link = '/bk/bk~a~foo';
+      final urls = List.generate(
+        42,
+        (index) => 'https://bunkr.cr/f/foto$index',
+      );
+      final session = PhotoAlbumChapter(parent, urls.length);
+      expect(session.id, isNull);
+      expect(session.manga.value, same(parent));
+      final pages = GetChapterPagesModel.album(session, urls);
+      expect(pages.uChapDataPreload.map((row) => row.pageUrl!.url), urls);
+      expect(
+        pages.uChapDataPreload.map((row) => row.index),
+        List.generate(42, (i) => i),
+      );
+      expect(
+        pages.uChapDataPreload.every(
+          (p) => p.chapter == session && !p.isTransitionPage,
+        ),
+        isTrue,
+      );
+      expect(pages.isLocaleList.every((value) => !value), isTrue);
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      final controller = container.read(
+        readerControllerProvider(chapter: session).notifier,
+      );
+      expect(controller.incognitoMode, isTrue);
+      expect(controller.getPageIndex(), 0);
+      expect(controller.getChapterBookmarked(), isFalse);
+      expect(
+        controller.hasNextChapter || controller.hasPreviousChapter,
+        isFalse,
+      );
+      controller.setPageIndex(2, true, pages.pageUrls);
+      controller.setHistoryUpdate();
+      expect(session.id, isNull);
+      expect(parent.itemType, ItemType.anime);
+    },
+  );
+
+  test('Il collegamento della foto resta limitato al lettore, nessuna sessione inviata', () {
+    expect(isAlbumFilePage('https://bunkr.cr/f/foto02'), isTrue);
+    expect(isAlbumFilePage('https://bunkr.cr.example.org/f/foto02'), isFalse);
+    final result = albumImageRequest(
+      PageUrl(
+        'https://pubblico.cdn.cr/immagine.png',
+        headers: {
+          'Cookie': 'esempio',
+          'Authorization': 'esempio',
+          'Referer': 'https://bunkr.cr/',
+        },
+      ),
+    );
+    expect(result.headers, {'Referer': 'https://bunkr.cr/'});
+    for (final u in [
+      'https://cdn.cr.example/foto.png',
+      'http://prova.cdn.cr/x.png',
+      'https://prova.cdn.cr/f.mp4',
+      'https://user@prova.cdn.cr/f.png',
+    ]) {
+      expect(() => albumImageRequest(PageUrl(u)), throwsFormatException);
+    }
+  });
+
+  testWidgets(
+    'SocialMediaGirls: due o più foto affiancate con l’ultima piccola e zoom',
+    (tester) async {
+      const pixel =
+          'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAwAAAAICAIAAABChommAAAAFElEQVR4nGNkYGhgIASYCKoY9ooAnOgAkKtzKx4AAAAASUVORK5CYII=';
+      for (final count in [2, 3, 8]) {
+        final manga = _manga()
+          ..sourceId = socialMediaGirlsSourceId
+          ..source = null;
+        final post = MForumPost.fromJson({
+          'id': 'foto-$count',
+          'blocks': [
+            for (var i = 0; i < count; i++)
+              {
+                'type': 'photo',
+                'url': 'https://example.org/photo/$i',
+                'thumbnailUrl': pixel,
+              },
+          ],
+        });
+        await tester.pumpWidget(
+          _host(
+            Center(
+              child: SizedBox(
+                width: 336,
+                child: SingleChildScrollView(
+                  child: ForumPostBlocks(
+                    manga: manga,
+                    post: post,
+                    translatedText: null,
+                    onOpenLink: (_) {},
+                    onOpenVideo: (_) {},
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final tiles = find.byType(EpisodeCoverThumbnail);
+        expect(tiles, findsNWidgets(count));
+        expect(
+          tester.getTopLeft(tiles.first).dy,
+          tester.getTopLeft(tiles.at(1)).dy,
+        );
+        expect(tester.getSize(tiles.first).width, lessThan(170));
+        expect(
+          tester.getSize(tiles.last).width,
+          tester.getSize(tiles.first).width,
+        );
+        await tester.ensureVisible(tiles.last);
+        await tester.pumpAndSettle();
+        await tester.tap(tiles.last);
+        await tester.pumpAndSettle();
+        expect(find.byType(InteractiveViewer), findsOneWidget);
+        await tester.tap(find.byTooltip('Chiudi'));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      }
+    },
+  );
+
+  testWidgets(
+    '141: riempimento dalla pagina corta e continuazione solo scorrendo',
+    (tester) async {
+      final scroll = ScrollController();
+      addTearDown(scroll.dispose);
+      var requests = 0;
+      var elements = 1;
+      var loading = false;
+      late StateSetter redraw;
+      await tester.pumpWidget(
+        _host(
+          SizedBox(
+            height: 260,
+            child: StatefulBuilder(
+              builder: (context, update) {
+                redraw = update;
+                return ForumAutoPages(
+                  controller: scroll,
+                  enabled: !loading,
+                  onNext: () {
+                    requests++;
+                    update(() => loading = true);
+                  },
+                  child: ListView.builder(
+                    controller: scroll,
+                    itemExtent: 75,
+                    itemCount: elements,
+                    itemBuilder: (_, i) => Text('Messaggio $i'),
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(requests, 1);
+      expect(find.text('Carica altri messaggi'), findsNothing);
+      redraw(() {
+        elements = 16;
+        loading = false;
+      });
+      await tester.pumpAndSettle();
+      expect(requests, 1);
+      scroll.jumpTo(scroll.position.maxScrollExtent - 20);
+      await tester.pumpAndSettle();
+      expect(requests, 2);
+      scroll.jumpTo(scroll.position.maxScrollExtent);
+      await tester.pumpAndSettle();
+      expect(requests, 2);
+    },
+  );
+
+  testWidgets('141: album Bunkr e cartella Gofile non avviano un lettore', (
+    tester,
+  ) async {
+    final links = <String>[];
+    final rows = MForumPost.fromJson({
+      'id': '411',
+      'blocks': [
+        {
+          'type': 'folder',
+          'title': 'Album Bunkr',
+          'url': 'https://bunkr.pk/a/Demo',
+          'thumbnailUrl': 'https://example.org/cover.jpg',
+        },
+        {
+          'type': 'folder',
+          'title': 'Cartella Gofile',
+          'url': 'https://gofile.io/d/Cartella',
+        },
+      ],
+    });
+    await tester.pumpWidget(
+      _host(
+        SingleChildScrollView(
+          child: ForumPostBlocks(
+            manga: _manga()
+              ..sourceId = socialMediaGirlsSourceId
+              ..source = null,
+            post: rows,
+            translatedText: null,
+            onOpenLink: links.add,
+            onOpenVideo: (_) => fail('Una cartella non è un video'),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(EpisodeCoverThumbnail), findsOneWidget);
+    expect(find.byIcon(Symbols.play_arrow_rounded), findsNothing);
+    await tester.tap(find.text('Album Bunkr'));
+    await tester.ensureVisible(find.text('Cartella Gofile'));
+    await tester.tap(find.text('Cartella Gofile'));
+    expect(links, ['https://bunkr.pk/a/Demo', 'https://gofile.io/d/Cartella']);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('141: tre video, anteprima album salvato e nessuna cella vuota', (
+    tester,
+  ) async {
+    final links = <String>[];
+    final videos = <String>[];
+    final post = MForumPost.fromJson({
+      'id': '800',
+      'blocks': [
+        {'type': 'quote', 'text': 'Citazione Click to expand…'},
+        for (var i = 1; i <= 3; i++)
+          {'type': 'video', 'title': 'Video $i · Filester', 'url': '/video/$i'},
+        {
+          'type': 'link',
+          'url': 'https://filester.me/f/Album',
+          'title': 'Album Filester',
+        },
+      ],
+    });
+    await tester.pumpWidget(
+      _host(
+        Center(
+          child: SizedBox(
+            width: 336,
+            child: SingleChildScrollView(
+              child: ForumPostBlocks(
+                manga: _manga()
+                  ..sourceId = simpcitySourceId
+                  ..source = null,
+                post: post,
+                translatedText: null,
+                onOpenLink: links.add,
+                onOpenVideo: videos.add,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Citazione'), findsOneWidget);
+    expect(find.byType(EpisodeCoverThumbnail), findsNWidgets(4));
+    expect(find.byIcon(Symbols.play_arrow_rounded), findsNWidgets(3));
+    for (var i = 1; i <= 3; i++) {
+      final label = find.text('Video $i · Filester');
+      await tester.ensureVisible(label);
+      await tester.pumpAndSettle();
+      await tester.tap(label);
+    }
+    expect(videos, ['/video/1', '/video/2', '/video/3']);
+    expect(tester.getSize(find.byType(EpisodeCoverThumbnail).at(2)).width, 336);
+    await tester.ensureVisible(find.text('Album Filester'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Album Filester'));
+    expect(links, ['https://filester.me/f/Album']);
+  });
+
+  testWidgets(
+    '141: foto di una pagina salvata, zoom a schermo intero e chiusura',
+    (tester) async {
+      final manga = _manga()
+        ..sourceId = simpcitySourceId
+        ..source = null;
+      final photo = Chapter(
+        mangaId: manga.id,
+        name: 'Test',
+        url: '/esempio',
+        thumbnailUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAwAAAAICAIAAABChommAAAAFElEQVR4nGNkYGhgIASYCKoY9ooAnOgAkKtzKx4AAAAASUVORK5CYII=',
+      );
+      final scroll = ScrollController();
+      addTearDown(scroll.dispose);
+      await tester.pumpWidget(
+        _host(
+          SingleChildScrollView(
+            controller: scroll,
+            child: Column(
+              children: [
+                const SizedBox(height: 850),
+                SizedBox(
+                  width: 320,
+                  child: EpisodeCoverThumbnail(
+                    chapter: photo,
+                    manga: manga,
+                    onOpenPhotoLink: () {},
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(Image), findsNothing);
+      scroll.jumpTo(scroll.position.maxScrollExtent);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byType(EpisodeCoverThumbnail));
+      await tester.pumpAndSettle();
+      expect(find.byType(Image), findsOneWidget);
+      await tester.tap(find.byType(Image));
+      await tester.pumpAndSettle();
+      expect(find.byType(InteractiveViewer), findsOneWidget);
+      expect(find.byTooltip('Chiudi'), findsOneWidget);
+      await tester.tap(find.byTooltip('Chiudi'));
+      await tester.pumpAndSettle();
+      expect(find.byType(InteractiveViewer), findsNothing);
     },
   );
 
@@ -111,7 +485,6 @@ void main() {
                 onOpenLink: opened.add,
                 onOpenVideo: opened.add,
                 onRestore: () {},
-                onJump: () {},
                 onTranslate: () {},
               ),
             ),
@@ -121,6 +494,13 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byIcon(Symbols.play_arrow_rounded), findsOneWidget);
       expect(find.byType(EpisodeCoverThumbnail), findsNWidgets(3));
+      expect(find.text('Riprova'), findsNWidgets(2));
+      expect(
+        tester.getSize(find.byType(EpisodeCoverThumbnail).first).height,
+        lessThan(112),
+      );
+      await tester.tap(find.text('Riprova').first);
+      await tester.pumpAndSettle();
       final photos = find.byType(EpisodeCoverThumbnail);
       expect(
         tester.getTopLeft(photos.at(0)).dy,
@@ -235,7 +615,6 @@ void main() {
               onOpenVideo: opened.add,
               onOpenLink: opened.add,
               onRestore: () {},
-              onJump: () {},
             ),
           ),
         ),

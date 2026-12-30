@@ -47,12 +47,6 @@ SourceErrorMessage describeSourceError(Object error, {String? sourceName}) {
       detail: detail,
     );
   }
-  if (lower.contains('cloudflare')) {
-    return SourceErrorMessage(
-      reason: '$subject: il sito richiede una verifica Cloudflare.',
-      detail: detail,
-    );
-  }
   if (lower.contains('tempo di attesa scaduto') ||
       lower.contains('timeout') ||
       lower.contains('timed out') ||
@@ -72,6 +66,14 @@ SourceErrorMessage describeSourceError(Object error, {String? sourceName}) {
       detail: detail,
     );
   }
+  if (RegExp(
+    r'cloudflare (?:verification required|browser check)|verifica cloudflare richiesta|cloudflare: .*richiede ancora la verifica',
+  ).hasMatch(lower)) {
+    return SourceErrorMessage(
+      reason: '$subject: il sito richiede una verifica Cloudflare.',
+      detail: detail,
+    );
+  }
   final readable = _readableExtensionMessage(detail);
   if (readable.isNotEmpty) {
     return SourceErrorMessage(reason: readable, detail: detail);
@@ -84,14 +86,16 @@ SourceErrorMessage describeSourceError(Object error, {String? sourceName}) {
 
 /// The text an extension threw, without the Dart `Exception:` prefix.
 String _readableExtensionMessage(String detail) {
-  var text = detail.trim();
+  // QuickJS aggiunge la posizione delle funzioni su righe separate. Resta
+  // disponibile nel dettaglio da copiare, non nella spiegazione breve.
+  var text = detail.split(RegExp(r'\r?\n\s*at\s+')).first.trim();
   const prefix = 'Exception:';
   if (text.startsWith(prefix)) text = text.substring(prefix.length).trim();
   // jsExtensionErrorMessage wraps the source text as
   // `Extension "Name" failed while login(...): <reported>`.
   if (text.startsWith('Extension "')) {
-    final split = text.lastIndexOf(': ');
-    if (split != -1) text = text.substring(split + 2).trim();
+    final split = text.indexOf('): ');
+    if (split != -1) text = text.substring(split + 3).trim();
   }
   if (text.startsWith('Error:')) text = text.substring('Error:'.length).trim();
   if (text.isEmpty) return '';

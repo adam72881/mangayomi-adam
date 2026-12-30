@@ -1,6 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
+import 'package:mangayomi/services/episode_pages.dart';
+
 import 'package:mangayomi/eval/model/source_preference.dart';
 import 'package:mangayomi/models/source.dart';
 import 'package:mangayomi/repositories/source_preference_repository.dart';
@@ -12,17 +15,27 @@ import 'package:mangayomi/services/isolate_service.dart';
 import 'package:mangayomi/eval/aidoku/aidoku_ext_dart.dart' as aidoku;
 
 final _preferenceLoads = <int>{};
+final asianPlaybackRevision = ValueNotifier<int>(0);
+
+bool changesAsianPlayback(int? id, String? key) =>
+    id == asianSourceId &&
+    (key == 'asian_98t_playback' || key == 'asian_stremio_local');
 
 Future<void> setPreferenceSetting(
   SourcePreference sourcePreference,
-  Source source,
-) async {
+  Source source, {
+  bool userChange = true,
+}) async {
   final sourcePref = sourcePreferenceRepository.findByKey(
     source.id,
     sourcePreference.key,
   );
   try {
     await sourcePreferenceRepository.save(sourcePreference, source, sourcePref);
+    if (userChange && changesAsianPlayback(source.id, sourcePreference.key)) {
+      getIsolateService.clearSourceCaches(source.id!);
+      asianPlaybackRevision.value++;
+    }
     // Optional hook. A source that does not define it returns immediately.
     unawaited(_notifyPreferenceChanged(source, sourcePreference));
   } catch (error) {
@@ -122,10 +135,11 @@ SourcePreference getSourcePreferenceEntry(
     try {
       sourcePreference = getSourcePreference(source: withCode).firstWhere(
         (element) => element.key == key,
-        orElse: () =>
-            throw StateError('Error when getting source preference'),
+        orElse: () => throw StateError('Error when getting source preference'),
       );
-      unawaited(setPreferenceSetting(sourcePreference, withCode));
+      unawaited(
+        setPreferenceSetting(sourcePreference, withCode, userChange: false),
+      );
     } finally {
       _preferenceLoads.remove(sourceId);
     }
@@ -159,7 +173,9 @@ Future<void> _notifyPreferenceChanged(
       source: source,
       serviceType: 'onPreferenceChanged',
       query: preference.key,
-      url: jsonEncode(getPreferenceValue(source.id!, preference.key!, source: source)),
+      url: jsonEncode(
+        getPreferenceValue(source.id!, preference.key!, source: source),
+      ),
       proxyServer: '',
     );
   } catch (_) {}

@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/misc.dart';
+import 'package:mangayomi/services/photo_filter.dart' show PhotoAlbumChapter;
 import 'package:mangayomi/models/chapter.dart';
 import 'package:mangayomi/providers/reader_state_provider.dart';
 import 'package:mangayomi/utils/chapter_recognition.dart';
@@ -48,8 +49,12 @@ class ReaderController extends _$ReaderController
     with ChapterControllerMixin, ChapterReaderSettingsMixin {
   @override
   KeepAliveLink build({required Chapter chapter}) {
-    _sessionChapter = chapterRepository.resolveForReading(chapter);
-    ref.onDispose(chapterRepository.retainForReading(this.chapter));
+    if (chapter is PhotoAlbumChapter) {
+      _sessionChapter = chapter;
+    } else {
+      _sessionChapter = chapterRepository.resolveForReading(chapter);
+      ref.onDispose(chapterRepository.retainForReading(this.chapter));
+    }
     _keepAliveLink = ref.keepAlive();
     return _keepAliveLink!;
   }
@@ -63,7 +68,18 @@ class ReaderController extends _$ReaderController
 
   // Keep incognitoMode as a final field so it is read from Isar only once.
   @override
-  final bool incognitoMode = settingsRepository.current.incognitoMode!;
+  late final bool incognitoMode =
+      chapter is PhotoAlbumChapter || settingsRepository.current.incognitoMode!;
+
+  @override
+  bool get hasNextChapter =>
+      chapter is! PhotoAlbumChapter && super.hasNextChapter;
+  @override
+  bool get hasPreviousChapter =>
+      chapter is! PhotoAlbumChapter && super.hasPreviousChapter;
+  @override
+  bool getChapterBookmarked() =>
+      chapter is! PhotoAlbumChapter && super.getChapterBookmarked();
 
   // ---------------------------------------------------------------------------
   // Reader-specific settings

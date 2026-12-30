@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:mangayomi/services/photo_filter.dart' show PhotoAlbumChapter;
 import 'package:mangayomi/models/chapter.dart';
 import 'package:mangayomi/services/local_folders.dart';
 import 'package:mangayomi/modules/manga/archive_reader/providers/archive_reader_providers.dart';
@@ -81,6 +82,7 @@ mixin ReaderPrefetchMixin<T extends ConsumerStatefulWidget>
 
   /// Fires off next-chapter page fetching if not already in progress.
   Future<void> triggerNextChapterPreload() async {
+    if (activeChapterForPrefetch is PhotoAlbumChapter) return;
     if (isNextChapterPreloading || isLastPageTransition) return;
     isNextChapterPreloading = true;
     final chapter = activeChapterForPrefetch;
@@ -174,9 +176,14 @@ mixin ReaderPrefetchMixin<T extends ConsumerStatefulWidget>
     );
     final startIdx = actualIdx.clamp(0, pages.length - 1);
 
-    final preloadAmount = ref.read(pagePreloadAmountStateProvider);
+    final album = activeChapterForPrefetch is PhotoAlbumChapter;
+    final userLimit = ref.read(pagePreloadAmountStateProvider);
+    final preloadAmount = album && userLimit > 1 ? 1 : userLimit;
     final forwardLimit = (startIdx + preloadAmount).clamp(0, pages.length - 1);
-    final backwardLimit = (startIdx - 2).clamp(0, pages.length - 1);
+    final backwardLimit = (startIdx - (album ? 1 : 2)).clamp(
+      0,
+      pages.length - 1,
+    );
 
     final indices = [
       for (var i = startIdx; i <= forwardLimit; i++) i,

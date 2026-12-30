@@ -498,6 +498,11 @@ func prioritizeFileStart(t *torrent.Torrent, file *torrent.File) {
 	for i := start; i < limit; i++ {
 		t.Piece(i).SetPriority(torrent.PiecePriorityNow)
 	}
+	// L'indice di un MP4 può essere in coda. Anticipa solo l'ultimo
+	// pezzo del file selezionato, non altri video del torrent.
+	if end > limit && getContentType(file.DisplayPath()) == "video/mp4" {
+		t.Piece(end - 1).SetPriority(torrent.PiecePriorityNow)
+	}
 }
 
 func appendFilePlaylist(scheme, host, infohash, name string) string {
@@ -823,13 +828,15 @@ func parseTorrentStats(t *torrent.Torrent) torrentStatsRes {
 	if meta, found := getCachedTorrentMetadata(t.InfoHash().String()); found {
 		stats := t.Stats()
 		return torrentStatsRes{
-			InfoHash:      meta.InfoHash,
-			Name:          meta.Name,
-			TotalPeers:    stats.TotalPeers,
-			ActivePeers:   stats.ActivePeers,
-			HalfOpenPeers: stats.HalfOpenPeers,
-			PendingPeers:  stats.PendingPeers,
-			Files:         buildFilesFromCache(meta, t),
+			InfoHash:            meta.InfoHash,
+			Name:                meta.Name,
+			TotalPeers:          stats.TotalPeers,
+			ActivePeers:         stats.ActivePeers,
+			HalfOpenPeers:       stats.HalfOpenPeers,
+			PendingPeers:        stats.PendingPeers,
+			ConnectedSeeders:    stats.ConnectedSeeders,
+			BytesReadUsefulData: stats.BytesReadUsefulData.Int64(),
+			Files:               buildFilesFromCache(meta, t),
 		}
 	}
 
@@ -844,6 +851,8 @@ func parseTorrentStats(t *torrent.Torrent) torrentStatsRes {
 	tsRes.ActivePeers = stats.ActivePeers
 	tsRes.HalfOpenPeers = stats.HalfOpenPeers
 	tsRes.PendingPeers = stats.PendingPeers
+	tsRes.ConnectedSeeders = stats.ConnectedSeeders
+	tsRes.BytesReadUsefulData = stats.BytesReadUsefulData.Int64()
 
 	if t.Info() == nil {
 		return tsRes
@@ -968,6 +977,18 @@ func addMagnet(w http.ResponseWriter, r *http.Request) {
 	makeJSONResponse(w, &amRes)
 }
 
+// ServeContent valida per primo l'intervallo richiesto. In una GET
+// HTTP locale il lettore può attendere le intestazioni mentre i peer
+// devono ancora inviare i primi byte: non tenerle nel buffer di net/http.
+type streamResponse struct{ http.ResponseWriter }
+
+func (out streamResponse) WriteHeader(status int) {
+	out.ResponseWriter.WriteHeader(status)
+	if status == http.StatusOK || status == http.StatusPartialContent {
+		_ = http.NewResponseController(out.ResponseWriter).Flush()
+	}
+}
+
 func streamTorrent(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 	infoHashParams, ihOk := query["infohash"]
@@ -992,14 +1013,16 @@ func streamTorrent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	tFile.SetPriority(torrent.PiecePriorityHigh)
-	prioritizeFileStart(t, tFile)
+	if r.Method == http.MethodGet {
+		// Download() imposta la priorità normale: non chiamarlo dopo SetPriority.
+		tFile.SetPriority(torrent.PiecePriorityHigh)
+		prioritizeFileStart(t, tFile)
+		w = streamResponse{w}
+	}
 	fileReader := tFile.NewReader()
 	fileReader.SetContext(r.Context())
 	streamReader := configureStreamReader(fileReader, tFile.Length(), r.Header.Get("Range") != "")
 	defer streamReader.Close()
-
-	tFile.Download()
 
 	// Headers for optimized streaming
 	w.Header().Set("Accept-Ranges", "bytes")
@@ -1007,7 +1030,7 @@ func streamTorrent(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "public, max-age=3600")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 
-	http.ServeContent(w, r, tFile.DisplayPath(), time.Now(), streamReader)
+	http.ServeContent(w, r, tFile.DisplayPath(), time.Time{}, streamReader)
 }
 
 type streamReader struct {
@@ -1448,13 +1471,15 @@ type listTorrentsRes struct {
 }
 
 type torrentStatsRes struct {
-	InfoHash      string
-	Name          string
-	TotalPeers    int
-	ActivePeers   int
-	PendingPeers  int
-	HalfOpenPeers int
-	Files         torrentStatsFiles
+	InfoHash            string
+	Name                string
+	TotalPeers          int
+	ActivePeers         int
+	PendingPeers        int
+	HalfOpenPeers       int
+	ConnectedSeeders    int
+	BytesReadUsefulData int64
+	Files               torrentStatsFiles
 }
 
 type torrentStatsFiles struct {

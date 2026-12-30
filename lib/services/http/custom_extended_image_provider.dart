@@ -16,6 +16,7 @@ import 'package:mangayomi/services/diagnostics/diagnosis_log.dart';
 import 'package:mangayomi/services/http/m_client.dart';
 import 'package:mangayomi/services/image_headers.dart';
 import 'package:mangayomi/utils/avif.dart';
+import 'package:mangayomi/utils/chapter_entry.dart';
 import 'package:path/path.dart';
 import 'package:extended_image_library/src/network/extended_network_image_provider.dart'
     as image_provider;
@@ -214,6 +215,7 @@ class CustomExtendedNetworkImageProvider
     this.sourceId,
     this.sourceName,
     this.sourceLang,
+    this.resolvePhoto,
   });
 
   /// The name of [ImageCache], you can define custom [ImageCache] to store this provider.
@@ -247,6 +249,11 @@ class CustomExtendedNetworkImageProvider
   /// The URL from which the image will be fetched.
   @override
   final String url;
+
+  // La chiave di cache è la pagina stabile. Un indirizzo di lettura a
+  // scadenza si richiede solo se la pagina non è più in cache.
+  final Future<({Uri uri, Map<String, String> headers})> Function()?
+  resolvePhoto;
 
   /// The scale to place in the [ImageInfo] object of the image.
   @override
@@ -650,8 +657,12 @@ class CustomExtendedNetworkImageProvider
     }
     final watch = Stopwatch()..start();
     try {
-      final Uri resolved = Uri.base.resolve(key.url);
-      final StreamedResponse? response = await _tryGetResponse(resolved);
+      final photo = key.resolvePhoto == null ? null : await key.resolvePhoto!();
+      final Uri resolved = photo?.uri ?? Uri.base.resolve(key.url);
+      final StreamedResponse? response = await _tryGetResponse(
+        resolved,
+        photo?.headers,
+      );
 
       if (response == null ||
           response.statusCode != HttpStatus.ok ||
@@ -694,7 +705,7 @@ class CustomExtendedNetworkImageProvider
       final Uint8List bytes = bytesBuilder.takeBytes();
       if (bytes.isEmpty) {
         return await Future<Uint8List>.error(
-          StateError('NetworkImage is an empty file: $resolved'),
+          StateError('Immagine vuota: ${key.url}'),
         );
       }
 
@@ -707,7 +718,9 @@ class CustomExtendedNetworkImageProvider
       return Future<Uint8List>.error(StateError('User cancel request $url.'));
     } catch (e) {
       if (kDebugMode) {
-        print(e);
+        print(
+          key.resolvePhoto == null ? e : 'Foto non caricata (${e.runtimeType})',
+        );
       }
     } finally {
       await chunkEvents?.close();
@@ -715,9 +728,18 @@ class CustomExtendedNetworkImageProvider
     return null;
   }
 
-  Future<StreamedResponse> _getResponse(Uri resolved) async {
+  Future<StreamedResponse> _getResponse(
+    Uri resolved,
+    Map<String, String>? pageHeaders,
+  ) async {
     // Optimize headers for better caching and compression
-    final imageHeaders = sourceId == null
+    // Le miniature esterne di SocialMediaGirls non richiedono intestazioni
+    // del forum. Saltare il passaggio per QuickJS evita di riaprire la fonte
+    // per ogni singola copertina dopo l'applicazione di un filtro.
+    final externalCover =
+        sourceId == socialMediaGirlsSourceId &&
+        resolved.host != 'forums.socialmediagirls.com';
+    final imageHeaders = sourceId == null || externalCover
         ? const <String, String>{}
         : imageHeadersForUrl(
             sourceId: sourceId,
@@ -726,7 +748,8 @@ class CustomExtendedNetworkImageProvider
             url: resolved.toString(),
           );
     final optimizedHeaders = {
-      ...?headers,
+      if (!externalCover) ...?headers,
+      if (!externalCover) ...?pageHeaders,
       ...imageHeaders,
       'Accept-Encoding': 'gzip, deflate, br',
       'Accept': 'image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8',
@@ -761,7 +784,10 @@ class CustomExtendedNetworkImageProvider
   }
 
   // Http get with cancel, exponential backoff retry
-  Future<StreamedResponse?> _tryGetResponse(Uri resolved) async {
+  Future<StreamedResponse?> _tryGetResponse(
+    Uri resolved,
+    Map<String, String>? pageHeaders,
+  ) async {
     cancelToken?.throwIfCancellationRequested();
 
     int attempt = 0;
@@ -770,7 +796,7 @@ class CustomExtendedNetworkImageProvider
         // Bounded when a limit is set: a host that never answers otherwise
         // holds the image in its loading state for as long as the system's
         // own connection timeout, once per attempt.
-        final response = _getResponse(resolved);
+        final response = _getResponse(resolved, pageHeaders);
         return await CancellationTokenSource.register(
           cancelToken,
           timeLimit == null ? response : response.timeout(timeLimit!),

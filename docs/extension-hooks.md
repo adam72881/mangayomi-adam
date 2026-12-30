@@ -2,7 +2,7 @@
 
 This file is the contract for a JavaScript extension on Mangayomi **0.9.98**
 (API version **4**). Every statement below was checked against the app code
-on this branch. Build number **0.9.98+140**. Per le novità della 140, vedi la sezione 18.
+on this branch. Build number **0.9.98+141**. Per le novità della 141, vedi la sezione 19.
 
 An extension written for upstream Mangayomi 0.9.97 still runs. Extra
 arguments are ignored by an older function signature. The class name must be
@@ -702,7 +702,7 @@ redacts known secret patterns, and a log line can still be copied.
 ```javascript
 mangayomi.apiVersion; // 4
 mangayomi.appVersion; // "0.9.98"
-mangayomi.build;      // 140
+mangayomi.build;      // 141
 mangayomi.os;         // Platform.operatingSystem, for example "ios"
 mangayomi.features;   // array of the flags below
 mangayomi.has("episodes");
@@ -1504,3 +1504,36 @@ Il selettore JavaScript `selectFirst` può restituire un oggetto con
 `outerHtml` vuoto quando non c'è corrispondenza. Controllare anche questo caso.
 Per una verifica interattiva lasciare che l'app gestisca l'interazione richiesta
 dal sito. Non ritentare i moduli o forzare altri controlli dall'estensione.
+
+## 19. Novità facoltative di Mangayomi 0.9.98+141 (API 4)
+
+Continuare a controllare `typeof mangayomi !== "undefined"` e la funzione
+`mangayomi.has`. Non è sufficiente dichiarare un nome nel codice della fonte:
+il motore autorizza le nuove funzioni solo per gli identificativi previsti.
+
+- **Forum**: `forumMedia` è attivo per SimpCity e SocialMediaGirls. Restituire
+  i messaggi di una pagina insieme, e `cursor` e `hasNextPage` soltanto se c'è
+  un'altra pagina. L'app continua automaticamente quando lo spazio non è
+  riempito o si arriva al fondo. Non anticipare tutte le pagine lato sorgente.
+  Un blocco `photo` usa `url` per l'originale e `thumbnailUrl` per la griglia.
+  Un blocco `video` condivide `url` e, se presente, `episodeId` con la scheda
+  Video. I collegamenti che richiedono un intervento rimangono blocchi `link`.
+- **Cartelle**: con `forumFolders` e `forumMedia`, una riga `kind: "folder"`
+  o un blocco `type: "folder"` può aprire una cartella Gofile, un album Bunkr
+  o un contenuto Pixeldrain. Usare l'URL pubblico originale, senza parametri.
+  L'app lo convalida e passa solo il codice alla fonte Gofile installata, dopo
+  un tocco. Se la foto è già nel post, compilare `thumbnailUrl` senza aprire la
+  cartella. Non dichiarare come video il semplice indirizzo di una raccolta.
+- **Galleria**: `albumReader` è disponibile per Gofile. Un album Bunkr completo
+  di sole immagini può indicare in `albumPhotos` le pagine dei file. Quando occorre
+  l'immagine, `getPageList(pagina)` restituisce il suo indirizzo e le eventuali
+  intestazioni pubbliche. Non salvare collegamenti temporanei o elementi
+  fittizi nella cronologia dei video. Sulle versioni precedenti restano le
+  immagini di anteprima.
+- **Asian**: per una scheda 98T senza episodi, `emptyEpisodesMessage` può
+  indicare in italiano il motivo della lista vuota. Non sostituisce un errore
+  di rete e non modifica la modalità di riproduzione scelta dall'utente.
+- **HTTP**: uno stato di errore, una risposta JSON o l'identificativo del
+  fornitore CDN non bastano da soli a indicare una verifica interattiva.
+  Conservare gli errori della sorgente e non rilanciare in ciclo l'operazione
+  dopo una verifica annullata, una limitazione o un accesso negato.

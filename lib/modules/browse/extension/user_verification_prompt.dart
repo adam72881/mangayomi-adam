@@ -6,6 +6,7 @@ import 'package:mangayomi/services/http/m_client.dart';
 import 'package:mangayomi/services/diagnostics/diagnosis_log.dart';
 import 'package:mangayomi/services/isolate_service.dart';
 import 'package:mangayomi/services/listing_page_cache.dart';
+import 'package:mangayomi/services/source_login.dart';
 import 'package:mangayomi/services/source_login_store.dart';
 import 'package:mangayomi/services/user_verification.dart';
 import 'package:material_ui/material_ui.dart';
@@ -14,35 +15,46 @@ import 'package:shiori/shiori.dart';
 // Evita più avvisi contemporanei per lo stesso controllo.
 final _pendingChecks = <String, Future<bool>>{};
 
-Future<bool> promptUserVerification(Source source, Object error) async {
+Future<bool> promptUserVerification(
+  Source source,
+  Object error, {
+  bool fromLoginButton = false,
+}) async {
   final url = trustedVerificationUrl(error, source.baseUrl, source.apiUrl);
   if (url == null) return false;
+  final directLogin = fromLoginButton && url == browserLoginUrl(source);
   final target = error.toString().toLowerCase().contains('cloudflare')
       ? Uri.parse(url).origin
       : url;
   final key = '${source.id}|$target';
   return _pendingChecks.putIfAbsent(
     key,
-    () => _showCheck(source, url).whenComplete(() {
+    () => _showCheck(source, url, directLogin).whenComplete(() {
       _pendingChecks.remove(key);
     }),
   );
 }
 
-Future<bool> _showCheck(Source source, String url) async {
+Future<bool> _showCheck(Source source, String url, bool directLogin) async {
   final context = navigatorKey.currentContext;
   if (context == null || !context.mounted) return false;
-  final accepted = await showShioriConfirm(
-    context,
-    title: 'Verifica richiesta dal sito',
-    message: 'Completa il controllo sul sito e chiudi la pagina. Riproverò una sola volta.',
-    confirmLabel: 'Apri',
-  );
-  if (!accepted || !context.mounted) return false;
+  if (!directLogin) {
+    final accepted = await showShioriConfirm(
+      context,
+      title: 'Verifica richiesta dal sito',
+      message: 'Completa il controllo sul sito e chiudi la pagina. Riproverò una sola volta.',
+      confirmLabel: 'Apri',
+    );
+    if (!accepted || !context.mounted) return false;
+  }
   await Navigator.of(context).push(
     MaterialPageRoute<void>(
-      builder: (_) =>
-          MangaWebView(url: url, title: 'Verifica richiesta dal sito'),
+      builder: (_) => MangaWebView(
+        url: url,
+        title: directLogin
+            ? 'Accedi a SocialMediaGirls'
+            : 'Verifica richiesta dal sito',
+      ),
     ),
   );
   final id = source.id;
@@ -51,7 +63,8 @@ Future<bool> _showCheck(Source source, String url) async {
     // La verifica del sito non equivale a un nuovo login.
     await MClient.setCookie(url, '', null);
     final previous = await sourceLoginStore.readSession(id);
-    if (previous != null &&
+    if (!directLogin &&
+        previous != null &&
         Uri.tryParse(previous.sourceBaseUrl ?? source.baseUrl ?? '')?.host ==
             Uri.parse(url).host) {
       final cookies = await CookieManager.instance(

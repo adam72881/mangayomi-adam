@@ -1,4 +1,6 @@
 import 'package:mangayomi/eval/model/m_chapter.dart';
+import 'package:mangayomi/models/manga.dart';
+import 'package:mangayomi/models/chapter.dart';
 import 'package:mangayomi/eval/model/m_manga.dart';
 
 const _photoExtensions = {
@@ -123,3 +125,22 @@ List<String> albumPhotosFor(int? mangaId, int? sourceId, String? link) {
   }
   return entry.urls;
 }
+
+/// Contesto di lettura in memoria. L'album originale resta una voce della
+/// sorgente video; non si creano capitoli, segnalibri o voci di cronologia.
+class PhotoAlbumChapter extends Chapter {
+  PhotoAlbumChapter(Manga parent, int count)
+    : super(
+        id: null,
+        mangaId: parent.id,
+        name: '$count foto',
+        kind: 'album',
+        mediaType: 'image',
+      ) {
+    manga.value = parent;
+  }
+}
+
+bool isAlbumFilePage(String link) =>
+    RegExp(r'^https://bunkr\.(?:cr|si|fi|ph|ws|site|pk)/f/[a-zA-Z0-9_-]+$')
+        .hasMatch(link);

@@ -8,7 +8,18 @@ import 'package:mangayomi/utils/cached_network.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shiori/shiori.dart';
 
-/// Renders the ordered blocks of one post.
+// Valgono anche i collegamenti salvati sulla 140. Il titolo non basta:
+// un file singolo o un archivio non è un album.
+final _filesterAlbum = RegExp(
+  r'^https://filester\.(?:gg|me|si|sh)/f/[a-z0-9_-]+/?(?:[?#][^\s\\]*)?$',
+  caseSensitive: false,
+);
+final _forumPhoto = RegExp(
+  r'^https://(?:www\.)?goonbox\.cr/img/[a-z0-9_-]{1,128}/?(?:[?#][^\s\\]*)?$',
+  caseSensitive: false,
+);
+
+/// Mostra i contenuti nell'ordine del messaggio.
 class ForumPostBlocks extends StatelessWidget {
   const ForumPostBlocks({
     super.key,
@@ -32,12 +43,12 @@ class ForumPostBlocks extends StatelessWidget {
     final seenUrls = <String>{};
     void flushMedia() {
       if (media.isEmpty) return;
-      final photo = media.first.type == 'photo';
+      final video = media.first.isVideo;
       content.add(
         _MediaGrid(
           items: List.of(media),
           manga: manga,
-          onOpen: photo ? onOpenLink : onOpenVideo,
+          onOpen: video ? onOpenVideo : onOpenLink,
         ),
       );
       media.clear();
@@ -52,7 +63,50 @@ class ForumPostBlocks extends StatelessWidget {
         content.add(Text(post.text!, style: context.shiori.text.body));
       }
     }
-    for (final block in post.blocks) {
+    for (final stored in post.blocks) {
+      final link = stored.url?.trim() ?? '';
+      final oldLink =
+          manga?.sourceId == simpcitySourceId && stored.type == 'link';
+      final routed =
+          (stored.type == 'folder' || stored.type == 'link') &&
+          gofileForumPath(manga?.sourceId, link) != null;
+      if (routed && (stored.thumbnailUrl ?? '').trim().isNotEmpty) {
+        // Tieni affiancate le anteprime delle raccolte. Un album senza
+        // immagine resta un tasto compatto, senza riquadri vuoti.
+        if (media.isNotEmpty && media.last.type != 'folder') flushMedia();
+        if (seenUrls.add(link)) {
+          media.add(
+            MForumBlock(
+              type: 'folder',
+              url: link,
+              thumbnailUrl: stored.thumbnailUrl,
+              title: stored.title,
+            ),
+          );
+        }
+        continue;
+      }
+      if (oldLink && _filesterAlbum.hasMatch(link)) {
+        flushMedia();
+        if (seenUrls.add(link)) {
+          content.add(
+            _MediaGrid(items: [stored], manga: manga, onOpen: onOpenLink),
+          );
+        }
+        continue;
+      }
+      // Le pagine della 140 possono contenere ancora immagini singole.
+      final legacyImage =
+          isMediaForum(manga?.sourceId) &&
+          stored.type == 'image' &&
+          link.startsWith('https://');
+      final block = legacyImage || (oldLink && _forumPhoto.hasMatch(link))
+          ? MForumBlock(
+              type: 'photo',
+              url: link,
+              thumbnailUrl: legacyImage ? link : stored.thumbnailUrl,
+            )
+          : stored;
       if ((block.isVideo || block.type == 'photo') &&
           (block.url ?? '').isNotEmpty) {
         if (media.isNotEmpty && media.last.type != block.type) flushMedia();
@@ -80,7 +134,7 @@ class ForumPostBlocks extends StatelessWidget {
         _Block(block: block, onOpenVideo: onOpenVideo, onOpenLink: onOpenLink),
       );
     }
-    if (media.isNotEmpty && media.last.type == 'photo') flushMedia();
+    if (media.isNotEmpty && !media.last.isVideo) flushMedia();
     for (final item in post.attachments) {
       final url = item.url ?? '';
       if (item.isVideo && url.isNotEmpty && seenUrls.add(url)) {
@@ -114,13 +168,23 @@ class _MediaGrid extends StatelessWidget {
           : box.maxWidth > 520
           ? 3
           : 2;
-      final width = (box.maxWidth - (columns - 1) * ShioriSpace.s8) / columns;
+      // Le foto restano compatte anche quando la riga è dispari. Un video
+      // isolato usa invece la larghezza della riga per mostrare il suo titolo.
+      double widthAt(int i) {
+        if (items.first.type == 'photo') {
+          return (box.maxWidth - (columns - 1) * ShioriSpace.s8) / columns;
+        }
+        final left = items.length - (i ~/ columns) * columns;
+        final count = left < columns ? left : columns;
+        return (box.maxWidth - (count - 1) * ShioriSpace.s8) / count;
+      }
+
       return Wrap(
         spacing: ShioriSpace.s8,
         runSpacing: ShioriSpace.s8,
         children: [
-          for (final item in items)
-            SizedBox(width: width, child: _tile(context, item)),
+          for (var i = 0; i < items.length; i++)
+            SizedBox(width: widthAt(i), child: _tile(context, items[i])),
         ],
       );
     },
@@ -128,10 +192,14 @@ class _MediaGrid extends StatelessWidget {
 
   Widget _tile(BuildContext context, MForumBlock video) {
     final image = video.thumbnailUrl ?? '';
-    final title = (video.title ?? '').trim();
+    final filester =
+        video.type == 'link' && _filesterAlbum.hasMatch(video.url ?? '');
+    final folder = video.type == 'folder';
+    final album = filester || folder;
+    final title = filester ? 'Album Filester' : (video.title ?? '').trim();
     final parent = manga;
     final photo = video.type == 'photo';
-    final preview = parent?.sourceId == simpcitySourceId && parent != null
+    final preview = parent != null && isMediaForum(parent.sourceId)
         ? EpisodeCoverThumbnail(
             key: ValueKey(video.url),
             manga: parent,
@@ -139,6 +207,7 @@ class _MediaGrid extends StatelessWidget {
               mangaId: parent.id,
               name: title,
               url: video.url,
+              kind: folder ? 'folder' : null,
               thumbnailUrl: video.thumbnailUrl,
             ),
             onOpenPhotoLink: photo ? () => onOpen(video.url!) : null,
@@ -154,7 +223,7 @@ class _MediaGrid extends StatelessWidget {
       return Material(
         borderRadius: BorderRadius.circular(ShioriShape.cover),
         clipBehavior: Clip.antiAlias,
-        child: AspectRatio(aspectRatio: 1.2, child: preview),
+        child: preview,
       );
     }
     return Material(
@@ -188,10 +257,12 @@ class _MediaGrid extends StatelessWidget {
                         color: Colors.black.withValues(alpha: 0.65),
                         shape: BoxShape.circle,
                       ),
-                      child: const Padding(
-                        padding: EdgeInsets.all(ShioriSpace.s4),
+                      child: Padding(
+                        padding: const EdgeInsets.all(ShioriSpace.s4),
                         child: Icon(
-                          Symbols.play_arrow_rounded,
+                          album
+                              ? Symbols.folder_rounded
+                              : Symbols.play_arrow_rounded,
                           fill: 1,
                           color: Colors.white,
                           size: ShioriSpace.s24,
@@ -205,7 +276,11 @@ class _MediaGrid extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.all(ShioriSpace.s8),
               child: Text(
-                title.isEmpty ? 'Riproduci video' : title,
+                title.isNotEmpty
+                    ? title
+                    : album
+                    ? 'Apri raccolta'
+                    : 'Riproduci video',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: context.shiori.text.meta,
@@ -249,7 +324,16 @@ class _Block extends StatelessWidget {
               if ((block.html ?? '').isNotEmpty)
                 Html(data: block.html)
               else
-                Text(block.text ?? '', style: context.shiori.text.body),
+                Text(
+                  (block.text ?? '').replaceFirst(
+                    RegExp(
+                      r'\s*Click to expand\s*(?:\.{3}|…)?\s*$',
+                      caseSensitive: false,
+                    ),
+                    '',
+                  ),
+                  style: context.shiori.text.body,
+                ),
               for (final child in block.children)
                 _Block(
                   block: child,
