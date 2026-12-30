@@ -36,6 +36,32 @@ import 'package:mangayomi/services/http/cookie_jar.dart';
 flutter_inappwebview.WebViewEnvironment? webViewEnvironment;
 String? customDns;
 
+// Per un'API dichiarata dall'estensione la home su un altro host non
+// dimostra che i dati siano disponibili. Non aprire nei controlli interattivi
+// ricerche, parametri o identificativi privati della singola richiesta.
+String? declaredApiPage(Uri? request, String? api, String? base) {
+  final declared = Uri.tryParse(api ?? '');
+  final main = Uri.tryParse(base ?? '');
+  if (request == null ||
+      request.scheme != 'https' ||
+      request.host.isEmpty ||
+      request.userInfo.isNotEmpty ||
+      declared == null ||
+      declared.scheme != 'https' ||
+      declared.host.isEmpty ||
+      declared.userInfo.isNotEmpty ||
+      request.origin != declared.origin ||
+      (main != null &&
+          main.scheme == 'https' &&
+          main.host.isNotEmpty &&
+          main.origin == declared.origin)) {
+    return null;
+  }
+  final path = request.path;
+  final publicList = RegExp(r'^/[a-z]{2,20}/?$').hasMatch(path);
+  return '${declared.origin}${publicList ? path : '/'}';
+}
+
 // Ogni operazione della fonte ha il suo stato. Una verifica durante la
 // lettura di un'altra scheda non deve nascondere gli errori della ricerca.
 class SourceBrowserCheck {
@@ -46,6 +72,9 @@ class SourceBrowserCheck {
   bool started = false;
   bool blocked = false;
   String? blockedHost;
+  String? blockedPage;
+  final _checkedOrigins = <String>{};
+  bool firstAttempt(Uri uri) => _checkedOrigins.add(uri.origin);
   final _sessions = <int, Future<SourceLoginSession?>>{};
   static final _key = Object();
   static SourceBrowserCheck? get current =>
@@ -69,6 +98,16 @@ class SourceBrowserCheck {
 
   String failure(Object error, String? base, {String? api}) {
     final message = error.toString();
+    // Il segnale generico della fonte può indicare la home, ma il controllo
+    // ricevuto dal client riguarda l'API dichiarata. Un captcha esplicito
+    // del forum ha invece il proprio indirizzo e non va sostituito.
+    final page = declaredApiPage(Uri.tryParse(blockedPage ?? ''), api, base);
+    if (blocked && page != null) {
+      if (manualRetry) {
+        return 'Cloudflare: ${Uri.parse(page).host} richiede ancora la verifica.';
+      }
+      return 'NEEDS_USER_VERIFICATION $page Cloudflare: verifica richiesta dal sito.';
+    }
     if (!blocked ||
         message.contains('NEEDS_USER_VERIFICATION') ||
         base == null ||
@@ -803,7 +842,12 @@ bool isDdosGuardChallenge(BaseResponse response) {
 class ResolveCloudFlareChallenge extends RetryPolicy {
   bool showCloudFlareError;
   final String? sourceBaseUrl;
-  ResolveCloudFlareChallenge(this.showCloudFlareError, {this.sourceBaseUrl});
+  final String? sourceApiUrl;
+  ResolveCloudFlareChallenge(
+    this.showCloudFlareError, {
+    this.sourceBaseUrl,
+    this.sourceApiUrl,
+  });
 
   /// One clearance attempt and one retry. A second challenge after a cleared
   /// retry means the clearance did not take, and a second full browser load
@@ -822,9 +866,17 @@ class ResolveCloudFlareChallenge extends RetryPolicy {
     }
     final challenged = response.request?.url.toString();
     if (challenged == null || challenged.isEmpty) return false;
-    // API hosts cannot complete a browser challenge. Solve on the site origin
-    // and reuse the registrable-domain clearance on the retried API request.
-    final url = cloudflareSolveUrl(challenged, sourceBaseUrl: sourceBaseUrl);
+    final uri = Uri.tryParse(challenged);
+    if (uri == null ||
+        uri.scheme != 'https' ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty ||
+        check?.firstAttempt(uri) == false) {
+      return false;
+    }
+    final page = declaredApiPage(uri, sourceApiUrl, sourceBaseUrl);
+    final url =
+        page ?? cloudflareSolveUrl(challenged, sourceBaseUrl: sourceBaseUrl);
     // Su iPhone la verifica usa il browser nativo.
     final requestUa = Platform.isIOS ? '' : _requestUserAgent(response.request);
 
@@ -1021,8 +1073,13 @@ bool completedBrowserCheck({
   required bool changed,
   required String? title,
   required bool sameOrigin,
+  int? mainFrameStatus,
+  bool challenge = false,
 }) =>
-    changed &&
+    !challenge &&
+    (mainFrameStatus == null
+        ? changed
+        : mainFrameStatus >= 200 && mainFrameStatus < 300) &&
     sameOrigin &&
     title != null &&
     !RegExp(
@@ -1030,26 +1087,62 @@ bool completedBrowserCheck({
       caseSensitive: false,
     ).hasMatch(title);
 
+// Una sola pagina del sito per le verifiche contemporanee. Si condivide
+// soltanto l'esito temporaneo, non il contenuto né i dati del browser.
+class PendingBrowserChecks<T> {
+  final _inFlight = <String, Future<T>>{};
+
+  Future<T> run(String key, Future<T> Function() open) => _inFlight.putIfAbsent(
+    key,
+    () => Future<T>.sync(open).whenComplete(() {
+      _inFlight.remove(key);
+    }),
+  );
+}
+
+final _browserPages = PendingBrowserChecks<({bool ready, bool stale})>();
+
 Future<void> _handleResolveCf(HttpRequest request) async {
-  flutter_inappwebview.HeadlessInAppWebView? headlessWebView;
-  final done = Completer<bool>();
-  bool stale = false;
   try {
     final body = await utf8.decoder.bind(request).join();
     final data = jsonDecode(body) as Map<String, dynamic>;
-    final url = data['url'] as String?;
+    final url = Uri.tryParse(data['url'] as String? ?? '');
     final requestedUa = normalizeUserAgent(
       (data['userAgent'] as String?) ?? '',
     );
-
-    if (url == null) {
-      request.response
-        ..statusCode = HttpStatus.badRequest
-        ..write(jsonEncode({'error': 'Missing url parameter'}))
-        ..close();
+    if (url == null ||
+        url.scheme != 'https' ||
+        url.host.isEmpty ||
+        url.userInfo.isNotEmpty) {
+      request.response.statusCode = HttpStatus.badRequest;
       return;
     }
+    final result = await _browserPages.run(
+      url.origin,
+      () => _readBrowserPage(url.toString(), requestedUa),
+    );
+    request.response
+      ..headers.contentType = ContentType.json
+      ..write(jsonEncode({'result': result.ready, 'stale': result.stale}));
+  } catch (_) {
+    request.response
+      ..statusCode = HttpStatus.badRequest
+      ..write(jsonEncode({'error': 'Verifica del sito non disponibile'}));
+  } finally {
+    await request.response.close();
+  }
+}
 
+Future<({bool ready, bool stale})> _readBrowserPage(
+  String url,
+  String requestedUa,
+) async {
+  flutter_inappwebview.HeadlessInAppWebView? headlessWebView;
+  final done = Completer<bool>();
+  bool stale = false;
+  int? status;
+  bool stillChecking = false;
+  try {
     final webUri = flutter_inappwebview.WebUri(url);
 
     // Confronto soltanto locale. Nessun valore del browser va al registro.
@@ -1069,12 +1162,34 @@ Future<void> _handleResolveCf(HttpRequest request) async {
     var load = 0;
     headlessWebView = flutter_inappwebview.HeadlessInAppWebView(
       webViewEnvironment: webViewEnvironment,
-      initialSettings: requestedUa.isEmpty
-          ? null
-          : flutter_inappwebview.InAppWebViewSettings(userAgent: requestedUa),
+      initialSettings: flutter_inappwebview.InAppWebViewSettings(
+        userAgent: requestedUa.isEmpty ? null : requestedUa,
+        useOnNavigationResponse: true,
+      ),
       initialUrlRequest: flutter_inappwebview.URLRequest(url: webUri),
       onLoadStart: (controller, current) async {
         load++;
+        status = null;
+        stillChecking = false;
+      },
+      onNavigationResponse: (controller, navigation) async {
+        if (navigation.isForMainFrame) {
+          final response = navigation.response;
+          final uri = response?.url;
+          if (uri != null &&
+              uri.scheme == 'https' &&
+              uri.origin == webUri.origin) {
+            status = response?.statusCode;
+            stillChecking =
+                response?.headers?.entries.any(
+                  (entry) =>
+                      entry.key.toLowerCase() == 'cf-mitigated' &&
+                      entry.value.toLowerCase().contains('challenge'),
+                ) ??
+                false;
+          }
+        }
+        return flutter_inappwebview.NavigationResponseAction.ALLOW;
       },
       onLoadStop: (controller, current) async {
         final generation = load;
@@ -1088,7 +1203,11 @@ Future<void> _handleResolveCf(HttpRequest request) async {
               !completedBrowserCheck(
                 changed: value != null && value.isNotEmpty && value != before,
                 title: title,
-                sameOrigin: current.origin == webUri.origin,
+                sameOrigin:
+                    current.scheme == 'https' &&
+                    current.origin == webUri.origin,
+                mainFrameStatus: status,
+                challenge: stillChecking,
               )) {
             return;
           }
@@ -1112,16 +1231,10 @@ Future<void> _handleResolveCf(HttpRequest request) async {
       const Duration(seconds: 15),
       onTimeout: () => false,
     );
-    request.response
-      ..headers.contentType = ContentType.json
-      ..write(jsonEncode({'result': confirmed, 'stale': stale}));
-  } catch (_) {
-    request.response
-      ..statusCode = HttpStatus.badRequest
-      ..write(jsonEncode({'error': 'Verifica del sito non disponibile'}));
+    // Solo la nuova risposta HTTP della fonte potrà confermare l'accesso.
+    return (ready: confirmed, stale: stale);
   } finally {
     if (!done.isCompleted) done.complete(false);
-    await request.response.close();
     await headlessWebView?.dispose();
   }
 }

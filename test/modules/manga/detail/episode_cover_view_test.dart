@@ -4,7 +4,10 @@ import 'package:mangayomi/eval/model/m_episode_page.dart';
 import 'package:mangayomi/eval/model/m_forum_post.dart';
 import 'package:mangayomi/modules/manga/detail/forum/forum_post_card.dart';
 
+import 'dart:async';
 import 'dart:io';
+
+import 'package:mangayomi/utils/chapter_entry.dart';
 
 import 'package:flex_color_scheme/flex_color_scheme.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -18,6 +21,121 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shiori/shiori.dart';
 
 void main() {
+  test(
+    '140: miniature solo se visibili, due alla volta e senza duplicati',
+    () async {
+      final queue = EpisodePreviewQueue();
+      final gates = [for (var i = 0; i < 4; i++) Completer<String?>()];
+      final calls = <int>[];
+      Future<String?> request(int n, {bool active = true}) =>
+          queue.get('riga-$n', () => active, () {
+            calls.add(n);
+            return gates[n].future;
+          });
+      final first = request(0);
+      final second = request(1);
+      final duplicate = request(0);
+      final hidden = request(2, active: false);
+      final last = request(3);
+      expect(calls, [0, 1]);
+      gates.first.complete('immagine');
+      expect(await first, 'immagine');
+      expect(await duplicate, 'immagine');
+      expect(await hidden, isNull);
+      expect(calls, [0, 1, 3]);
+      gates[1].completeError(Exception('errore singolo'));
+      gates[3].complete('ultima');
+      expect(await second, isNull);
+      expect(await last, 'ultima');
+    },
+  );
+
+  test(
+    '140: la cartella esterna accetta solo link Gofile dalla sorgente corretta',
+    () {
+      const link = 'https://gofile.io/d/album-Test_1';
+      expect(gofileForumPath(simpcitySourceId, link), '/d/album-Test_1');
+      expect(gofileForumPath(1, link), isNull);
+      for (final other in [
+        '$link/extra',
+        '$link?cookie=privato',
+        'https://gofile.io.altro.test/d/aaa',
+        'https://nome@gofile.io/d/a',
+        'https://gofile.io/d/..',
+        '/d/a',
+        'http://gofile.io/d/a',
+      ]) {
+        expect(gofileForumPath(simpcitySourceId, other), isNull);
+      }
+      final folder = Chapter(
+        mangaId: 1,
+        name: 'Cartella',
+        kind: 'folder',
+        url: link,
+      );
+      expect(isPlayableChapter(folder), isFalse);
+    },
+  );
+
+  testWidgets(
+    '140: foto nella discussione, cartella e video hanno azioni distinte',
+    (tester) async {
+      final opened = <String>[];
+      final manga = _manga()
+        ..sourceId = simpcitySourceId
+        ..source = null;
+      final post = MForumPost.fromJson({
+        'id': '7',
+        'author': 'Ada',
+        'blocks': [
+          {'type': 'photo', 'url': 'https://goonbox.cr/img/Demo'},
+          {'type': 'photo', 'url': 'https://goonbox.cr/img/Demo2'},
+          {
+            'type': 'folder',
+            'title': 'Apri cartella Gofile',
+            'url': 'https://gofile.io/d/Demo',
+          },
+          {'type': 'video', 'title': 'Primo', 'url': '/video'},
+        ],
+      });
+      await tester.pumpWidget(
+        _host(
+          SingleChildScrollView(
+            child: SizedBox(
+              width: 350,
+              child: ForumPostCard(
+                manga: manga,
+                post: post,
+                translatedText: null,
+                onRetry: () {},
+                onOpenLink: opened.add,
+                onOpenVideo: opened.add,
+                onRestore: () {},
+                onJump: () {},
+                onTranslate: () {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Symbols.play_arrow_rounded), findsOneWidget);
+      expect(find.byType(EpisodeCoverThumbnail), findsNWidgets(3));
+      final photos = find.byType(EpisodeCoverThumbnail);
+      expect(
+        tester.getTopLeft(photos.at(0)).dy,
+        tester.getTopLeft(photos.at(1)).dy,
+      );
+      await tester.ensureVisible(find.text('Apri cartella Gofile'));
+      await tester.tap(find.text('Apri cartella Gofile'));
+      await tester.ensureVisible(find.text('Primo'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Primo'));
+      expect(opened, ['https://gofile.io/d/Demo', '/video']);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets(
     '139: un timer solo su scheda visibile, mai con player, pausa o errore',
     (tester) async {

@@ -574,8 +574,8 @@ func configureDNS() {
 func getCachedTorrentMetadata(infoHash string) (*TorrentMetadata, bool) {
 	if cached, ok := torrentCache.Load(infoHash); ok {
 		meta := cached.(*TorrentMetadata)
-		// Cache valid for 5 minutes
-		if time.Since(meta.UpdatedAt) < 5*time.Minute {
+		// Un risultato vuoto non deve far saltare l'attesa dei metadati al tentativo successivo.
+		if meta != nil && len(meta.Files) > 0 && time.Since(meta.UpdatedAt) < 5*time.Minute {
 			return meta, true
 		}
 		// Remove expired cache
@@ -584,23 +584,28 @@ func getCachedTorrentMetadata(infoHash string) (*TorrentMetadata, bool) {
 	return nil, false
 }
 
-// cacheTorrentMetadata caches metadata
+// Sono riutilizzabili solo i metadati con un elenco di file completo.
 func cacheTorrentMetadata(t *torrent.Torrent) *TorrentMetadata {
+	if t == nil || t.Info() == nil {
+		return nil
+	}
+	files := t.Files()
+	if len(files) == 0 {
+		return nil
+	}
 	meta := &TorrentMetadata{
 		InfoHash:  t.InfoHash().String(),
 		Name:      t.Name(),
 		UpdatedAt: time.Now(),
+		Files:     make([]FileMetadata, 0, len(files)),
 	}
 
-	if t.Info() != nil {
-		meta.Files = make([]FileMetadata, 0, len(t.Files()))
-		for _, file := range t.Files() {
-			meta.Files = append(meta.Files, FileMetadata{
-				Path:      file.DisplayPath(),
-				Size:      file.Length(),
-				StreamURL: makePlayStreamURL(meta.InfoHash, file.DisplayPath(), true),
-			})
-		}
+	for _, file := range files {
+		meta.Files = append(meta.Files, FileMetadata{
+			Path:      file.DisplayPath(),
+			Size:      file.Length(),
+			StreamURL: makePlayStreamURL(meta.InfoHash, file.DisplayPath(), true),
+		})
 	}
 
 	torrentCache.Store(meta.InfoHash, meta)
@@ -776,7 +781,7 @@ func getTorrent(w http.ResponseWriter, infoHash string) *torrent.Torrent {
 
 	// Check cache first
 	if _, found := getCachedTorrentMetadata(infoHash); found {
-		if t, ok := torrentCli.Torrent(metainfo.NewHashFromHex(infoHash)); ok {
+		if t, ok := torrentCli.Torrent(metainfo.NewHashFromHex(infoHash)); ok && t != nil && t.Info() != nil {
 			return t
 		}
 		// Remove from cache if torrent no longer exists

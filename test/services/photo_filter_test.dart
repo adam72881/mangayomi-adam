@@ -4,6 +4,36 @@ import 'package:mangayomi/eval/model/m_manga.dart';
 import 'package:mangayomi/services/photo_filter.dart';
 
 void main() {
+  test('Gofile: anteprime isolate per album, senza episodi o persistenza', () {
+    const path = '/bk/bk~a~foto';
+    final detail = MManga.fromJson({
+      'kind': 'album',
+      'videoCount': 0,
+      'albumPhotos': [
+        'https://static.example/1.png',
+        'http://static.example/2.png',
+        null,
+        'https://static.example/1.png',
+        'https://user@static.example/a',
+        'https://static.example/3.jpg',
+        'file:///tmp/foto',
+        42,
+      ],
+    });
+    expect(detail.albumPhotos, [
+      'https://static.example/1.png',
+      'https://static.example/3.jpg',
+    ]);
+    expect(detail.toJson().containsKey('albumPhotos'), isFalse);
+    expect(rememberAlbumPhotos(22, 88, path, detail), isFalse);
+    expect(rememberAlbumPhotos(22, gofileSourceId, path, detail), isTrue);
+    expect(albumPhotosFor(22, gofileSourceId, path), detail.albumPhotos);
+    expect(albumPhotosFor(22, gofileSourceId, '/d/altro'), isEmpty);
+    expect(albumPhotosFor(22, 88, path), isEmpty);
+    detail.chapters = [MChapter(url: '/video')];
+    expect(rememberAlbumPhotos(22, gofileSourceId, path, detail), isFalse);
+    expect(albumPhotosFor(22, gofileSourceId, path), isEmpty);
+  });
   test('photos are dropped and videos, folders, and covers stay', () {
     final visible = visibleFolderEntries([
       MChapter(name: 'clip.mp4', url: '/clip.mp4', mediaType: 'video'),

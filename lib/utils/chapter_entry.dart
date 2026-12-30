@@ -1,5 +1,26 @@
 import 'package:mangayomi/models/chapter.dart';
 
+const simpcitySourceId = 9284011652;
+
+// La destinazione è fissa: una discussione non può selezionare una sorgente
+// arbitraria, passare credenziali o cambiare l'host del servizio.
+String? gofileForumPath(int? sourceId, String url) {
+  if (sourceId != simpcitySourceId) return null;
+  final match = RegExp(
+    r'^https://gofile\.io/d/([A-Za-z0-9][A-Za-z0-9_-]{0,127})/?$',
+  ).firstMatch(url);
+  return match == null ? null : '/d/${match[1]}';
+}
+
+// A parità di istante l'ID locale dipende dal momento di inserimento, non
+// dalla posizione nel messaggio. Usa la numerazione di pagina dell'estensione.
+final _forumNumber = RegExp(r'^Video (\d+) · Pagina (\d+) · ');
+(int, int) forumOrderKey(Chapter row) {
+  final match = _forumNumber.firstMatch(row.name ?? '');
+  if (match == null) return (0, 0);
+  return (int.tryParse(match[2]!) ?? 0, int.tryParse(match[1]!) ?? 0);
+}
+
 const _folderKinds = {'folder', 'album', 'category', 'profile'};
 
 /// Folder, album, category, and profile rows open their own detail page.

@@ -21,6 +21,7 @@ class CoverRefresh {
         url: entryLink,
         source: source,
         serviceType: 'getCover',
+        priority: IsolateCallPriority.background,
       );
       final next = generated?.trim() ?? '';
       if (next.isEmpty || next == failedUrl) return null;

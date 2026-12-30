@@ -17,7 +17,10 @@ final _pendingChecks = <String, Future<bool>>{};
 Future<bool> promptUserVerification(Source source, Object error) async {
   final url = trustedVerificationUrl(error, source.baseUrl, source.apiUrl);
   if (url == null) return false;
-  final key = '${source.id}|$url';
+  final target = error.toString().toLowerCase().contains('cloudflare')
+      ? Uri.parse(url).origin
+      : url;
+  final key = '${source.id}|$target';
   return _pendingChecks.putIfAbsent(
     key,
     () => _showCheck(source, url).whenComplete(() {

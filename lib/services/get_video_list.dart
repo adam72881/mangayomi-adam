@@ -30,7 +30,8 @@ Future<(List<Video>, bool, List<String>, Directory?)> getVideoList(
   required Chapter episode,
 }) async {
   (List<Video>, bool, List<String>, Directory?) result;
-  final keepAlive = ref.keepAlive();
+  final cancelToken = IsolateCancelToken();
+  final release = keepSourceCallAlive(ref, cancelToken);
   try {
     final storageProvider = StorageProvider();
     // Only touch the (public) mpv config dir when the mpv-config feature is on.
@@ -101,7 +102,6 @@ Future<(List<Video>, bool, List<String>, Directory?)> getVideoList(
           }
         }
       }
-      keepAlive.close();
       return (
         [Video(path!, episode.name!, path, subtitles: subtitles)],
         true,
@@ -128,8 +128,8 @@ Future<(List<Video>, bool, List<String>, Directory?)> getVideoList(
       final (videos, infohash) = await MTorrentServer().getTorrentPlaylist(
         episode.url,
         episode.archivePath,
+        cancelled: () => cancelToken.isCancelled,
       );
-      keepAlive.close();
       final hashes = <String>{};
       if (infohash != null && infohash.isNotEmpty) {
         hashes.add(infohash);
@@ -155,10 +155,11 @@ Future<(List<Video>, bool, List<String>, Directory?)> getVideoList(
           source: source,
           serviceType: 'getVideoList',
           proxyServer: proxyServer,
+          cancelToken: cancelToken,
         );
       } catch (_) {
         // A torrent source whose list call fails can still play the episode URL.
-        if (!sourceIsTorrent) rethrow;
+        if (!sourceIsTorrent || cancelToken.isCancelled) rethrow;
         list = [Video(episode.url!, episode.name!, episode.url!)];
       }
       final videos = <Video>[];
@@ -195,6 +196,7 @@ Future<(List<Video>, bool, List<String>, Directory?)> getVideoList(
       final (playlist, infohash) = await MTorrentServer().getTorrentPlaylist(
         video.url,
         episode.archivePath,
+        cancelled: () => cancelToken.isCancelled,
       );
       if (infohash != null &&
           infohash.isNotEmpty &&
@@ -216,10 +218,8 @@ Future<(List<Video>, bool, List<String>, Directory?)> getVideoList(
 
     result = (resolved, false, infoHashes, mpvDirectory);
 
-    keepAlive.close();
     return result;
-  } catch (e) {
-    keepAlive.close();
-    rethrow;
+  } finally {
+    release();
   }
 }

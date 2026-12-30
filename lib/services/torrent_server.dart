@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
@@ -66,6 +67,67 @@ List<String> _mergeTorrentFallbacks(
 String _normalizeInfoHash(String hash) =>
     MTorrentServer.normalizeInfoHash(hash);
 
+// Il motore risponde 504 dopo 30 s se i peer non hanno ancora fornito
+// i metadati. Il torrent è già registrato: richiedere solo la sua playlist
+// per identificativo (il server attende altri 10 s), non riaprire il magnet.
+Future<String> readTorrentPlaylist({
+  required Uri url,
+  required String? infoHash,
+  required Future<Response> Function(Uri) read,
+  bool Function()? cancelled,
+}) async {
+  var next = url;
+  for (var attempt = 0; ; attempt++) {
+    if (cancelled?.call() == true) {
+      throw Exception('Apertura torrent annullata.');
+    }
+    final Response response;
+    try {
+      response = await read(next)
+          .timeout(Duration(seconds: attempt == 0 ? 36 : 14));
+    } on TimeoutException {
+      throw Exception('Il motore torrent non ha risposto in tempo. Riprova.');
+    }
+    if (cancelled?.call() == true) {
+      throw Exception('Apertura torrent annullata.');
+    }
+    if (response.statusCode == 200) {
+      final playlist = utf8
+          .decode(response.bodyBytes, allowMalformed: true)
+          .trim();
+      if (!playlist.startsWith('#EXTM3U')) {
+        throw Exception(
+          'Il motore torrent ha restituito un elenco non valido.',
+        );
+      }
+      return playlist;
+    }
+    if (response.statusCode != 504) {
+      throw Exception(
+        'Il motore torrent non ha aperto il contenuto (HTTP ${response.statusCode}).',
+      );
+    }
+    if (attempt >= 6 ||
+        infoHash == null ||
+        !RegExp(r'^[a-f0-9]{40}$').hasMatch(infoHash)) {
+      throw Exception(
+        'Torrent: i peer non hanno fornito i metadati. Riprova più tardi.',
+      );
+    }
+    next = url.replace(queryParameters: {'infohash': infoHash});
+  }
+}
+
+List<String> activeTorrentHashes(Object? data) {
+  final rows = data is Map ? (data['Torrents'] ?? data['torrents']) : data;
+  if (rows is! List) return [];
+  return [
+    for (final item in rows.whereType<Map>())
+      if ((item['InfoHash'] ?? item['infoHash']) case final String hash)
+        _normalizeInfoHash(hash),
+  ];
+}
+
 class MTorrentServer {
   static String normalizeInfoHash(String hash) {
     final clean = hash.trim();
@@ -98,9 +160,9 @@ class MTorrentServer {
     if (inforHash == null || inforHash.isEmpty) return false;
     final cleanHash = normalizeInfoHash(inforHash);
     try {
-      final res = await http.delete(
-        Uri.parse("$_baseUrl/torrent/remove?infohash=$cleanHash"),
-      );
+      final res = await http
+          .delete(Uri.parse("$_baseUrl/torrent/remove?infohash=$cleanHash"))
+          .timeout(const Duration(seconds: 4));
       if (res.statusCode == 200 || res.statusCode == 202) {
         return true;
       }
@@ -110,24 +172,29 @@ class MTorrentServer {
     }
   }
 
-  Future<List<String>> getActiveTorrents() async {
+  Future<List<String>?> _activeSnapshot() async {
     try {
-      final res = await http.get(Uri.parse("$_baseUrl/torrent/torrents"));
-      if (res.statusCode == 200) {
-        final decoded = jsonDecode(res.body);
-        if (decoded is List) {
-          return decoded
-              .map((e) => e['infoHash']?.toString())
-              .whereType<String>()
-              .map(_normalizeInfoHash)
-              .toList();
-        }
-      }
-      return [];
+      final res = await http
+          .get(Uri.parse("$_baseUrl/torrent/torrents"))
+          .timeout(const Duration(seconds: 4));
+      // Il motore locale usa 404 per l'elenco vuoto. Un timeout, invece,
+      // non dimostra che un altro lettore non stesse già usando il torrent.
+      if (res.statusCode == 404) return [];
+      if (res.statusCode != 200) return null;
+      final payload = jsonDecode(res.body);
+      final rows = payload is Map
+          ? payload['Torrents'] ?? payload['torrents']
+          : payload;
+      if (rows is! List) return null;
+      final hashes = activeTorrentHashes(rows);
+      return hashes.length == rows.length ? hashes : null;
     } catch (_) {
-      return [];
+      return null;
     }
   }
+
+  Future<List<String>> getActiveTorrents() async =>
+      await _activeSnapshot() ?? [];
 
   Future<void> removeAllTorrents() async {
     try {
@@ -141,7 +208,9 @@ class MTorrentServer {
   Future<bool> check() async {
     if (_baseUrl == "http://127.0.0.1:0") return false;
     try {
-      final res = await http.get(Uri.parse("$_baseUrl/"));
+      final res = await http
+          .get(Uri.parse("$_baseUrl/"))
+          .timeout(const Duration(seconds: 4));
       if (res.statusCode == 200) {
         return true;
       }
@@ -185,8 +254,12 @@ class MTorrentServer {
     String? archivePath, {
     List<String> sources = const [],
     List<String> webseeds = const [],
+    bool Function()? cancelled,
   }) async {
     try {
+      if (cancelled?.call() == true) {
+        throw Exception('Apertura torrent annullata.');
+      }
       final isFilePath = archivePath?.isNotEmpty ?? false;
       final isRunning = await check();
       if (!isRunning) {
@@ -203,11 +276,14 @@ class MTorrentServer {
             return libmtorrentserver_ffi.start(config);
           });
         }
-        _setBtServerPort(port);
+        // L'aggiornamento passa da una coda Isar. Prima di leggere la porta
+        // attendi il salvataggio, altrimenti il primo controllo legge la vecchia.
+        if (port <= 0 || port > 65535) {
+          throw Exception('Porta del motore torrent non valida.');
+        }
+        await _setBtServerPort(port);
         if (!await check()) {
-          throw StateError(
-            'Torrent server started on port $port but is not reachable at $_baseUrl',
-          );
+          throw Exception('Il motore torrent si è avviato ma non risponde.');
         }
       }
       url = isFilePath ? archivePath! : url!;
@@ -249,13 +325,38 @@ class MTorrentServer {
             })}';
       }
 
-      final masterPlaylist = (await http.get(Uri.parse(finalUrl))).body;
+      final magnetId = isMagnet
+          ? RegExp(
+              r'urn:btih:([a-zA-Z0-9]+)',
+              caseSensitive: false,
+            ).firstMatch(url)?.group(1)
+          : null;
+      if (magnetId != null) infohash = _normalizeInfoHash(magnetId);
+      // Non chiudere un trasferimento già avviato da un altro lettore.
+      final running = isMagnet && infohash != null
+          ? await _activeSnapshot()
+          : null;
+      final ownTorrent =
+          running != null && infohash != null && !running.contains(infohash);
+      final String masterPlaylist;
+      try {
+        masterPlaylist = await readTorrentPlaylist(
+          url: Uri.parse(finalUrl),
+          infoHash: infohash,
+          read: http.get,
+          cancelled: cancelled,
+        );
+      } catch (_) {
+        if (ownTorrent) await removeTorrent(infohash);
+        rethrow;
+      }
       final videoList = <Video>[];
       const separator = "#EXTINF:";
-      for (var e in masterPlaylist.substringAfter(separator).split(separator)) {
-        final fileName = e.substringAfter("-1,").substringBefore("\n");
-        if (fileName.isMediaVideo()) {
-          var videoUrl = e.substringAfter("\n").substringBefore("\n");
+      for (var e in masterPlaylist.split(separator).skip(1)) {
+        final fileName = e.substringAfter("-1,").substringBefore("\n").trim();
+        if (fileName.isMediaVideo() && e.contains("\n")) {
+          final videoUrl = e.substringAfter("\n").substringBefore("\n").trim();
+          if (videoUrl.isEmpty) continue;
           videoList.add(Video(videoUrl, fileName, videoUrl));
           if (infohash == null || infohash.isEmpty) {
             final h = Uri.tryParse(videoUrl)?.queryParameters['infohash'];
@@ -266,16 +367,10 @@ class MTorrentServer {
         }
       }
 
-      if (infohash == null || infohash.isEmpty) {
-        final match = RegExp(
-          r'urn:btih:([a-zA-Z0-9]+)',
-          caseSensitive: false,
-        ).firstMatch(url);
-        if (match != null) {
-          infohash = _normalizeInfoHash(match.group(1)!);
-        }
+      if (videoList.isEmpty) {
+        if (ownTorrent) await removeTorrent(infohash);
+        throw Exception('Il torrent non contiene file video riproducibili.');
       }
-
       return (videoList, infohash);
     } catch (e) {
       rethrow;
@@ -285,9 +380,9 @@ class MTorrentServer {
   /// Peers, downloaded bytes, and file names for one running torrent.
   Future<TorrentStatus?> status(String infoHash) async {
     try {
-      final response = await http.get(
-        Uri.parse('$_baseUrl/torrent/torrents?infohash=$infoHash'),
-      );
+      final response = await http
+          .get(Uri.parse('$_baseUrl/torrent/torrents?infohash=$infoHash'))
+          .timeout(const Duration(seconds: 4));
       if (response.statusCode != 200) return null;
       final decoded = jsonDecode(response.body);
       if (decoded is! Map) return null;
@@ -305,6 +400,5 @@ String get _baseUrl {
   return "http://$address:$port";
 }
 
-void _setBtServerPort(int newPort) {
-  settingsRepository.update((s) => s.btServerPort = newPort);
-}
+Future<void> _setBtServerPort(int newPort) =>
+    settingsRepository.updateLocalState((s) => s.btServerPort = newPort);

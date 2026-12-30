@@ -31,6 +31,30 @@ class MManga {
 
   int? imageCount;
 
+  // Anteprime temporanee: non sono episodi, né dati della libreria.
+  final List<String> albumPhotos;
+
+  static List<String> _photoUrls(Object? value) {
+    if (value is! List) return const [];
+    final urls = <String>{};
+    var length = 0;
+    for (final entry in value.take(2000)) {
+      if (entry is! String || entry.length > 2048) continue;
+      final uri = Uri.tryParse(entry);
+      if (uri == null ||
+          uri.scheme != 'https' ||
+          uri.host.isEmpty ||
+          uri.userInfo.isNotEmpty ||
+          uri.port != 443) {
+        continue;
+      }
+      if (!urls.add(entry)) continue;
+      length += entry.length;
+      if (length >= 512 * 1024) break;
+    }
+    return urls.toList(growable: false);
+  }
+
   /// When true, the detail page offers the Discussione tab.
   bool hasDiscussion;
 
@@ -48,6 +72,7 @@ class MManga {
     this.kind,
     this.videoCount,
     this.imageCount,
+    this.albumPhotos = const [],
     this.hasDiscussion = false,
   });
 
@@ -74,6 +99,7 @@ class MManga {
       kind: json['kind']?.toString(),
       videoCount: (json['videoCount'] as num?)?.toInt(),
       imageCount: (json['imageCount'] as num?)?.toInt(),
+      albumPhotos: _photoUrls(json['albumPhotos']),
       hasDiscussion: json['hasDiscussion'] == true,
       episodePage: first,
       chapters:

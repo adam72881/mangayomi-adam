@@ -36,7 +36,7 @@ class IsolateCallCancelled implements Exception {
   const IsolateCallCancelled();
 
   @override
-  String toString() => 'Source call cancelled';
+  String toString() => 'Richiesta alla fonte annullata.';
 }
 
 /// Admission control for the isolate pool.
@@ -148,12 +148,21 @@ void Function() keepSourceCallAlive(Ref ref, IsolateCancelToken token) {
   // Una prima lettura senza osservatori non impedisce di annullare una
   // richiesta che la schermata ha iniziato ad osservare successivamente.
   ref.onResume(() => watched = true);
+  var released = false;
+  void release() {
+    if (released) return;
+    released = true;
+    link.close();
+  }
+
+  // onCancel scatta anche se una route copre la pagina (ad esempio la
+  // verifica). Il listener è in pausa, non è stato rimosso. Lasciamo che
+  // Riverpod distingua i due casi: solo la rimozione effettiva dell'ultimo
+  // listener o l'invalidazione provocano onDispose e annullano il lavoro.
   ref.onCancel(() {
-    if (watched) token.cancel();
+    if (watched) release();
   });
   ref.onDispose(token.cancel);
-  // Chiudere il collegamento dentro la chiamata eliminerebbe il provider
-  // mentre e' ancora in caricamento, prima che Riverpod consegni il risultato.
-  // Si chiude quindi al giro successivo dell'event loop.
-  return () => Timer.run(link.close);
+  // Nelle letture senza listener consegnare prima il risultato.
+  return () => Timer.run(release);
 }

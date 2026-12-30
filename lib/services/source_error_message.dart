@@ -14,6 +14,13 @@ SourceErrorMessage describeSourceError(Object error, {String? sourceName}) {
       ? 'Questa fonte'
       : sourceName!.trim();
 
+  if (lower == 'source call cancelled' ||
+      lower == 'richiesta alla fonte annullata.') {
+    return SourceErrorMessage(
+      reason: '$subject: richiesta annullata. Riprova.',
+      detail: '',
+    );
+  }
   if (_isProgrammingError(lower)) {
     return SourceErrorMessage(
       reason: '$subject: errore interno dell\'app.',

@@ -1,5 +1,9 @@
 import 'package:flutter_html/flutter_html.dart';
 import 'package:mangayomi/eval/model/m_forum_post.dart';
+import 'package:mangayomi/models/chapter.dart';
+import 'package:mangayomi/models/manga.dart';
+import 'package:mangayomi/modules/manga/detail/widgets/episode_cover_card.dart';
+import 'package:mangayomi/utils/chapter_entry.dart';
 import 'package:mangayomi/utils/cached_network.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shiori/shiori.dart';
@@ -8,12 +12,14 @@ import 'package:shiori/shiori.dart';
 class ForumPostBlocks extends StatelessWidget {
   const ForumPostBlocks({
     super.key,
+    this.manga,
     required this.post,
     required this.translatedText,
     required this.onOpenVideo,
     required this.onOpenLink,
   });
 
+  final Manga? manga;
   final MForumPost post;
   final String? translatedText;
   final void Function(String url) onOpenVideo;
@@ -22,12 +28,19 @@ class ForumPostBlocks extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final content = <Widget>[];
-    final videos = <MForumBlock>[];
+    final media = <MForumBlock>[];
     final seenUrls = <String>{};
-    void flushVideos() {
-      if (videos.isEmpty) return;
-      content.add(_VideoGrid(items: List.of(videos), onOpen: onOpenVideo));
-      videos.clear();
+    void flushMedia() {
+      if (media.isEmpty) return;
+      final photo = media.first.type == 'photo';
+      content.add(
+        _MediaGrid(
+          items: List.of(media),
+          manga: manga,
+          onOpen: photo ? onOpenLink : onOpenVideo,
+        ),
+      );
+      media.clear();
     }
 
     if (translatedText != null) {
@@ -40,8 +53,10 @@ class ForumPostBlocks extends StatelessWidget {
       }
     }
     for (final block in post.blocks) {
-      if (block.isVideo && (block.url ?? '').isNotEmpty) {
-        if (seenUrls.add(block.url!)) videos.add(block);
+      if ((block.isVideo || block.type == 'photo') &&
+          (block.url ?? '').isNotEmpty) {
+        if (media.isNotEmpty && media.last.type != block.type) flushMedia();
+        if (seenUrls.add(block.url!)) media.add(block);
         continue;
       }
       if (translatedText != null &&
@@ -49,7 +64,7 @@ class ForumPostBlocks extends StatelessWidget {
         // Un testo è già stato tradotto, i collegamenti e i lettori no.
         for (final child in block.children) {
           if (child.type == 'text' || child.type == 'quote') continue;
-          flushVideos();
+          flushMedia();
           content.add(
             _Block(
               block: child,
@@ -60,18 +75,19 @@ class ForumPostBlocks extends StatelessWidget {
         }
         continue;
       }
-      flushVideos();
+      flushMedia();
       content.add(
         _Block(block: block, onOpenVideo: onOpenVideo, onOpenLink: onOpenLink),
       );
     }
+    if (media.isNotEmpty && media.last.type == 'photo') flushMedia();
     for (final item in post.attachments) {
       final url = item.url ?? '';
       if (item.isVideo && url.isNotEmpty && seenUrls.add(url)) {
-        videos.add(MForumBlock(type: 'video', url: url, title: item.name));
+        media.add(MForumBlock(type: 'video', url: url, title: item.name));
       }
     }
-    flushVideos();
+    flushMedia();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -84,8 +100,9 @@ class ForumPostBlocks extends StatelessWidget {
   }
 }
 
-class _VideoGrid extends StatelessWidget {
-  const _VideoGrid({required this.items, required this.onOpen});
+class _MediaGrid extends StatelessWidget {
+  const _MediaGrid({required this.items, required this.onOpen, this.manga});
+  final Manga? manga;
   final List<MForumBlock> items;
   final ValueChanged<String> onOpen;
 
@@ -112,6 +129,34 @@ class _VideoGrid extends StatelessWidget {
   Widget _tile(BuildContext context, MForumBlock video) {
     final image = video.thumbnailUrl ?? '';
     final title = (video.title ?? '').trim();
+    final parent = manga;
+    final photo = video.type == 'photo';
+    final preview = parent?.sourceId == simpcitySourceId && parent != null
+        ? EpisodeCoverThumbnail(
+            key: ValueKey(video.url),
+            manga: parent,
+            chapter: Chapter(
+              mangaId: parent.id,
+              name: title,
+              url: video.url,
+              thumbnailUrl: video.thumbnailUrl,
+            ),
+            onOpenPhotoLink: photo ? () => onOpen(video.url!) : null,
+          )
+        : null;
+    if (photo) {
+      if (preview == null) {
+        return TextButton(
+          onPressed: () => onOpen(video.url!),
+          child: const Text('Apri foto'),
+        );
+      }
+      return Material(
+        borderRadius: BorderRadius.circular(ShioriShape.cover),
+        clipBehavior: Clip.antiAlias,
+        child: AspectRatio(aspectRatio: 1.2, child: preview),
+      );
+    }
     return Material(
       borderRadius: BorderRadius.circular(ShioriShape.cover),
       clipBehavior: Clip.antiAlias,
@@ -127,7 +172,9 @@ class _VideoGrid extends StatelessWidget {
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  if (image.isNotEmpty)
+                  if (preview != null)
+                    preview
+                  else if (image.isNotEmpty)
                     cachedNetworkImage(
                       imageUrl: image,
                       width: double.infinity,
@@ -225,7 +272,8 @@ class _Block extends StatelessWidget {
         if ((block.url ?? '').isEmpty) {
           return Text('Video non disponibile', style: context.shiori.caption);
         }
-        return _VideoGrid(items: [block], onOpen: onOpenVideo);
+        return _MediaGrid(items: [block], onOpen: onOpenVideo);
+      case 'folder':
       case 'link':
         final url = block.url ?? '';
         return ShioriButton.quiet(

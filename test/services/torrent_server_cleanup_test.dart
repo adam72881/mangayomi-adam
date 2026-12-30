@@ -1,7 +1,78 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:mangayomi/services/torrent_server.dart';
 
 void main() {
+  test('140: il motore ritarda i metadati, il magnet non viene aggiunto due volte', () async {
+    const hash = '1111111111111111111111111111111111111111';
+    final magnet = Uri.parse('http://127.0.0.1:8080/torrent/play?magnet=prova');
+    final calls = <Uri>[];
+    final playlist = await readTorrentPlaylist(
+      url: magnet,
+      infoHash: hash,
+      read: (url) async {
+        calls.add(url);
+        if (calls.length == 1) return http.Response('attesa', 504);
+        return http.Response(
+          '#EXTM3U\n#EXTINF:-1,prova.mp4\nhttp://127.0.0.1:8080/torrent/stream?infohash=$hash',
+          200,
+        );
+      },
+    );
+    expect(playlist, contains('prova.mp4'));
+    expect(calls, [
+      magnet,
+      magnet.replace(queryParameters: {'infohash': hash}),
+    ]);
+    expect(
+      activeTorrentHashes({
+        'Torrents': [
+          {'InfoHash': hash},
+        ],
+      }),
+      [hash],
+    );
+    expect(
+      activeTorrentHashes([
+        {'infoHash': hash},
+      ]),
+      [hash],
+    );
+  });
+
+  test('140: nessun nuovo tentativo su errore definitivo o dopo l’uscita, attesa limitata', () async {
+    var calls = 0;
+    var stop = false;
+    Future<String> play(int status, {bool close = false}) =>
+        readTorrentPlaylist(
+          url: Uri.parse('http://127.0.0.1:8080/torrent/play'),
+          infoHash: '1111111111111111111111111111111111111111',
+          cancelled: () => stop,
+          read: (url) async {
+            calls++;
+            stop = close;
+            return http.Response('nessun dato', status);
+          },
+        );
+    await expectLater(
+      play(404),
+      throwsA(predicate((e) => '$e'.contains('404'))),
+    );
+    expect(calls, 1);
+    calls = 0;
+    await expectLater(
+      play(504),
+      throwsA(predicate((e) => '$e'.contains('peer'))),
+    );
+    expect(calls, 7);
+    calls = 0;
+    await expectLater(
+      play(504, close: true),
+      throwsA(predicate((e) => '$e'.contains('annullata'))),
+    );
+    expect(calls, 1);
+  });
+
   group('MTorrentServer.normalizeInfoHash', () {
     test('normalizes 40-character hex hash to lowercase', () {
       const hexUpper = '4C811CA573A16A00F742512F58900609B2DE4190';

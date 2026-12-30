@@ -1,6 +1,11 @@
 // ignore_for_file: depend_on_referenced_packages
 
 import 'dart:async';
+import 'dart:convert';
+
+import 'package:mangayomi/providers/storage_provider.dart';
+import 'package:mangayomi/services/http/custom_extended_image_provider.dart';
+
 import 'dart:io';
 
 import 'package:flutter_qjs/flutter_qjs.dart';
@@ -9,6 +14,7 @@ import 'package:isar_community/isar.dart';
 import 'package:mangayomi/eval/javascript/http.dart';
 import 'package:mangayomi/main.dart' as app;
 import 'package:mangayomi/services/http/m_client.dart';
+import 'package:mangayomi/services/http/cloudflare_challenge.dart';
 import 'package:mangayomi/models/settings.dart';
 import 'package:mangayomi/models/source.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
@@ -20,6 +26,8 @@ class _Paths extends PathProviderPlatform {
   Future<String?> getApplicationDocumentsPath() async => path;
   @override
   Future<String?> getApplicationSupportPath() async => path;
+  @override
+  Future<String?> getApplicationCachePath() async => path;
 }
 
 void main() {
@@ -39,6 +47,185 @@ void main() {
     db.writeTxnSync(() => db.settings.putSync(Settings()));
     addTearDown(() => db.close(deleteFromDisk: true));
   }
+
+  test(
+    '140: una risposta definitiva per la copertina non raddoppia le richieste',
+    () async {
+      await preparaArchivio();
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      var calls = 0;
+      server.listen((request) async {
+        calls++;
+        await request.drain<void>();
+        request.response.statusCode = int.parse(request.uri.pathSegments.first);
+        await request.response.close();
+      });
+      for (final status in [403, 404, 410, 429]) {
+        final url = 'http://127.0.0.1:${server.port}/$status';
+        final provider = CustomExtendedNetworkImageProvider(
+          url,
+          timeLimit: const Duration(seconds: 4),
+          refreshCover: true,
+          cache: false,
+        );
+        expect(await provider.getNetworkImageData(), isNull);
+        expect(lastImageStatus[url], status);
+      }
+      expect(calls, 4);
+    },
+  );
+
+  test(
+    '140: copertina scaduta subito visibile e un solo aggiornamento su disco',
+    () async {
+      await preparaArchivio();
+      final pixel = base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4nGNUrupgYGBgYgADAA2BASmGH5GHAAAAAElFTkSuQmCC',
+      );
+      final stale = base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAE0lEQVR4nGOcuHUPAwMDEwMYAAAYFwIGQ0JFggAAAABJRU5ErkJggg==',
+      );
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      final started = Completer<void>();
+      final answer = Completer<void>();
+      var calls = 0;
+      server.listen((request) async {
+        calls++;
+        await request.drain<void>();
+        if (calls > 1) {
+          request.response.statusCode = 403;
+        } else {
+          if (!started.isCompleted) started.complete();
+          await answer.future;
+          request.response.headers.contentType = ContentType('image', 'png');
+          request.response.add(pixel);
+        }
+        await request.response.close();
+      });
+      final url = 'http://127.0.0.1:${server.port}/copertina';
+      final provider = CustomExtendedNetworkImageProvider(
+        url,
+        cacheKey: 'copertina_test',
+        cacheMaxAge: const Duration(days: 7),
+        timeLimit: const Duration(seconds: 4),
+        refreshCover: true,
+      );
+      final dir = await StorageProvider().createCacheDirectory(null);
+      final cache = File('${dir.path}/copertina_test');
+      final old = DateTime.now().subtract(const Duration(days: 8));
+      await cache.writeAsBytes(stale);
+      await cache.setLastModified(old);
+      expect(
+        await provider.getNetworkImageData().timeout(
+          const Duration(seconds: 1),
+        ),
+        stale,
+      );
+      await started.future.timeout(const Duration(seconds: 6));
+      expect(
+        await provider.getNetworkImageData().timeout(
+          const Duration(seconds: 1),
+        ),
+        stale,
+      );
+      expect(calls, 1);
+      answer.complete();
+      for (var i = 0; i < 80; i++) {
+        if ((await cache.lastModified()).isAfter(
+          old.add(const Duration(days: 7)),
+        )) {
+          break;
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+      expect(
+        (await cache.lastModified()).isAfter(old.add(const Duration(days: 7))),
+        isTrue,
+      );
+      expect(await cache.readAsBytes(), pixel);
+      expect(calls, 1);
+      final other = CustomExtendedNetworkImageProvider(
+        '$url/assente',
+        cacheKey: 'copertina_assente',
+        cacheMaxAge: const Duration(days: 7),
+        refreshCover: true,
+        timeLimit: const Duration(seconds: 4),
+      );
+      final fallback = File('${dir.path}/copertina_assente');
+      await fallback.writeAsBytes(pixel);
+      await fallback.setLastModified(old);
+      expect(await other.getNetworkImageData(), pixel);
+      for (var i = 0; i < 80 && lastImageStatus[other.url] == null; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+      expect(lastImageStatus[other.url], 403);
+      expect(await fallback.readAsBytes(), pixel);
+      expect(calls, 2);
+    },
+  );
+
+  test('140: dopo la verifica rilegge una volta lo stesso indirizzo con send in streaming', () async {
+    await preparaArchivio();
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    final calls = <String>[];
+    var reviewed = 0;
+    server.listen((request) async {
+      await request.drain<void>();
+      calls.add('${request.method} ${request.uri}');
+      if (calls.length == 2) {
+        request.response.headers.contentType = ContentType.json;
+        request.response.write('[]');
+      } else {
+        request.response.headers.contentType = ContentType.html;
+        request.response.write('<title>Just a moment</title>_cf_chl_opt');
+      }
+      await request.response.close();
+    });
+    final client = MClient.init(
+      reqcopyWith: {'useDartHttpClient': true},
+      showCloudFlareError: false,
+      dedicated: true,
+    );
+    addTearDown(client.close);
+    final url = 'http://127.0.0.1:${server.port}/lista?page=2';
+    Future<String> read({String method = 'GET', bool manual = false}) =>
+        SourceBrowserCheck('Prova', manualRetry: manual).run(() async {
+          final response = await followRedirectsCapturingCookies(
+            client: client,
+            method: method,
+            url: url,
+            headers: null,
+            body: null,
+            timeout: const Duration(seconds: 4),
+            followRedirects: true,
+            maxRedirects: 0,
+            browserReview: (response) async {
+              reviewed++;
+              return true;
+            },
+          );
+          return response.body;
+        });
+    expect(await read(), '[]');
+    expect(calls, ['GET /lista?page=2', 'GET /lista?page=2']);
+    expect(reviewed, 1);
+    await expectLater(read(), throwsA(isA<CloudflareChallengeException>()));
+    expect(calls.length, 4);
+    expect(reviewed, 2);
+    await expectLater(
+      read(manual: true),
+      throwsA(isA<CloudflareChallengeException>()),
+    );
+    await expectLater(
+      read(method: 'POST'),
+      throwsA(isA<CloudflareChallengeException>()),
+    );
+    expect(calls.length, 6);
+    expect(reviewed, 2);
+  });
 
   test('139: il bridge QuickJS non consegna il controllo HTTP 200 come dati e non lo ripete in ciclo', () async {
     await preparaArchivio();

@@ -22,6 +22,7 @@ import 'package:mangayomi/repositories/chapter_repository.dart';
 import 'package:mangayomi/services/episode_page_store.dart';
 import 'package:mangayomi/services/episode_pages.dart';
 import 'package:mangayomi/utils/extensions/manga_extensions.dart';
+import 'package:mangayomi/utils/chapter_entry.dart';
 import 'package:mangayomi/services/get_detail.dart';
 import 'package:mangayomi/services/forum/forum_video.dart';
 import 'package:mangayomi/services/isolate_cancel.dart';
@@ -117,6 +118,48 @@ void main() {
     await db.close(deleteFromDisk: true);
     await directory.delete(recursive: true);
     PathProviderPlatform.instance = previousPaths;
+  });
+
+  test('140: a parità di data i video usano pagina e numero, non l’ID di inserimento', () {
+    manga.sourceId = simpcitySourceId;
+    final rows = [
+      for (final n in [13, 14, 9, 10, 11, 7])
+        Chapter(
+          id: 20 - n % 4 + n * 10,
+          mangaId: manga.id,
+          dateUpload: '1770000000000',
+          name: 'Video $n · Pagina 464 · Turbo',
+          url: '/v/$n',
+          extensionId: 'sc:Turbo:$n',
+        ),
+      Chapter(
+        id: 340,
+        mangaId: manga.id,
+        dateUpload: '1770000000000',
+        name: 'Video 17 · Pagina 463 · Turbo',
+        url: '/v/17',
+        extensionId: 'sc:Turbo:17',
+      ),
+    ];
+    final expected = [
+      '/v/14',
+      '/v/13',
+      '/v/11',
+      '/v/10',
+      '/v/9',
+      '/v/7',
+      '/v/17',
+    ];
+    expect(
+      manga.getSortedFilteredChapters(progressive: rows).map((e) => e.url),
+      expected,
+    );
+    expect(
+      manga
+          .getSortedFilteredChapters(progressive: rows, oldestFirst: true)
+          .map((e) => e.url),
+      expected.reversed,
+    );
   });
 
   test('139: una pagina inclusa nella scheda, ripresa a freddo e nuovo controllo dopo ore', () async {

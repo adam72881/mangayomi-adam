@@ -35,6 +35,27 @@ FutureProvider<String> slowCall(
 
 void main() {
   test(
+    '140: la pagina di verifica sospende il listener ma non la richiesta',
+    () async {
+      final container = ProviderContainer(retry: (_, _) => null);
+      addTearDown(container.dispose);
+      final token = IsolateCancelToken();
+      final provider = slowCall(token, hold: true);
+      final sub = container.listen(provider, (_, _) {});
+      addTearDown(sub.close);
+      final result = container.read(provider.future);
+      await Future<void>.delayed(const Duration(milliseconds: 15));
+      // Riverpod mette in pausa le schermate coperte da una route opaca.
+      sub.pause();
+      await container.pump();
+      final annullata = token.isCancelled;
+      sub.resume();
+      expect(await result, 'ok');
+      expect(annullata, isFalse);
+    },
+  );
+
+  test(
     'prima: un provider autoDispose letto senza ascoltarlo annulla la chiamata',
     () async {
       final container = ProviderContainer(retry: (_, _) => null);

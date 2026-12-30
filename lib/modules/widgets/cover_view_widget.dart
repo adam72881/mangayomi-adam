@@ -108,7 +108,14 @@ class _CoverViewWidgetState extends State<CoverViewWidget> {
     coverRefresh
         .refreshOnce(source: source, entryLink: link, failedUrl: failed)
         .then((next) {
-          if (!mounted || next == null || next.isEmpty) return;
+          if (!mounted ||
+              next == null ||
+              next.isEmpty ||
+              widget.coverUrl != failed ||
+              widget.coverEntryLink?.trim() != link ||
+              widget.coverSource?.id != source.id) {
+            return;
+          }
           setState(() => _replacementCover = next);
         });
   }

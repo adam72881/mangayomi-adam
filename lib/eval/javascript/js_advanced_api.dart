@@ -81,7 +81,10 @@ globalThis.mangayomi = {
     "forumCursor",
     "episodesAutoContinue",
     "isInLibrary",
-    "episodeResume"
+    "episodeResume",
+    "albumPhotos",
+    "forumFolders",
+    "forumPreviews"
   ],
   has: function (name) {
     return this.features.indexOf(name) >= 0;

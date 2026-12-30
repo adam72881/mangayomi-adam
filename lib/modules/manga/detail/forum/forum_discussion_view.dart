@@ -9,6 +9,7 @@ import 'package:mangayomi/modules/manga/detail/forum/forum_post_card.dart';
 import 'package:mangayomi/modules/manga/detail/forum/translation_download.dart';
 import 'package:mangayomi/providers/browse_state_provider.dart';
 import 'package:mangayomi/router/push_router.dart';
+import 'package:mangayomi/services/folder_navigation.dart';
 import 'package:mangayomi/services/forum/forum_history_store.dart';
 import 'package:mangayomi/services/forum/forum_page_cache.dart';
 import 'package:mangayomi/services/forum/forum_posts.dart';
@@ -351,6 +352,8 @@ class _ForumDiscussionViewState extends ConsumerState<ForumDiscussionView> {
   Future<void> _openLink(String url) async {
     final uri = Uri.tryParse(url);
     try {
+      if (await openForumFolder(context, widget.manga, url)) return;
+      if (!mounted) return;
       if (uri != null &&
           (uri.scheme == 'http' || uri.scheme == 'https') &&
           uri.host.isNotEmpty &&
@@ -513,6 +516,7 @@ class _ForumDiscussionViewState extends ConsumerState<ForumDiscussionView> {
         final post = posts[index];
         return ForumPostCard(
           key: ValueKey(post.id),
+          manga: widget.manga,
           post: post,
           translatedText: _translated[post.id],
           onRetry: () => _loadPage(

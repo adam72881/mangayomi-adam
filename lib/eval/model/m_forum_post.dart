@@ -45,7 +45,7 @@ class MForumBlock {
     this.children = const [],
   });
 
-  /// `text`, `quote`, `image`, `video`, `link`, `spoiler`, or `embed`.
+  /// Testo, citazione, immagine, anteprima (photo), cartella, video, link o embed.
   final String type;
   final String? text;
   final String? html;
@@ -274,7 +274,14 @@ String? _firstVideoUrl(MForumBlock block) {
 
 void _collectText(MForumBlock block, StringBuffer buffer) {
   if (block.isVideo ||
-      const {'link', 'image', 'embed', 'spoiler'}.contains(block.type)) {
+      const {
+        'link',
+        'image',
+        'photo',
+        'folder',
+        'embed',
+        'spoiler',
+      }.contains(block.type)) {
     return;
   }
   final value = (block.text ?? '').trim();

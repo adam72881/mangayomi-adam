@@ -4,6 +4,83 @@ import 'package:mangayomi/services/http/m_client.dart';
 import 'package:mangayomi/services/user_verification.dart';
 
 void main() {
+  test('140: su iOS solo un documento valido della stessa origine consente di riprovare', () {
+    bool ready(int? status, {bool blocked = false, String title = 'Pagina'}) =>
+        completedBrowserCheck(
+          changed: false,
+          title: title,
+          sameOrigin: true,
+          mainFrameStatus: status,
+          challenge: blocked,
+        );
+    expect(ready(null), isFalse);
+    expect(ready(403), isFalse);
+    expect(ready(200, blocked: true), isFalse);
+    expect(ready(200, title: 'Just a moment...'), isFalse);
+    expect(ready(200), isTrue);
+  });
+
+  test(
+    '140: un solo controllo per origine, anche dopo un errore si può riprovare',
+    () async {
+      final pending = PendingBrowserChecks<bool>();
+      var opened = 0;
+      Future<bool> start() async {
+        opened++;
+        return true;
+      }
+
+      final one = pending.run('https://sito.test', start);
+      final two = pending.run('https://sito.test', start);
+      await Future.wait([
+        one,
+        two,
+        pending.run('https://api.sito.test', start),
+      ]);
+      expect(opened, 2);
+      await expectLater(
+        pending.run('https://sito.test', () => throw Exception('errore')),
+        throwsException,
+      );
+      await pending.run('https://sito.test', start);
+      expect(opened, 3);
+    },
+  );
+
+  test('140: il controllo riguarda la vera origine dichiarata senza trasmettere la ricerca', () {
+    const api = 'https://api.esempio.test';
+    const home = 'https://www.esempio.test';
+    final page = declaredApiPage(Uri.parse('$api/videos?q=privato'), api, home);
+    expect(page, '$api/videos');
+    expect(declaredApiPage(Uri.parse('$api/video/12345'), api, home), '$api/');
+    expect(
+      declaredApiPage(Uri.parse('$api.altra.test/videos'), api, home),
+      isNull,
+    );
+    expect(declaredApiPage(Uri.parse('$api:1234/videos'), api, home), isNull);
+    expect(
+      declaredApiPage(Uri.parse('http://api.esempio.test/'), api, home),
+      isNull,
+    );
+    final check = SourceBrowserCheck('Prova')
+      ..blocked = true
+      ..blockedPage = page;
+    final message = check.failure(
+      'NEEDS_USER_VERIFICATION $home/',
+      home,
+      api: api,
+    );
+    expect(trustedVerificationUrl(message, home, api), page);
+    expect(message, isNot(contains('privato')));
+    final second = SourceBrowserCheck('Prova', manualRetry: true)
+      ..blocked = true
+      ..blockedPage = page;
+    expect(
+      needsUserVerification(second.failure(message, home, api: api)),
+      isFalse,
+    );
+  });
+
   test(
     '139: un vecchio dato del browser o una pagina intermedia non bastano',
     () {

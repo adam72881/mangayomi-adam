@@ -49,22 +49,34 @@ mixin _AnimePlaybackRecovery on riv.ConsumerState<AnimeStreamPage> {
     _sawPlaybackProgress = false;
     _failureTimer?.cancel();
     _playbackWatchdog?.cancel();
-    _playbackWatchdog = Timer(const Duration(seconds: 25), () {
-      if (!mounted || _playbackFailure != null || _sawPlaybackProgress) return;
-      if (!playbackWatchdogFailed(
-        position: _page._player.state.position > start
-            ? _page._player.state.position
-            : Duration.zero,
-        playing: _page._player.state.playing && !_page._player.state.buffering,
-        sawProgress: _sawPlaybackProgress,
-      )) {
-        return;
-      }
-      final classified = describePlaybackError('timeout');
-      setState(
-        () => _playbackFailure = '${classified.reason}\n${classified.detail}',
-      );
-    });
+    _playbackWatchdog = Timer(
+      Duration(seconds: _page._playingTorrent ? 90 : 25),
+      () {
+        if (!mounted || _playbackFailure != null || _sawPlaybackProgress) {
+          return;
+        }
+        if (!playbackWatchdogFailed(
+          position: _page._player.state.position > start
+              ? _page._player.state.position
+              : Duration.zero,
+          playing:
+              _page._player.state.playing && !_page._player.state.buffering,
+          sawProgress: _sawPlaybackProgress,
+        )) {
+          return;
+        }
+        if (_page._playingTorrent) {
+          setState(
+            () => _playbackFailure = 'Torrent: i dati non sono arrivati in tempo. Controlla i peer e riprova.',
+          );
+          return;
+        }
+        final classified = describePlaybackError('timeout');
+        setState(
+          () => _playbackFailure = '${classified.reason}\n${classified.detail}',
+        );
+      },
+    );
   }
 
   void _observeProgress(Duration position) {

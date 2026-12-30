@@ -5,8 +5,8 @@ import 'package:flutter/services.dart';
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
-import 'package:mangayomi/repositories/manga_repository.dart';
+import 'package:mangayomi/services/folder_navigation.dart';
+import 'package:mangayomi/utils/chapter_entry.dart';
 import 'package:mangayomi/modules/reader_common/providers/chapter_display.dart';
 import 'package:mangayomi/models/chapter.dart';
 import 'package:mangayomi/models/manga.dart';
@@ -111,12 +111,8 @@ class ChapterListTileWidget extends ConsumerWidget {
       }
     } else {
       if (context != null) {
-        final kind = chapter.kind ?? '';
-        if (kind == 'folder' ||
-            kind == 'album' ||
-            kind == 'category' ||
-            kind == 'profile') {
-          unawaited(_openFolder(context));
+        if (isFolderChapter(chapter)) {
+          unawaited(openFolderChapter(context, chapter, parent: manga));
           return;
         }
         chapter.pushToReaderView(context, ignoreIsRead: true);
@@ -126,36 +122,5 @@ class ChapterListTileWidget extends ConsumerWidget {
         ref.read(isLongPressedStateProvider.notifier).update(!isLongPressed);
       }
     }
-  }
-
-  Future<void> _openFolder(BuildContext context) async {
-    final link = chapter.url?.trim() ?? '';
-    if (link.isEmpty) return;
-    final existing = mangaRepository.findByLinkAndItemType(
-      link,
-      manga.itemType,
-    );
-    final folder =
-        existing ??
-        Manga(
-          name: chapter.name,
-          link: link,
-          imageUrl: chapter.thumbnailUrl,
-          source: manga.source,
-          lang: manga.lang,
-          sourceId: manga.sourceId,
-          itemType: manga.itemType,
-          author: '',
-          artist: '',
-          genre: const [],
-          status: Status.unknown,
-          description: '',
-          favorite: false,
-        );
-    if (existing == null) {
-      await mangaRepository.save(folder);
-    }
-    if (!context.mounted || folder.id == null) return;
-    await context.push('/manga-reader/detail', extra: folder.id);
   }
 }

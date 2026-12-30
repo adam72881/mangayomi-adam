@@ -15,7 +15,12 @@ const _photoExtensions = {
 
 /// True when the extension marked the item as a photo, or the file name says so.
 /// Covers and thumbnails are not items in this list, so they are left alone.
-bool isPhotoEntry({String? kind, String? mediaType, String? url, String? name}) {
+bool isPhotoEntry({
+  String? kind,
+  String? mediaType,
+  String? url,
+  String? name,
+}) {
   final type = '${mediaType ?? ''} ${kind ?? ''}'.toLowerCase();
   if (type.contains('image') || type.contains('photo')) return true;
   if (type.contains('video') ||
@@ -35,11 +40,7 @@ bool isPhotoEntry({String? kind, String? mediaType, String? url, String? name}) 
 
 /// Hide a folder before opening it only when the extension already said it
 /// contains photos and no videos. Unknown folders stay visible.
-bool isKnownPhotoOnlyFolder({
-  String? kind,
-  int? videoCount,
-  int? imageCount,
-}) {
+bool isKnownPhotoOnlyFolder({String? kind, int? videoCount, int? imageCount}) {
   final folder = kind == 'folder' || kind == 'album' || kind == 'category';
   if (!folder) return false;
   if (videoCount == null) return false;
@@ -87,4 +88,38 @@ List<MManga> visibleBrowseEntries(List<MManga> entries) {
       ))
         entry,
   ];
+}
+
+// Solo durante la consultazione di un album Bunkr già aperto in Gofile.
+// Nessuna foto viene salvata tra episodi, cronologia o download.
+const gofileSourceId = 4410982261;
+final _albumPhotos = <int, ({String link, List<String> urls})>{};
+
+bool rememberAlbumPhotos(
+  int mangaId,
+  int? sourceId,
+  String? link,
+  MManga detail,
+) {
+  _albumPhotos.remove(mangaId);
+  if (sourceId != gofileSourceId ||
+      link == null ||
+      !link.startsWith('/bk/bk~a~') ||
+      detail.kind != 'album' ||
+      detail.videoCount != 0 ||
+      detail.albumPhotos.isEmpty ||
+      (detail.chapters?.isNotEmpty ?? false)) {
+    return false;
+  }
+  if (_albumPhotos.length >= 12) _albumPhotos.remove(_albumPhotos.keys.first);
+  _albumPhotos[mangaId] = (link: link, urls: detail.albumPhotos);
+  return true;
+}
+
+List<String> albumPhotosFor(int? mangaId, int? sourceId, String? link) {
+  final entry = _albumPhotos[mangaId];
+  if (sourceId != gofileSourceId || entry == null || entry.link != link) {
+    return const [];
+  }
+  return entry.urls;
 }

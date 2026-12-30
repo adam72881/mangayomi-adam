@@ -176,6 +176,7 @@ extension MangaExtensions on Manga {
     List<Chapter> list = getFilteredChapters(settings, progressive);
     if (progressive != null && sortIndex == 1) {
       final ascending = reverse != oldestFirst;
+      final ranks = <Chapter, (int, int)>{};
       list.sort((a, b) {
         final first = int.tryParse(a.dateUpload ?? '') ?? 0;
         final second = int.tryParse(b.dateUpload ?? '') ?? 0;
@@ -183,6 +184,13 @@ extension MangaExtensions on Manga {
             ? first.compareTo(second)
             : second.compareTo(first);
         if (byDate != 0) return byDate;
+        if (sourceId == simpcitySourceId) {
+          final left = ranks.putIfAbsent(a, () => forumOrderKey(a));
+          final right = ranks.putIfAbsent(b, () => forumOrderKey(b));
+          final page = left.$1.compareTo(right.$1);
+          final position = page != 0 ? page : left.$2.compareTo(right.$2);
+          if (position != 0) return ascending ? position : -position;
+        }
         return (a.id ?? 0).compareTo(b.id ?? 0);
       });
       return list;

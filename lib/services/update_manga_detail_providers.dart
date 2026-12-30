@@ -21,6 +21,7 @@ import 'package:mangayomi/utils/chapter_entry.dart';
 import 'package:mangayomi/utils/episode_identity.dart';
 import 'package:mangayomi/services/forum/forum_entry_store.dart';
 import 'package:mangayomi/services/photo_filter.dart';
+import 'package:mangayomi/services/listing_page_cache.dart';
 import 'package:mangayomi/utils/extensions/string_extensions.dart';
 import 'package:mangayomi/utils/fetch_interval.dart';
 import 'package:mangayomi/utils/utils.dart';
@@ -471,6 +472,9 @@ Future<dynamic> updateMangaDetail(
       }
     }, afterCommit: () => chapterRepository.publishAliases(aliases));
     if (!accepted || cancelToken.isCancelled) return;
+    if (rememberAlbumPhotos(mangaId, manga.sourceId, manga.link, getManga)) {
+      listingPageCache.clearSource(manga.sourceId);
+    }
     if (firstEpisodePage != null) {
       await rememberFirstEpisodePage(manga, firstEpisodePage, isInit: isInit);
     } else if (stored?.autoContinue == true) {

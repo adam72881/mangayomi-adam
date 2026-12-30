@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/anacrolix/torrent"
 )
@@ -205,5 +206,31 @@ func TestConfigureStreamReaderBoostsReadaheadAfterLargeSeek(t *testing.T) {
 
 	if boostedReadahead <= baseReadahead {
 		t.Fatalf("expected boosted readahead to be greater than base, got base=%d boosted=%d", baseReadahead, boostedReadahead)
+	}
+}
+
+// Una risposta senza metadati non può saltare la prossima attesa dei peer.
+func TestCacheAttendeElencoFile(t *testing.T) {
+	id := strings.Repeat("1", 40)
+	t.Cleanup(func() { torrentCache.Delete(id) })
+	torrentCache.Store(id, &TorrentMetadata{InfoHash: id, UpdatedAt: time.Now()})
+	if _, disponibile := getCachedTorrentMetadata(id); disponibile {
+		t.Fatal("Il motore ha considerato pronto un torrent senza metadati")
+	}
+	torrentCache.Store(id, &TorrentMetadata{
+		InfoHash:  id,
+		Files:     []FileMetadata{{Path: "esempio.mp4", Size: 8192}},
+		UpdatedAt: time.Now(),
+	})
+	meta, disponibile := getCachedTorrentMetadata(id)
+	if !disponibile || len(meta.Files) != 1 {
+		t.Fatal("I metadati completi non sono stati riutilizzati")
+	}
+	meta.UpdatedAt = time.Now().Add(-6 * time.Minute)
+	if _, disponibile := getCachedTorrentMetadata(id); disponibile {
+		t.Fatal("I metadati scaduti non sono stati eliminati")
+	}
+	if cacheTorrentMetadata(nil) != nil {
+		t.Fatal("Un torrent assente non deve produrre metadati")
 	}
 }

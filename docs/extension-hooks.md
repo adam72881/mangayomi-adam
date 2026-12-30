@@ -2,7 +2,7 @@
 
 This file is the contract for a JavaScript extension on Mangayomi **0.9.98**
 (API version **4**). Every statement below was checked against the app code
-on this branch. Build number **0.9.98+139**. Per le novità della 139, vedi la sezione 17.
+on this branch. Build number **0.9.98+140**. Per le novità della 140, vedi la sezione 18.
 
 An extension written for upstream Mangayomi 0.9.97 still runs. Extra
 arguments are ignored by an older function signature. The class name must be
@@ -702,7 +702,7 @@ redacts known secret patterns, and a log line can still be copied.
 ```javascript
 mangayomi.apiVersion; // 4
 mangayomi.appVersion; // "0.9.98"
-mangayomi.build;      // 136
+mangayomi.build;      // 140
 mangayomi.os;         // Platform.operatingSystem, for example "ios"
 mangayomi.features;   // array of the flags below
 mangayomi.has("episodes");
@@ -1473,3 +1473,34 @@ la stringa `"1"`, non `null`. Se non ci sono messaggi visibili ma restano pagine
 restituire comunque il cursore successivo. Per un blocco `video` usare `url`,
 `episodeId`, `title` e, se c'è, `thumbnailUrl`. Nessuna richiesta preventiva
 per ogni messaggio. Le versioni precedenti mantengono la loro numerazione.
+
+## 18. Novità facoltative di Mangayomi 0.9.98+140 (API 4)
+
+Prima di usare un campo nuovo controllare la presenza di `mangayomi`, il flag
+con `mangayomi.has(nome)` e la build. Le estensioni non devono dedurre da un
+flag l'identità di una sorgente: i casi sotto sono circoscritti alle sorgenti
+indicate e non permettono di chiamare estensioni arbitrarie.
+
+- **`forumPreviews` (SimpCity).** Un blocco `photo` ha `url` della pagina
+  e, se già disponibile, `thumbnailUrl`. Foto vicine restano nella stessa
+  griglia. Se manca una miniatura, `getThumbnail(url)` può restituire l'URL
+  dell'immagine o `null`. Per un video passare a entrambe le schede lo stesso
+  URL di episodio e lo stesso identificativo, senza riciclare la copertina
+  generica come miniatura. L'app riunisce le richieste uguali e ne esegue al
+  massimo due alla volta, con priorità bassa. Gli altri blocchi non cambiano.
+- **`forumFolders` (SimpCity).** Nella scheda Video una riga `kind: "folder"`
+  e nella discussione un blocco `type: "folder"` possono riferirsi alla stessa
+  cartella pubblica di Gofile. Serve l'URL canonico HTTPS della cartella,
+  senza parametri. Solo al tocco viene aperta la corrispondente pagina della
+  sorgente Gofile installata, con la sua sessione. Le cartelle non sono video.
+- **`albumPhotos` (Gofile).** Per un album Bunkr aperto e controllato, privo
+  di video ed episodi, `getDetail` può restituire `kind: "album"`,
+  `videoCount: 0`, `imageCount` e `albumPhotos` (lista di URL HTTPS delle
+  anteprime). L'app visualizza fino a 2.000 anteprime in ordine e le carica
+  scorrendo. Gli URL rimangono in memoria, non tra gli episodi. Non usare una
+  lista parziale per concludere che un album non contenga video.
+
+Il selettore JavaScript `selectFirst` può restituire un oggetto con
+`outerHtml` vuoto quando non c'è corrispondenza. Controllare anche questo caso.
+Per una verifica interattiva lasciare che l'app gestisca l'interazione richiesta
+dal sito. Non ritentare i moduli o forzare altri controlli dall'estensione.

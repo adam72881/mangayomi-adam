@@ -57,7 +57,9 @@ class ErrorState extends StatelessWidget {
     final l10n = context.l10n;
     final tokens = context.shiori;
     final c = tokens.color;
-    final detailText = detail?.trim();
+    final detailText = detail?.trim() == message?.trim()
+        ? null
+        : detail?.trim();
     final circle = tokens.scaled(compact ? 56 : 72);
 
     return Center(

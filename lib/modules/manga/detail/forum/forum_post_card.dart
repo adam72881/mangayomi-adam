@@ -1,4 +1,5 @@
 import 'package:flutter/services.dart';
+import 'package:mangayomi/models/manga.dart';
 import 'package:mangayomi/eval/model/m_bridge.dart';
 import 'package:mangayomi/eval/model/m_forum_post.dart';
 import 'package:mangayomi/modules/manga/detail/forum/forum_post_blocks.dart';
@@ -9,6 +10,7 @@ import 'package:shiori/shiori.dart';
 class ForumPostCard extends StatelessWidget {
   const ForumPostCard({
     super.key,
+    this.manga,
     required this.post,
     required this.translatedText,
     required this.onRetry,
@@ -19,6 +21,7 @@ class ForumPostCard extends StatelessWidget {
     required this.onRestore,
   });
 
+  final Manga? manga;
   final MForumPost post;
   final String? translatedText;
   final VoidCallback onRetry;
@@ -113,6 +116,7 @@ class ForumPostCard extends StatelessWidget {
                   )
                 else
                   ForumPostBlocks(
+                    manga: manga,
                     post: post,
                     translatedText: translatedText,
                     onOpenVideo: onOpenVideo,

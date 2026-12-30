@@ -1,3 +1,7 @@
+import 'dart:async';
+
+import 'package:mangayomi/services/source_login.dart';
+import 'package:mangayomi/utils/chapter_entry.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mangayomi/models/chapter.dart';
 import 'package:mangayomi/models/manga.dart';
@@ -22,11 +26,94 @@ final episodeThumbnailCache = <String, String>{};
 /// Kept for the session so scrolling does not repeat the call.
 final episodeThumbnailMisses = <String>{};
 
+/// Una stessa anteprima può essere visibile sia nella discussione sia nella
+/// scheda Video. La coda ha due posti; prima di partire ricontrolla la vista.
+class EpisodePreviewQueue {
+  final _pending = <String, _PreviewRequest>{};
+  final _waiting = <_PreviewRequest>[];
+  int _active = 0;
+
+  Future<String?> get(
+    String key,
+    bool Function() isCurrent,
+    Future<String?> Function() load,
+  ) {
+    final previous = _pending[key];
+    if (previous != null) {
+      previous.listeners.add(isCurrent);
+      return previous.result.future;
+    }
+    final request = _PreviewRequest(key, load)..listeners.add(isCurrent);
+    _pending[key] = request;
+    _waiting.add(request);
+    _pump();
+    return request.result.future;
+  }
+
+  void _pump() {
+    while (_active < 2 && _waiting.isNotEmpty) {
+      final next = _waiting.removeAt(0);
+      if (!next.listeners.any((active) => active())) {
+        _pending.remove(next.key);
+        next.result.complete(null);
+        continue;
+      }
+      _active++;
+      unawaited(_run(next));
+    }
+  }
+
+  Future<void> _run(_PreviewRequest request) async {
+    try {
+      request.result.complete(await request.load());
+    } catch (_) {
+      // Una miniatura facoltativa non deve interrompere la lettura.
+      request.result.complete(null);
+    } finally {
+      _active--;
+      _pending.remove(request.key);
+      _pump();
+    }
+  }
+}
+
+class _PreviewRequest {
+  _PreviewRequest(this.key, this.load);
+  final String key;
+  final Future<String?> Function() load;
+  final listeners = <bool Function()>[];
+  final result = Completer<String?>();
+}
+
+final _episodePreviews = EpisodePreviewQueue();
+
+String _thumbnailKey(Manga manga, String url) =>
+    '${manga.sourceId ?? manga.source}|${sourceSessionRevision.value}|$url';
+
+void _rememberThumb(String key, String url) {
+  if (url.isEmpty) {
+    if (episodeThumbnailMisses.length >= 256) {
+      episodeThumbnailMisses.remove(episodeThumbnailMisses.first);
+    }
+    episodeThumbnailMisses.add(key);
+    return;
+  }
+  if (episodeThumbnailCache.length >= 256) {
+    episodeThumbnailCache.remove(episodeThumbnailCache.keys.first);
+  }
+  episodeThumbnailCache[key] = url;
+  episodeThumbnailMisses.remove(key);
+}
+
 /// Anime rows keep the thumbnail slot. Other entries show it only when a
 /// thumbnail URL is already known, so manga chapters stay a compact row.
 bool episodeShowsThumbnail(Chapter chapter, Manga manga) {
   if ((chapter.thumbnailUrl ?? '').trim().isNotEmpty) return true;
-  if (episodeThumbnailCache.containsKey(chapter.url ?? '')) return true;
+  if (episodeThumbnailCache.containsKey(
+    _thumbnailKey(manga, chapter.url ?? ''),
+  )) {
+    return true;
+  }
   return manga.itemType == ItemType.anime;
 }
 
@@ -218,7 +305,10 @@ class EpisodeListRow extends ConsumerWidget {
                 color: tokens.color.accentInk,
               ),
             ),
-          if (!isTv && sourceExist && !(manga.isLocalArchive ?? false))
+          if (!isTv &&
+              sourceExist &&
+              isPlayableChapter(chapter) &&
+              !(manga.isLocalArchive ?? false))
             ChapterPageDownload(chapter: chapter),
         ],
       ),
@@ -368,7 +458,10 @@ class EpisodeCoverCard extends ConsumerWidget {
                   ],
                 ),
               ),
-              if (!isTv && sourceExist && !(manga.isLocalArchive ?? false))
+              if (!isTv &&
+                  sourceExist &&
+                  isPlayableChapter(chapter) &&
+                  !(manga.isLocalArchive ?? false))
                 ChapterPageDownload(chapter: chapter),
             ],
           ),
@@ -459,7 +552,10 @@ class EpisodeCoverThumbnail extends ConsumerStatefulWidget {
     super.key,
     required this.chapter,
     required this.manga,
+    this.onOpenPhotoLink,
   });
+
+  final VoidCallback? onOpenPhotoLink;
 
   final Chapter chapter;
   final Manga manga;
@@ -471,24 +567,88 @@ class EpisodeCoverThumbnail extends ConsumerStatefulWidget {
 
 class _EpisodeCoverThumbnailState extends ConsumerState<EpisodeCoverThumbnail> {
   String? _url;
+  bool _ready = false;
+  bool _requested = false;
+  bool _scheduled = false;
+  bool _enabled = false;
+  bool _resolving = false;
+  int _generation = 0;
+  ScrollPosition? _position;
+
+  bool get _forum => widget.manga.sourceId == simpcitySourceId;
+  bool get _photo => widget.onOpenPhotoLink != null;
 
   @override
   void initState() {
     super.initState();
-    final existing = (widget.chapter.thumbnailUrl ?? '').trim();
-    if (existing.isNotEmpty) {
-      _url = existing;
+    _reset();
+  }
+
+  @override
+  void didUpdateWidget(covariant EpisodeCoverThumbnail oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.chapter.url != widget.chapter.url ||
+        oldWidget.chapter.thumbnailUrl != widget.chapter.thumbnailUrl ||
+        oldWidget.manga.sourceId != widget.manga.sourceId ||
+        oldWidget.manga.imageUrl != widget.manga.imageUrl) {
+      _reset();
+      _schedule();
+    }
+  }
+
+  void _reset() {
+    _generation++;
+    _ready = !_forum;
+    _requested = false;
+    _resolving = false;
+    final stored = widget.chapter.thumbnailUrl?.trim() ?? '';
+    // Le vecchie righe possono avere la stessa copertina per tutti i video.
+    final generic =
+        _forum &&
+        (stored == widget.manga.imageUrl || isFolderChapter(widget.chapter));
+    final key = _thumbnailKey(widget.manga, widget.chapter.url ?? '');
+    _url = stored.isNotEmpty && !generic ? stored : episodeThumbnailCache[key];
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _enabled = TickerMode.valuesOf(context).enabled;
+    final position = _forum ? Scrollable.maybeOf(context)?.position : null;
+    if (_position != position) {
+      _position?.isScrollingNotifier.removeListener(_schedule);
+      _position = position;
+      _position?.isScrollingNotifier.addListener(_schedule);
+    }
+    _schedule();
+  }
+
+  bool _visible() {
+    if (!mounted || !_enabled) return false;
+    if (!_forum) return true;
+    final box = context.findRenderObject();
+    if (box is! RenderBox || !box.attached || !box.hasSize) return false;
+    final view = View.of(context);
+    final screen = Offset.zero & (view.physicalSize / view.devicePixelRatio);
+    return screen.overlaps(box.localToGlobal(Offset.zero) & box.size);
+  }
+
+  void _schedule() {
+    if (_scheduled ||
+        !_enabled ||
+        isFolderChapter(widget.chapter) ||
+        (_ready && (_url != null || _requested)) ||
+        (_position?.isScrollingNotifier.value ?? false)) {
       return;
     }
-    final episodeUrl = widget.chapter.url ?? '';
-    final cached = episodeThumbnailCache[episodeUrl];
-    if (cached != null) {
-      _url = cached;
-      return;
-    }
-    if (episodeThumbnailMisses.contains(episodeUrl)) return;
-    // Let the row paint first. The lookup runs after this frame.
-    WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+    _scheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _scheduled = false;
+      if (!_visible()) return;
+      if (!_ready) setState(() => _ready = true);
+      if (_url == null && !_requested) unawaited(_load());
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   Future<void> _load() async {
@@ -497,45 +657,94 @@ class _EpisodeCoverThumbnailState extends ConsumerState<EpisodeCoverThumbnail> {
     if (episodeUrl.isEmpty || manga.lang == null || manga.source == null) {
       return;
     }
-    if (episodeThumbnailMisses.contains(episodeUrl)) return;
+    final key = _thumbnailKey(manga, episodeUrl);
+    _requested = true;
+    final cached = episodeThumbnailCache[key];
+    if (cached != null) {
+      setState(() => _url = cached);
+      return;
+    }
+    if (episodeThumbnailMisses.contains(key)) {
+      if (_photo) setState(() {});
+      return;
+    }
     final source = getSource(
       manga.lang!,
       manga.source!,
       manga.sourceId,
       installedOnly: true,
     );
-    if (source == null) return;
-    try {
+    if (source == null) {
+      if (_photo) setState(() {});
+      return;
+    }
+    final generation = _generation;
+    bool current() => mounted && generation == _generation && _visible();
+    final result = await _episodePreviews.get(key, current, () async {
       final url = await getIsolateService.get<String?>(
         source: source,
         serviceType: 'getThumbnail',
         url: episodeUrl,
+        priority: IsolateCallPriority.background,
       );
       final trimmed = url?.trim() ?? '';
-      if (trimmed.isEmpty) {
-        episodeThumbnailMisses.add(episodeUrl);
-        return;
-      }
-      episodeThumbnailCache[episodeUrl] = trimmed;
-      if (!mounted) return;
-      setState(() => _url = trimmed);
-    } catch (_) {
-      episodeThumbnailMisses.add(episodeUrl);
+      _rememberThumb(key, trimmed);
+      return trimmed.isEmpty ? null : trimmed;
+    });
+    if (!mounted || _generation != generation) return;
+    if (result != null && result.isNotEmpty) {
+      setState(() => _url = result);
+    } else if (!episodeThumbnailMisses.contains(key) && !_visible()) {
+      _requested = false;
+    } else if (_photo) {
+      setState(() {});
     }
+  }
+
+  void _failed(String url) {
+    if (!_forum || _resolving) return;
+    _resolving = true;
+    final generation = _generation;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || generation != _generation || _url != url) return;
+      final key = _thumbnailKey(widget.manga, widget.chapter.url ?? '');
+      episodeThumbnailCache.remove(key);
+      setState(() => _url = null);
+      if (!_requested) _schedule();
+    });
+  }
+
+  @override
+  void dispose() {
+    _position?.isScrollingNotifier.removeListener(_schedule);
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    final folder = isFolderChapter(widget.chapter);
     final url = _url;
     final placeholder = ColoredBox(
       color: context.shiori.color.ink2,
       child: Center(
-        child: Icon(Symbols.image_rounded, color: context.shiori.color.fgMuted),
+        child: Icon(
+          folder ? Symbols.folder_rounded : Symbols.image_rounded,
+          color: context.shiori.color.fgMuted,
+        ),
       ),
     );
-    if (url == null || url.isEmpty) return placeholder;
+    if (folder || !_ready || url == null || url.isEmpty) {
+      if (_photo && _ready && _requested && url == null) {
+        return TextButton.icon(
+          onPressed: widget.onOpenPhotoLink,
+          icon: const Icon(Symbols.image_rounded),
+          label: const Text('Apri foto'),
+        );
+      }
+      return placeholder;
+    }
     final manga = widget.manga;
-    final headers = manga.source != null && manga.lang != null
+    final headers = !_photo && manga.source != null && manga.lang != null
         ? ref.watch(
             headersProvider(
               source: manga.source!,
@@ -544,16 +753,50 @@ class _EpisodeCoverThumbnailState extends ConsumerState<EpisodeCoverThumbnail> {
             ),
           )
         : null;
-    return Image(
-      image: coverProvider(
-        url,
-        headers: headers,
-        sourceId: manga.sourceId,
-        sourceName: manga.source,
-        sourceLang: manga.lang,
-      ),
+    final provider = coverProvider(
+      url,
+      headers: headers,
+      sourceId: _photo ? null : manga.sourceId,
+      sourceName: manga.source,
+      sourceLang: manga.lang,
+      maxBytes: _photo ? 768 * 1024 : 200 * 1024,
+    );
+    final image = Image(
+      image: provider,
       fit: BoxFit.cover,
-      errorBuilder: (_, _, _) => placeholder,
+      errorBuilder: (_, _, _) {
+        _failed(url);
+        if (_photo) {
+          return TextButton(
+            onPressed: widget.onOpenPhotoLink,
+            child: const Text('Apri foto'),
+          );
+        }
+        return placeholder;
+      },
+    );
+    if (!_photo) return image;
+    return InkWell(
+      onTap: () => showDialog<void>(
+        context: context,
+        builder: (context) => Dialog(
+          clipBehavior: Clip.antiAlias,
+          child: Stack(
+            alignment: Alignment.topRight,
+            children: [
+              InteractiveViewer(
+                child: Image(image: provider, fit: BoxFit.contain),
+              ),
+              IconButton.filledTonal(
+                tooltip: 'Chiudi',
+                onPressed: () => Navigator.pop(context),
+                icon: const Icon(Symbols.close_rounded),
+              ),
+            ],
+          ),
+        ),
+      ),
+      child: image,
     );
   }
 }
@@ -658,7 +901,10 @@ class CompactChapterRow extends ConsumerWidget {
               size: tokens.scaled(16),
               color: tokens.color.accentInk,
             ),
-          if (!isTv && sourceExist && !(manga.isLocalArchive ?? false))
+          if (!isTv &&
+              sourceExist &&
+              isPlayableChapter(chapter) &&
+              !(manga.isLocalArchive ?? false))
             ChapterPageDownload(chapter: chapter),
         ],
       ),

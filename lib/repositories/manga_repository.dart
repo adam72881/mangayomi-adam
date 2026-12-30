@@ -92,6 +92,16 @@ class MangaRepository {
           .findFirstSync() !=
       null;
 
+  Manga? findInSource(int sourceId, String link, ItemType itemType) => isar
+      .mangas
+      .filter()
+      .sourceIdEqualTo(sourceId)
+      .and()
+      .linkEqualTo(link)
+      .and()
+      .itemTypeEqualTo(itemType)
+      .findFirstSync();
+
   Manga? findByLinkAndItemType(String link, ItemType itemType) => isar.mangas
       .filter()
       .linkEqualTo(link)

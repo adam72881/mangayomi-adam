@@ -1,26 +1,92 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
+import 'package:mangayomi/eval/model/m_bridge.dart';
+import 'package:mangayomi/services/photo_filter.dart';
+import 'package:mangayomi/utils/chapter_entry.dart';
+import 'package:mangayomi/utils/utils.dart';
 import 'package:mangayomi/models/chapter.dart';
 import 'package:mangayomi/models/manga.dart';
 import 'package:mangayomi/repositories/manga_repository.dart';
 
-/// Opens a folder, album, category, or profile row on its own detail page.
-Future<void> openFolderChapter(BuildContext context, Chapter chapter) async {
+// Solo un tocco esplicito carica la cartella. L'account del forum, le sue
+// intestazioni e il percorso del messaggio non passano a Gofile.
+Future<bool> openForumFolder(
+  BuildContext context,
+  Manga parent,
+  String url,
+) async {
+  final path = gofileForumPath(parent.sourceId, url);
+  if (path == null) return false;
+  final target = getSource('it', 'Gofile', gofileSourceId, installedOnly: true);
+  if (target == null ||
+      target.id != gofileSourceId ||
+      target.itemType != ItemType.anime ||
+      target.baseUrl != 'https://gofile.io') {
+    botToast('Installa l’estensione Gofile per aprire questa cartella.');
+    return true;
+  }
+  await _showFolder(
+    context,
+    link: path,
+    name: 'Cartella Gofile',
+    source: target.name,
+    lang: target.lang,
+    sourceId: target.id,
+    itemType: target.itemType,
+  );
+  return true;
+}
+
+Future<void> openFolderChapter(
+  BuildContext context,
+  Chapter chapter, {
+  Manga? parent,
+}) async {
   final link = chapter.url?.trim() ?? '';
   if (link.isEmpty) return;
-  final manga = chapter.manga.value;
+  final manga = parent ?? chapter.manga.value;
   if (manga == null) return;
-  final existing = mangaRepository.findByLinkAndItemType(link, manga.itemType);
+  if (manga.sourceId == simpcitySourceId) {
+    if (!await openForumFolder(context, manga, link) && context.mounted) {
+      botToast('Collegamento alla cartella non valido.');
+    }
+    return;
+  }
+  await _showFolder(
+    context,
+    link: link,
+    name: chapter.name,
+    imageUrl: chapter.thumbnailUrl,
+    source: manga.source,
+    lang: manga.lang,
+    sourceId: manga.sourceId,
+    itemType: manga.itemType,
+  );
+}
+
+Future<void> _showFolder(
+  BuildContext context, {
+  required String link,
+  String? name,
+  String? imageUrl,
+  String? source,
+  String? lang,
+  int? sourceId,
+  required ItemType itemType,
+}) async {
+  final existing = sourceId == null
+      ? mangaRepository.findByLinkAndItemType(link, itemType)
+      : mangaRepository.findInSource(sourceId, link, itemType);
   final folder =
       existing ??
       Manga(
-        name: chapter.name,
+        name: name,
         link: link,
-        imageUrl: chapter.thumbnailUrl,
-        source: manga.source,
-        lang: manga.lang,
-        sourceId: manga.sourceId,
-        itemType: manga.itemType,
+        imageUrl: imageUrl,
+        source: source,
+        lang: lang,
+        sourceId: sourceId,
+        itemType: itemType,
         author: '',
         artist: '',
         genre: const [],

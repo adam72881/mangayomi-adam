@@ -3,7 +3,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
-import 'dart:ui' as ui show Codec, ImmutableBuffer;
+import 'dart:ui' as ui show Codec, ImmutableBuffer, instantiateImageCodec;
 
 import 'package:extended_image_library/src/extended_image_provider.dart';
 import 'package:extended_image_library/src/platform.dart';
@@ -209,6 +209,7 @@ class CustomExtendedNetworkImageProvider
     this.imageCacheName,
     this.imageCacheFolderName,
     this.cacheMaxAge = const Duration(days: 30),
+    this.refreshCover = false,
     this.showCloudFlareError = false,
     this.sourceId,
     this.sourceName,
@@ -271,6 +272,9 @@ class CustomExtendedNetworkImageProvider
   /// After this time the cache is expired and the image is reloaded.
   @override
   final Duration? cacheMaxAge;
+
+  // Solo per le copertine: nei lettori le regole di scadenza non cambiano.
+  final bool refreshCover;
 
   final bool showCloudFlareError;
 
@@ -434,8 +438,11 @@ class CustomExtendedNetworkImageProvider
       //result = await ui.instantiateImageCodec(kTransparentImage);
       recordDiagnosis(
         kind: 'image',
+        sourceName: sourceName,
         message:
-            'Failed to load $url.${lastError != null ? ' Cause: $lastError' : ''}',
+            'Immagine non caricata: ${Uri.tryParse(url)?.host ?? ''}'
+            '${lastImageStatus[url] == null ? '' : ' · HTTP ${lastImageStatus[url]}'}'
+            '${lastError == null ? '' : ' · ${lastError.runtimeType}'}',
       );
       return Future<ui.Codec>.error(
         StateError(
@@ -467,6 +474,95 @@ class CustomExtendedNetworkImageProvider
     }
   }
 
+  static final _lastRefresh = <String, DateTime>{};
+  static final _waitingCovers = <Future<void> Function()>[];
+  static int _activeRefreshes = 0;
+  static final _samples = <String, DateTime>{};
+
+  void _coverTiming(String origin, Duration elapsed, int size, [int? status]) {
+    if (!refreshCover) return;
+    final host = Uri.tryParse(url)?.host ?? '';
+    final key = '$sourceId|$host|$origin|$status';
+    final now = DateTime.now();
+    final previous = _samples[key];
+    if (previous != null && now.difference(previous).inSeconds < 30) return;
+    if (_samples.length >= 128) _samples.remove(_samples.keys.first);
+    _samples[key] = now;
+    recordDiagnosis(
+      kind: 'image',
+      sourceName: sourceName,
+      message:
+          'Copertina · $origin · $host · ${elapsed.inMilliseconds} ms · $size byte'
+          '${status == null ? '' : ' · HTTP $status'}',
+    );
+  }
+
+  static void _startRefreshes() {
+    while (_activeRefreshes < 2 && _waitingCovers.isNotEmpty) {
+      final next = _waitingCovers.removeAt(0);
+      _activeRefreshes++;
+      unawaited(
+        next().whenComplete(() {
+          _activeRefreshes--;
+          _startRefreshes();
+        }),
+      );
+    }
+  }
+
+  // Non occupare la rete prima delle copertine prive di una copia. Una sola
+  // rilettura per file, anche se è visibile in più punti della libreria.
+  void _updateOldCover(File file, DateTime modified, String key) {
+    final now = DateTime.now();
+    final previous = _lastRefresh[file.path];
+    if (_waitingCovers.length >= 24 ||
+        (previous != null && now.difference(previous) < _failureMemo)) {
+      return;
+    }
+    if (_lastRefresh.length >= 256) {
+      _lastRefresh.remove(_lastRefresh.keys.first);
+    }
+    _lastRefresh[file.path] = now;
+    _waitingCovers.add(() async {
+      final replacement = File('${file.path}.nuova');
+      try {
+        await Future<void>.delayed(const Duration(milliseconds: 250));
+        if (!await file.exists() || await file.lastModified() != modified) {
+          return;
+        }
+        final fresh = await _loadNetworkWithDeduplication(this, null, key);
+        if (fresh == null || fresh.isEmpty) return;
+        // Non sostituire una copia valida con un errore HTML o un'immagine troncata.
+        final codec = await ui.instantiateImageCodec(
+          fresh,
+          targetWidth: 8,
+          targetHeight: 8,
+          allowUpscaling: false,
+        );
+        try {
+          (await codec.getNextFrame()).image.dispose();
+        } finally {
+          codec.dispose();
+        }
+        await replacement.writeAsBytes(fresh, flush: true);
+        if (await file.exists() && await file.lastModified() == modified) {
+          await replacement.rename(file.path);
+        }
+      } catch (_) {
+        recordDiagnosis(
+          kind: 'image',
+          sourceName: sourceName,
+          message: 'Copertina non aggiornata: conservata la copia locale.',
+        );
+      } finally {
+        try {
+          if (await replacement.exists()) await replacement.delete();
+        } catch (_) {}
+      }
+    });
+    _startRefreshes();
+  }
+
   /// Get the image from cache folder with in-flight deduplication.
   Future<Uint8List?> _loadCache(
     CustomExtendedNetworkImageProvider key,
@@ -478,19 +574,30 @@ class CustomExtendedNetworkImageProvider
     Uint8List? data;
     final File cacheFile = File(join(cacheImagesDirectory.path, md5Key));
 
-    // exist, try to find cache image file
+    final watch = Stopwatch()..start();
     if (await cacheFile.exists()) {
       if (key.cacheMaxAge != null) {
         final DateTime now = DateTime.now();
         final DateTime lastModified = await cacheFile.lastModified();
-        if (now.difference(lastModified) > key.cacheMaxAge!) {
+        final stale = now.difference(lastModified) > key.cacheMaxAge!;
+        if (stale && !key.refreshCover) {
           try {
             await cacheFile.delete();
           } catch (_) {}
         } else {
           data = await cacheFile.readAsBytes();
-          // Update last modified timestamp asynchronously for LRU tracking
-          unawaited(cacheFile.setLastModified(now).catchError((_) {}));
+          if (key.refreshCover) {
+            _coverTiming(
+              stale ? 'cache da aggiornare' : 'cache',
+              watch.elapsed,
+              data.length,
+            );
+            if (stale && data.isNotEmpty) {
+              _updateOldCover(cacheFile, lastModified, md5Key);
+            }
+          } else {
+            unawaited(cacheFile.setLastModified(now).catchError((_) {}));
+          }
         }
       } else {
         data = await cacheFile.readAsBytes();
@@ -541,22 +648,39 @@ class CustomExtendedNetworkImageProvider
     if (key.url.startsWith('data:')) {
       return tryDecodeDataUri(key.url);
     }
+    final watch = Stopwatch()..start();
     try {
       final Uri resolved = Uri.base.resolve(key.url);
       final StreamedResponse? response = await _tryGetResponse(resolved);
 
-      if (response == null || response.statusCode != HttpStatus.ok) {
+      if (response == null ||
+          response.statusCode != HttpStatus.ok ||
+          (refreshCover &&
+              (response.headers['content-type'] ?? '').toLowerCase().contains(
+                'text/html',
+              ))) {
         if (response != null) {
           lastImageStatus[key.url] = response.statusCode;
+          await response.stream.listen(null).cancel();
         }
+        _coverTiming(
+          'risposta non valida',
+          watch.elapsed,
+          0,
+          response?.statusCode,
+        );
         return null;
       }
+      lastImageStatus.remove(key.url);
 
       final int total = response.contentLength ?? 0;
       final BytesBuilder bytesBuilder = BytesBuilder(copy: false);
       int received = 0;
 
-      await for (final chunk in response.stream) {
+      final stream = timeLimit == null
+          ? response.stream
+          : response.stream.timeout(timeLimit!);
+      await for (final chunk in stream) {
         bytesBuilder.add(chunk);
         received += chunk.length;
         chunkEvents?.add(
@@ -574,6 +698,7 @@ class CustomExtendedNetworkImageProvider
         );
       }
 
+      _coverTiming('rete', watch.elapsed, bytes.length, response.statusCode);
       return bytes;
     } on OperationCanceledError catch (_) {
       if (kDebugMode) {
@@ -617,7 +742,12 @@ class CustomExtendedNetworkImageProvider
       showCloudFlareError: showCloudFlareError,
     ).send(request);
 
-    if (response.statusCode != HttpStatus.ok) {
+    // Cambiare client non corregge un URL rimosso, un accesso negato o un limite.
+    if (response.statusCode >= 400 && response.statusCode < 500) {
+      return response;
+    }
+    if (response.statusCode != HttpStatus.ok && !refreshCover) {
+      await response.stream.listen(null).cancel();
       final retryRequest = Request('GET', resolved);
       retryRequest.headers.addAll(optimizedHeaders);
       final res = await MClient.init(
@@ -647,7 +777,9 @@ class CustomExtendedNetworkImageProvider
         );
       } catch (e) {
         attempt++;
-        if (attempt >= retries) {
+        if (attempt >= retries ||
+            e is OperationCanceledError ||
+            (timeLimit != null && e is TimeoutException)) {
           rethrow;
         }
 
@@ -687,6 +819,7 @@ class CustomExtendedNetworkImageProvider
         //headers == other.headers &&
         retries == other.retries &&
         imageCacheName == other.imageCacheName &&
+        refreshCover == other.refreshCover &&
         cacheMaxAge == other.cacheMaxAge;
   }
 
@@ -704,6 +837,7 @@ class CustomExtendedNetworkImageProvider
     retries,
     imageCacheName,
     cacheMaxAge,
+    refreshCover,
   );
 
   @override

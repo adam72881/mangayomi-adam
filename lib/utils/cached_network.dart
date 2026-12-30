@@ -45,6 +45,8 @@ ImageProvider coverProvider(
       headers: headers,
       cache: cache,
       cacheMaxAge: cacheMaxAge,
+      refreshCover: cacheMaxAge != null,
+      retries: 2,
       sourceId: sourceId,
       sourceName: sourceName,
       sourceLang: sourceLang,

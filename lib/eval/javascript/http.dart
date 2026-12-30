@@ -129,6 +129,8 @@ class JsHttpClient {
             useDefaultUserAgent: true,
             // A cancelled call closes its own client. The shared pool must
             // stay open for the next source call.
+            // La verifica avviene una volta, dopo la lettura del corpo.
+            showCloudFlareError: false,
             dedicated: true,
           );
           registerExtensionHttpClient(created.close);
@@ -552,6 +554,13 @@ Future<http.Response> _sendCancellable({
       timeout: timeout,
       followRedirects: reqcopyWith?['followRedirects'] != false,
       maxRedirects: (reqcopyWith?['maxRedirects'] as num?)?.toInt() ?? 5,
+      apiUrl: source?.apiUrl,
+      baseUrl: source?.baseUrl,
+      browserReview: ResolveCloudFlareChallenge(
+        true,
+        sourceBaseUrl: source?.baseUrl,
+        sourceApiUrl: source?.apiUrl,
+      ).shouldAttemptRetryOnResponse,
     );
   }
 
@@ -568,6 +577,7 @@ Future<http.Response> _sendCancellable({
     source: source,
     reqcopyWith: reqcopyWith,
     useDefaultUserAgent: true,
+    showCloudFlareError: false,
     dedicated: true,
   );
   registerExtensionHttpClient(client.close);
@@ -677,7 +687,11 @@ Future<http.Response> followRedirectsCapturingCookies({
   required Duration timeout,
   required bool followRedirects,
   required int maxRedirects,
+  String? apiUrl,
+  String? baseUrl,
+  Future<bool> Function(http.Response)? browserReview,
 }) async {
+  var reviewed = false;
   var currentMethod = method;
   var currentUrl = url;
   var currentBody = body;
@@ -685,33 +699,62 @@ Future<http.Response> followRedirectsCapturingCookies({
   for (var hop = 0; hop <= maxRedirects; hop++) {
     ExtensionHttpLifetime.current?.check();
     final uri = Uri.parse(currentUrl);
-    final request = http.Request(currentMethod, uri)
-      ..followRedirects = false
-      ..headers.addAll(headers ?? const {});
-    if (currentBody != null &&
-        currentMethod != 'GET' &&
-        currentMethod != 'HEAD') {
-      if (currentBody is String) {
-        request.body = currentBody;
-      } else if (currentBody is List<int>) {
-        request.bodyBytes = currentBody;
-      } else {
-        request.body = currentBody.toString();
+    // http_interceptor 2.0 ripete send() come richiesta non in streaming:
+    // prova poi a convertire Response in StreamedResponse. Per il bridge JS
+    // leggiamo ogni risposta una volta, anche per i controlli HTML con 200.
+    Future<http.Response> readOnce() async {
+      ExtensionHttpLifetime.current?.check();
+      final request = http.Request(currentMethod, uri)
+        ..followRedirects = false
+        ..headers.addAll(headers ?? const {});
+      final payload = currentBody;
+      if (payload != null &&
+          currentMethod != 'GET' &&
+          currentMethod != 'HEAD') {
+        if (payload is String) {
+          request.body = payload;
+        } else if (payload is List<int>) {
+          request.bodyBytes = payload;
+        } else {
+          request.body = payload.toString();
+        }
       }
+      final streamed = await sendAllowingCloudflareSolve(
+        client.send(request),
+        timeout,
+      );
+      return http.Response.fromStream(streamed).timeout(timeout);
     }
-    final streamed = await sendAllowingCloudflareSolve(
-      client.send(request),
-      timeout,
-    );
-    response = await http.Response.fromStream(streamed).timeout(timeout);
-    if (isCloudflare(response)) {
-      final check = SourceBrowserCheck.current;
+
+    response = await readOnce();
+    final check = SourceBrowserCheck.current;
+    var challenged = isCloudflare(response);
+    if (challenged &&
+        !reviewed &&
+        check?.manualRetry != true &&
+        (method == 'GET' || method == 'HEAD') &&
+        browserReview != null) {
+      reviewed = true;
+      if (await browserReview(response)) {
+        response = await readOnce();
+        challenged = isCloudflare(response);
+        check?.note(
+          'Controllo su ${uri.host}: risposta HTTP ${response.statusCode}.',
+        );
+      }
+    } else if (check?.manualRetry == true) {
+      check?.note(
+        'Dopo la verifica su ${uri.host}: HTTP ${response.statusCode}.',
+      );
+    }
+    if (challenged) {
       if (check != null) {
         check.begin();
         check.blocked = true;
         check.blockedHost = uri.host;
+        check.blockedPage = declaredApiPage(uri, apiUrl, baseUrl);
         check.note(
-          'Cloudflare: ricevuta una pagina di controllo invece dei dati.',
+          'Cloudflare: ${uri.host} richiede un controllo (HTTP ${response.statusCode}).',
         );
       }
       throw CloudflareChallengeException(
