@@ -36,16 +36,20 @@ Future<MPages?> search(
   }
   bypassListingCache = false;
   final cancelToken = IsolateCancelToken();
-  ref.onDispose(cancelToken.cancel);
-  final pages = await getIsolateService.get<MPages?>(
-    query: query,
-    filterList: filterList,
-    source: source,
-    page: page,
-    serviceType: 'search',
-    proxyServer: ref.read(androidProxyServerStateProvider),
-    cancelToken: cancelToken,
-  );
-  if (pages != null) listingPageCache.set(cacheKey, pages);
-  return pages;
+  final releaseKeepAlive = keepSourceCallAlive(ref, cancelToken);
+  try {
+    final pages = await getIsolateService.get<MPages?>(
+      query: query,
+      filterList: filterList,
+      source: source,
+      page: page,
+      serviceType: 'search',
+      proxyServer: ref.read(androidProxyServerStateProvider),
+      cancelToken: cancelToken,
+    );
+    if (pages != null) listingPageCache.set(cacheKey, pages);
+    return pages;
+  } finally {
+    releaseKeepAlive();
+  }
 }

@@ -36,15 +36,19 @@ Future<MPages?> getPopular(
   }
   bypassListingCache = false;
   final cancelToken = IsolateCancelToken();
-  ref.onDispose(cancelToken.cancel);
-  final pages = await getIsolateService.get<MPages?>(
-    page: page,
-    source: source,
-    filterList: filters,
-    serviceType: 'getPopular',
-    proxyServer: ref.read(androidProxyServerStateProvider),
-    cancelToken: cancelToken,
-  );
-  if (pages != null) listingPageCache.set(cacheKey, pages);
-  return pages;
+  final releaseKeepAlive = keepSourceCallAlive(ref, cancelToken);
+  try {
+    final pages = await getIsolateService.get<MPages?>(
+      page: page,
+      source: source,
+      filterList: filters,
+      serviceType: 'getPopular',
+      proxyServer: ref.read(androidProxyServerStateProvider),
+      cancelToken: cancelToken,
+    );
+    if (pages != null) listingPageCache.set(cacheKey, pages);
+    return pages;
+  } finally {
+    releaseKeepAlive();
+  }
 }

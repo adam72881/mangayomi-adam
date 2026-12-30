@@ -33,6 +33,8 @@ Future<dynamic> updateMangaDetail(
   required bool isInit,
   bool showToast = true,
 }) async {
+  final cancelToken = IsolateCancelToken();
+  final releaseKeepAlive = keepSourceCallAlive(ref, cancelToken);
   try {
     final initialManga = mangaRepository.findById(mangaId!);
     if (initialManga == null) return;
@@ -57,8 +59,6 @@ Future<dynamic> updateMangaDetail(
     final requestedLang = manga.lang;
     final requestedItemType = manga.itemType;
 
-    final cancelToken = IsolateCancelToken();
-    ref.onDispose(cancelToken.cancel);
     final getManga = await ref.read(
       getDetailProvider(url: manga.link!, source: source).future,
     );
@@ -454,5 +454,7 @@ Future<dynamic> updateMangaDetail(
     } else {
       rethrow;
     }
+  } finally {
+    releaseKeepAlive();
   }
 }
