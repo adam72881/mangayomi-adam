@@ -12,6 +12,7 @@ import 'package:mangayomi/modules/main_view/widgets/mode_bars.dart';
 import 'package:mangayomi/modules/main_view/widgets/nav_destination_builders.dart';
 import 'package:mangayomi/modules/main_view/widgets/tablet_layout.dart';
 import 'package:mangayomi/modules/manga/detail/providers/state_providers.dart';
+import 'package:mangayomi/modules/more/data_and_storage/providers/auto_backup.dart';
 import 'package:mangayomi/modules/more/providers/downloaded_only_state_provider.dart';
 import 'package:mangayomi/modules/more/providers/incognito_mode_state_provider.dart';
 import 'package:mangayomi/modules/more/settings/appearance/providers/floating_navigation_bar_state_provider.dart';
@@ -252,6 +253,20 @@ class _MainScreenState extends ConsumerState<MainScreen>
                       IncognitoModeBar(
                         incognitoMode: incognitoMode,
                         l10n: l10n,
+                      ),
+                    if (!isReadingScreen)
+                      ValueListenableBuilder<String?>(
+                        valueListenable: autoBackupFailure,
+                        builder: (context, reason, _) {
+                          if (reason == null) return const SizedBox.shrink();
+                          return Material(
+                            color: Theme.of(context).colorScheme.errorContainer,
+                            child: Padding(
+                              padding: const EdgeInsets.all(12),
+                              child: Text(reason),
+                            ),
+                          );
+                        },
                       ),
                     Flexible(
                       child: Scaffold(

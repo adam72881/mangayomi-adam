@@ -81,6 +81,31 @@ class ClientSettings {
           : dnsSettings,
     );
   }
+
+  @override
+  bool operator ==(Object other) {
+    return other is ClientSettings &&
+        other.baseUrl == baseUrl &&
+        other.timeout == timeout &&
+        other.throwOnStatusCode == throwOnStatusCode &&
+        other.proxySettings == proxySettings &&
+        other.redirectSettings == redirectSettings &&
+        other.tlsSettings == tlsSettings &&
+        other.timeoutSettings == timeoutSettings &&
+        identical(other.dnsSettings, dnsSettings);
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    baseUrl,
+    timeout,
+    throwOnStatusCode,
+    proxySettings,
+    redirectSettings,
+    tlsSettings,
+    timeoutSettings,
+    dnsSettings,
+  );
 }
 
 sealed class ProxySettings {
@@ -100,6 +125,10 @@ sealed class RedirectSettings {
   /// Disables any redirects and exceptions related to redirects.
   const factory RedirectSettings.none() = NoRedirectSetting._;
 
+  /// Same policy as [RedirectSettings.none]. Used when a caller sets
+  /// `followRedirects: false`.
+  const factory RedirectSettings.noRedirects() = NoRedirectSetting._;
+
   /// Limits the number of redirects.
   const factory RedirectSettings.limited(int maxRedirects) = LimitedRedirects._;
 }
@@ -107,6 +136,12 @@ sealed class RedirectSettings {
 /// Disables any redirects.
 class NoRedirectSetting extends RedirectSettings {
   const NoRedirectSetting._();
+
+  @override
+  bool operator ==(Object other) => other is NoRedirectSetting;
+
+  @override
+  int get hashCode => 0;
 }
 
 /// Limits the number of redirects.
@@ -114,6 +149,13 @@ class LimitedRedirects extends RedirectSettings {
   final int maxRedirects;
 
   const LimitedRedirects._(this.maxRedirects);
+
+  @override
+  bool operator ==(Object other) =>
+      other is LimitedRedirects && other.maxRedirects == maxRedirects;
+
+  @override
+  int get hashCode => maxRedirects.hashCode;
 }
 
 /// TLS settings for the client.

@@ -42,10 +42,14 @@ class SourceLoginStore {
   }
 
   Future<SourceLoginSession?> readSession(int sourceId) async {
-    final cached = _sessions[sourceId];
-    if (cached != null) return cached;
+    // Storage is the source of truth. Each isolate worker has its own memory
+    // cache, so a login on one worker must be visible to the others on the
+    // next request, including a worker that was restarted.
     final raw = await _read(sessionKey(sourceId));
-    if (raw == null || raw.isEmpty) return null;
+    if (raw == null || raw.isEmpty) {
+      _sessions.remove(sourceId);
+      return null;
+    }
     final session = SourceLoginSession.fromJson(
       jsonDecode(raw) as Map<String, dynamic>,
     );

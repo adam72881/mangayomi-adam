@@ -634,10 +634,14 @@ When it runs:
   email keyboard. Any other type is a normal text field.
 - A required field left empty blocks the dialog. An optional empty field is
   omitted from the map passed to `login`.
+- A `password` field is passed through unchanged, including leading or
+  trailing spaces. Other fields are trimmed.
 - On success, the app stores the field map and the returned session in
   platform secure storage. They are not written to settings or logs.
+  Listing, detail, and extension caches for that source are dropped, and
+  an open browse or detail page reloads with the new session.
 - **Logout** calls `logout()`, then deletes the stored fields and session,
-  even if `logout()` throws.
+  even if `logout()` throws. The same caches are dropped.
 
 How the session is reused:
 
@@ -645,6 +649,9 @@ How the session is reused:
   request host is the source host, a subdomain of it, or a host listed in
   `allowedLoginDomains` on the `login` result. CDN, image, and translation
   hosts do not receive the session unless the extension declares them.
+  Each request reads the saved session from storage, so every isolate
+  worker, including a worker that was restarted, uses the session from the
+  latest login or logout.
 - `getHeaders` is still called for source headers. Each image request calls
   `getImageHeaders(url)` with the real image URL.
 - A login field with `type: "otp"` is never stored. Automatic re-login does
@@ -761,11 +768,12 @@ The app maps the message text, case-insensitively:
 
 | Text in the error | What the reader is told |
 | --- | --- |
+| `LOGIN_FAILED` | Nome utente o password errati. |
 | `not_logged_in`, `not logged in`, `login expired` | The source needs a new login. `NOT_LOGGED_IN` also triggers one automatic re-login. |
 | `cloudflare` | The source is blocked by a Cloudflare browser check. |
 | `timeout`, `timed out`, `isolate response timeout` | The source took too long. |
 | `socketexception`, `failed host lookup`, `connection refused`, `network is unreachable`, `connection reset` | The source could not be reached. |
-| anything else | The source failed. The original text stays available to copy. |
+| anything else | The text the extension threw. The original text stays available to copy. |
 
 `RATE_LIMITED` is not a special reader message. The HTTP client already
 retries status 429. If the extension still cannot continue, throw an error

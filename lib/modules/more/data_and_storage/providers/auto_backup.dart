@@ -1,11 +1,26 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
+import 'package:mangayomi/eval/model/m_bridge.dart';
 import 'package:mangayomi/modules/more/data_and_storage/providers/backup.dart';
 import 'package:mangayomi/providers/storage_provider.dart';
 import 'package:mangayomi/repositories/settings_repository.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:path/path.dart' as p;
 part 'auto_backup.g.dart';
+
+/// Visible reason the last automatic backup failed. Null when the last
+/// attempt succeeded or none has run.
+final autoBackupFailure = ValueNotifier<String?>(null);
+
+int _autoBackupFailures = 0;
+
+/// Next automatic attempt after [failures] consecutive failures.
+/// 1, 2, 4, 8, then 16 minutes. A success goes back to the normal interval.
+Duration autoBackupRetryDelay(int failures) {
+  final shift = (failures - 1).clamp(0, 4);
+  return Duration(minutes: 1 << shift);
+}
 
 @riverpod
 class BackupFrequencyState extends _$BackupFrequencyState {
@@ -74,7 +89,6 @@ Future<void> checkAndBackup(Ref ref) async {
     settings.startDatebackup!,
   );
   if (!DateTime.now().isAfter(startDatebackup)) return;
-  _setBackupFrequency(settings.backupFrequency!);
   final storageProvider = StorageProvider();
   final backupLocation = ref.read(autoBackupLocationStateProvider).$2;
   Directory? backupDirectory;
@@ -89,13 +103,29 @@ Future<void> checkAndBackup(Ref ref) async {
     );
   }
   await storageProvider.createDirectorySafely(backupDirectory!.path);
-  ref.read(
-    doBackUpProvider(
-      list: ref.read(backupFrequencyOptionsStateProvider),
-      path: backupDirectory.path,
-      context: null,
-    ),
-  );
+  try {
+    await ref.read(
+      doBackUpProvider(
+        list: ref.read(backupFrequencyOptionsStateProvider),
+        path: backupDirectory.path,
+        context: null,
+      ).future,
+    );
+    _autoBackupFailures = 0;
+    autoBackupFailure.value = null;
+    _setBackupFrequency(settings.backupFrequency!);
+  } catch (error) {
+    _autoBackupFailures++;
+    final reason = 'Backup automatico non riuscito: $error';
+    autoBackupFailure.value = reason;
+    botToast(reason, second: 7, maxLines: 3);
+    final retryAt = DateTime.now().add(
+      autoBackupRetryDelay(_autoBackupFailures),
+    );
+    settingsRepository.update(
+      (s) => s.startDatebackup = retryAt.millisecondsSinceEpoch,
+    );
+  }
 }
 
 Duration? _duration(int? backupFrequency) {

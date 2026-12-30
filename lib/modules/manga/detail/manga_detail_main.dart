@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:shiori/shiori.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -10,6 +12,7 @@ import 'package:mangayomi/modules/widgets/progress_center.dart';
 import 'package:mangayomi/repositories/manga_repository.dart';
 import 'package:mangayomi/repositories/source_repository.dart';
 import 'package:mangayomi/services/photo_filter.dart';
+import 'package:mangayomi/services/source_login.dart';
 
 class MangaReaderDetail extends ConsumerStatefulWidget {
   final int mangaId;
@@ -23,7 +26,25 @@ class _MangaReaderDetailState extends ConsumerState<MangaReaderDetail> {
   @override
   void initState() {
     super.initState();
+    sourceSessionRevision.addListener(_onSourceSessionChanged);
     _init();
+  }
+
+  @override
+  void dispose() {
+    sourceSessionRevision.removeListener(_onSourceSessionChanged);
+    super.dispose();
+  }
+
+  void _onSourceSessionChanged() {
+    if (!mounted || _isLoading) return;
+    final manga = mangaRepository.findById(widget.mangaId);
+    if (manga == null) return;
+    unawaited(
+      ref.read(
+        updateMangaDetailProvider(mangaId: manga.id, isInit: false).future,
+      ),
+    );
   }
 
   Future<void> _init() async {

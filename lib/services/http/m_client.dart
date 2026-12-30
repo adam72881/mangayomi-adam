@@ -63,7 +63,14 @@ class MClient {
           tlsSettings: rhttp.TlsSettings(
             verifyCertificates: reqcopyWith?["verifyCertificates"] ?? false,
           ),
+          // rhttp follows redirects itself and ignores Request.followRedirects.
+          // XenForo login needs the 303, Location, and Set-Cookie of the POST.
+          redirectSettings: redirectSettingsFor(reqcopyWith),
         );
+        final redirect = redirectSettingsFor(reqcopyWith);
+        if (redirect != null && settings.redirectSettings != redirect) {
+          settings = settings.copyWith(redirectSettings: redirect);
+        }
         // A cancelled request closes its own client. The shared pool must
         // stay open for every other request.
         if (dedicated) {
@@ -316,9 +323,7 @@ class MCookieManager extends InterceptorContract {
     );
     final id = sourceId;
     if (id != null) {
-      final session =
-          sourceLoginStore.cachedSession(id) ??
-          await sourceLoginStore.readSession(id);
+      final session = await sourceLoginStore.readSession(id);
       if (session != null &&
           loginSessionAllowedForHost(
             request.url.host,
@@ -423,6 +428,32 @@ void applyStoredRequestHeaders(
   if (cookieHeaders.isNotEmpty || useDefaultUserAgent) {
     applyDefaultUserAgent(request, userAgent);
   }
+  // Cloudflare binds cf_clearance to the User-Agent that solved the challenge.
+  // An extension that sends its own User-Agent must still use that saved value
+  // when the clearance cookie is on the request.
+  final cookie = request.headers[HttpHeaders.cookieHeader] ?? '';
+  if (userAgent != null &&
+      cookie.toLowerCase().contains('cf_clearance=') &&
+      normalizeUserAgent(userAgent).isNotEmpty) {
+    request.headers[HttpHeaders.userAgentHeader] = normalizeUserAgent(
+      userAgent,
+    );
+  }
+}
+
+/// Redirect policy for the rhttp client. `followRedirects: false` must disable
+/// redirects in the native client; setting the flag only on [BaseRequest] is
+/// ignored by rhttp.
+rhttp.RedirectSettings? redirectSettingsFor(Map<String, dynamic>? reqcopyWith) {
+  if (reqcopyWith == null) return null;
+  if (reqcopyWith['followRedirects'] == false) {
+    return const rhttp.RedirectSettings.noRedirects();
+  }
+  final maxRedirects = reqcopyWith['maxRedirects'];
+  if (maxRedirects is num) {
+    return rhttp.RedirectSettings.limited(maxRedirects.toInt());
+  }
+  return null;
 }
 
 /// Adds a saved login session without dropping headers the source already set.

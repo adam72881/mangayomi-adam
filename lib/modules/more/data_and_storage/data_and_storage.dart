@@ -104,6 +104,16 @@ class DataAndStorage extends ConsumerWidget {
                 ),
               ),
               const RollbackLastChangeTile(),
+              ValueListenableBuilder<String?>(
+                valueListenable: autoBackupFailure,
+                builder: (context, reason, _) {
+                  if (reason == null) return const SizedBox.shrink();
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Text(reason),
+                  );
+                },
+              ),
               ShioriValueRow<int>(
                 icon: Symbols.schedule_rounded,
                 title: l10n.backup_frequency,

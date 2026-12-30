@@ -1,8 +1,27 @@
+import 'package:flutter/foundation.dart';
 import 'package:mangayomi/models/source.dart';
 import 'package:mangayomi/services/isolate_service.dart';
+import 'package:mangayomi/services/listing_page_cache.dart';
 import 'package:mangayomi/services/source_error_message.dart';
 import 'package:mangayomi/services/login_otp.dart';
 import 'package:mangayomi/services/source_login_store.dart';
+
+/// Bumped after a successful login or logout so an open browse page reloads.
+final sourceSessionRevision = ValueNotifier<int>(0);
+
+/// Drops listings and extension responses cached before the session changed.
+void invalidateSourceSession(int? sourceId) {
+  listingPageCache.clearSource(sourceId);
+  if (sourceId != null) getIsolateService.clearSourceCaches(sourceId);
+  bypassListingCache = true;
+  sourceSessionRevision.value++;
+}
+
+/// Password fields keep leading and trailing spaces. Other fields are trimmed.
+String loginFieldValue(SourceLoginField field, String raw) {
+  if (field.type == 'password') return raw;
+  return raw.trim();
+}
 
 Future<bool> sourceSupportsLogin(Source source) async {
   try {
@@ -50,6 +69,7 @@ Future<void> loginSource(Source source, Map<String, String> fields) async {
       sourceBaseUrl: source.baseUrl,
     ),
   );
+  invalidateSourceSession(id);
 }
 
 Future<void> logoutSource(Source source) async {
@@ -58,6 +78,7 @@ Future<void> logoutSource(Source source) async {
     await getIsolateService.get<bool>(source: source, serviceType: 'logout');
   } catch (_) {}
   if (id != null) await sourceLoginStore.clear(id);
+  invalidateSourceSession(id);
 }
 
 /// Re-runs login with the stored fields. Returns false when nothing is stored.

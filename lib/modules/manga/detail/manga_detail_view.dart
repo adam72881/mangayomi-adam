@@ -120,6 +120,7 @@ class _MangaDetailViewState extends ConsumerState<MangaDetailView>
 
   @override
   void dispose() {
+    cancelEpisodePageLoad(widget.manga?.id);
     _scrollController.dispose();
     _discussionScrollController.dispose();
     _forumController.dispose();
@@ -325,6 +326,7 @@ class _MangaDetailViewState extends ConsumerState<MangaDetailView>
   Future<void> _loadMoreEpisodes({bool force = false}) async {
     final manga = widget.manga;
     if (manga == null || (_episodeLoadPaused && !force)) return;
+    if (manga.id != null && episodePageLoads.containsKey(manga.id)) return;
     final state = episodePageCursors[manga.id];
     if (state == null || !state.hasNext) return;
     final source = getSource(
@@ -340,8 +342,11 @@ class _MangaDetailViewState extends ConsumerState<MangaDetailView>
         source: source,
         proxyServer: ref.read(androidProxyServerStateProvider),
       );
-    } catch (_) {
+    } catch (error) {
       // The saved state keeps hasNext so the reader can retry this page.
+      if (mounted) {
+        botToast('Carica altri episodi: $error');
+      }
     }
     if (mounted) setState(() {});
   }

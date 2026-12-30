@@ -4,7 +4,9 @@ import 'dart:io';
 import 'package:archive/archive_io.dart';
 import 'package:mangayomi/eval/model/m_bridge.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:mangayomi/models/settings.dart';
+import 'package:mangayomi/models/chapter.dart';
+import 'package:mangayomi/models/history.dart';
+import 'package:mangayomi/models/manga.dart';
 import 'package:mangayomi/modules/more/data_and_storage/providers/backup_compression.dart';
 import 'package:mangayomi/providers/l10n_providers.dart';
 import 'package:mangayomi/repositories/category_repository.dart';
@@ -19,7 +21,6 @@ import 'package:mangayomi/repositories/source_repository.dart';
 import 'package:mangayomi/repositories/track_repository.dart';
 import 'package:mangayomi/repositories/update_repository.dart';
 import 'package:mangayomi/services/backup_password_storage.dart';
-import 'package:mangayomi/utils/platform_utils.dart';
 import 'package:mangayomi/utils/share.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:share_plus/share_plus.dart';
@@ -81,6 +82,7 @@ Future<void> doBackUp(
         maxLines: 3,
       );
     }
+    rethrow;
   }
 }
 
@@ -91,20 +93,58 @@ Future<String> writeMangayomiBackupZip({
   bool encrypt = true,
 }) async {
   Map<String, dynamic> datas = {};
-  datas.addAll({"version": "2"});
-  if (list.contains(0)) {
-    final res = mangaRepository.getFavorites().map((e) => e.toJson()).toList();
-    datas.addAll({"manga": res});
+  datas.addAll({"version": "2", "included": List<int>.from(list)});
+  final historyRows = list.contains(4)
+      ? historyRepository.getAll()
+      : const <History>[];
+  final historyMangaIds = {
+    for (final row in historyRows)
+      if (row.mangaId != null) row.mangaId!,
+  };
+  if (list.contains(0) || list.contains(4)) {
+    final manga = <Manga>[
+      if (list.contains(0)) ...mangaRepository.getFavorites(),
+    ];
+    final seen = {for (final item in manga) item.id};
+    // History for titles that were watched and never added to the library
+    // still needs those manga rows, or restore drops the history.
+    for (final mangaId in historyMangaIds) {
+      if (seen.contains(mangaId)) continue;
+      final item = mangaRepository.findById(mangaId);
+      if (item == null) continue;
+      manga.add(item);
+      seen.add(mangaId);
+    }
+    datas.addAll({"manga": manga.map((e) => e.toJson()).toList()});
   }
   if (list.contains(1)) {
     final res = categoryRepository.getAll().map((e) => e.toJson()).toList();
     datas.addAll({"categories": res});
   }
-  if (list.contains(2)) {
-    final res = chapterRepository.getAll().map((e) => e.toJson()).toList();
-    datas.addAll({"chapters": res});
-    final res_ = downloadRepository.getAll().map((e) => e.toJson()).toList();
-    datas.addAll({"downloads": res_});
+  if (list.contains(2) || list.contains(4)) {
+    final chapters = list.contains(2)
+        ? [...chapterRepository.getAll()]
+        : [
+            for (final row in historyRows)
+              if (row.chapterId != null)
+                chapterRepository.findByIdSync(row.chapterId!),
+          ].whereType<Chapter>().toList();
+    if (list.contains(4) && list.contains(2)) {
+      final seen = {for (final chapter in chapters) chapter.id};
+      for (final row in historyRows) {
+        final chapterId = row.chapterId;
+        if (chapterId == null || seen.contains(chapterId)) continue;
+        final chapter = chapterRepository.findByIdSync(chapterId);
+        if (chapter == null) continue;
+        chapters.add(chapter);
+        seen.add(chapterId);
+      }
+    }
+    datas.addAll({"chapters": chapters.map((e) => e.toJson()).toList()});
+    if (list.contains(2)) {
+      final res_ = downloadRepository.getAll().map((e) => e.toJson()).toList();
+      datas.addAll({"downloads": res_});
+    }
   }
   if (list.contains(3)) {
     final res = trackRepository.getAll().map((e) => e.toJson()).toList();
@@ -121,11 +161,6 @@ Future<String> writeMangayomiBackupZip({
   if (list.contains(6)) {
     final res = settingsRepository.getAll().map((e) => e.toJson()).toList();
     datas.addAll({"settings": res});
-  } else {
-    final setting = Settings()..themeIsDark = isTv;
-    datas.addAll({
-      "settings": [setting.toJson()],
-    });
   }
   if (list.contains(7)) {
     final res = sourcePreferenceRepository
@@ -149,6 +184,23 @@ Future<String> writeMangayomiBackupZip({
     final res = customButtonRepository.getAll().map((e) => e.toJson()).toList();
     datas.addAll({"customButtons": res});
   }
+  datas['counts'] = {
+    for (final key in [
+      'manga',
+      'categories',
+      'chapters',
+      'downloads',
+      'tracks',
+      'history',
+      'updates',
+      'settings',
+      'extensions_preferences',
+      'trackPreferences',
+      'extensions',
+      'customButtons',
+    ])
+      if (datas[key] is List) key: (datas[key] as List).length,
+  };
   String? encryptionPassword;
   if (encrypt &&
       (settingsRepository.currentOrNull?.backupEncryptionEnabled ?? false)) {

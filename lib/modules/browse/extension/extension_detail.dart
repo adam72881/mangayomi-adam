@@ -420,7 +420,10 @@ class _LoginDialogState extends State<_LoginDialog> {
           onPressed: () {
             final values = <String, String>{};
             for (final field in widget.fields) {
-              final value = _controllers[field.key]!.text.trim();
+              final value = loginFieldValue(
+                field,
+                _controllers[field.key]!.text,
+              );
               if (value.isEmpty && !field.optional) return;
               if (value.isNotEmpty) values[field.key] = value;
             }

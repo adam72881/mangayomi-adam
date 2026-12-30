@@ -3,6 +3,7 @@ import 'package:mangayomi/core/navigation/app_navigator.dart';
 import 'package:mangayomi/models/source.dart';
 import 'package:mangayomi/modules/webview/webview.dart';
 import 'package:mangayomi/services/http/m_client.dart';
+import 'package:mangayomi/services/source_login.dart';
 import 'package:mangayomi/services/source_login_store.dart';
 import 'package:mangayomi/services/user_verification.dart';
 import 'package:material_ui/material_ui.dart';
@@ -49,6 +50,7 @@ Future<bool> promptUserVerification(Source source, Object error) async {
     ),
   );
   await MClient.setCookie(url, '', null, cookie: header);
+  invalidateSourceSession(source.id);
   return true;
 }
 

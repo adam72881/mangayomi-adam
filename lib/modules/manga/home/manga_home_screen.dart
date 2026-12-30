@@ -30,6 +30,7 @@ import 'package:mangayomi/services/listing_page_cache.dart';
 import 'package:mangayomi/services/photo_filter.dart';
 import 'package:mangayomi/services/browse_listing_state.dart';
 import 'package:mangayomi/services/saved_source_filters.dart';
+import 'package:mangayomi/services/source_login.dart';
 import 'package:mangayomi/services/missing_cover_fetcher.dart';
 import 'package:mangayomi/services/search.dart';
 import 'package:mangayomi/services/source_error_message.dart';
@@ -245,6 +246,7 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
         if (mounted && !_filtersReady) setState(() => _filtersReady = true);
       });
     });
+    sourceSessionRevision.addListener(_onSourceSessionChanged);
     _scrollController.addListener(_onScroll);
     _mangaStreamSub = mangaRepository
         .watchBySourceAndLang(source.name, source.lang)
@@ -270,6 +272,7 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
 
   @override
   void dispose() {
+    sourceSessionRevision.removeListener(_onSourceSessionChanged);
     missingCoverFetcher.cancelPending();
     _mangaStreamSub.cancel();
     _scrollController.removeListener(_onScroll);
@@ -350,6 +353,15 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
 
   /// Fetches again whatever the screen shows: a search or filter, the
   /// latest, or the popular list.
+  void _onSourceSessionChanged() {
+    if (!mounted) return;
+    _mangaList.clear();
+    _homeSections = [];
+    _loadHomeSections();
+    _retry();
+    setState(() {});
+  }
+
   void _retry() {
     missingCoverFetcher.cancelPending();
     bypassListingCache = true;
@@ -786,6 +798,7 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
           SourceCodeErrorBanner(source: source),
           if (_homeSections.isNotEmpty)
             HomeSectionsView(
+              key: ValueKey(sourceSessionRevision.value),
               source: source,
               sections: _homeSections,
               filters: filters,

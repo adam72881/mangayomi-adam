@@ -57,25 +57,31 @@ Future<dynamic> updateMangaDetail(
     final requestedLang = manga.lang;
     final requestedItemType = manga.itemType;
 
+    final cancelToken = IsolateCancelToken();
+    ref.onDispose(cancelToken.cancel);
     final getManga = await ref.read(
       getDetailProvider(url: manga.link!, source: source).future,
     );
+    if (cancelToken.isCancelled) return;
     // A source that paginates episodes returns the first page here. Later
     // pages are appended by the detail screen. Sources without the hook keep
     // the chapter list from getDetail.
     MEpisodePage? firstEpisodePage;
     try {
-      firstEpisodePage = await getIsolateService.get<MEpisodePage?>(
+      firstEpisodePage = await episodePageRequest(
         url: manga.link!,
         page: 1,
         source: source,
-        serviceType: 'getEpisodes',
         proxyServer: ref.read(androidProxyServerStateProvider),
+        cancelToken: cancelToken,
       );
+    } on IsolateCallCancelled {
+      return;
     } catch (_) {
       // A source without a working getEpisodes keeps the list from getDetail.
       firstEpisodePage = null;
     }
+    if (cancelToken.isCancelled) return;
     if (firstEpisodePage != null) {
       getManga.chapters = firstEpisodePage.episodes;
       await restoreEpisodePage(mangaId);
