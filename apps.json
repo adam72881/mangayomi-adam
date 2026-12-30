@@ -1,0 +1,33 @@
+{
+  "name": "Mangayomi Adam",
+  "identifier": "com.adam72881.mangayomi.source",
+  "sourceURL": "https://raw.githubusercontent.com/adam72881/mangayomi-adam/releases/apps.json",
+  "iconURL": "https://raw.githubusercontent.com/adam72881/mangayomi-adam/releases/icon.png",
+  "apps": [
+    {
+      "name": "Mangayomi",
+      "bundleIdentifier": "com.kodjodevf.mangayomi",
+      "developerName": "Adam",
+      "subtitle": "Versione personale",
+      "localizedDescription": "Mangayomi personale di Adam.",
+      "iconURL": "https://raw.githubusercontent.com/adam72881/mangayomi-adam/releases/icon.png",
+      "version": "0.9.98",
+      "buildVersion": "140",
+      "versionDate": "2026-12-30",
+      "downloadURL": "https://github.com/adam72881/mangayomi-adam/releases/download/ios-0.9.98-140/Mangayomi-0.9.98-140.ipa",
+      "size": 133310927,
+      "versions": [
+        {
+          "version": "0.9.98",
+          "buildVersion": "140",
+          "date": "2026-12-30",
+          "localizedDescription": "Corrette le verifiche dei siti, le anteprime e l’avvio dei torrent. Aggiornando gli episodi dalla libreria, la ricerca riparte dalla prima pagina.",
+          "downloadURL": "https://github.com/adam72881/mangayomi-adam/releases/download/ios-0.9.98-140/Mangayomi-0.9.98-140.ipa",
+          "size": 133310927,
+          "minOSVersion": "15.5"
+        }
+      ]
+    }
+  ],
+  "news": []
+}
