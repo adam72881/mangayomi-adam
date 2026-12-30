@@ -2,6 +2,11 @@ name: Unsigned iOS IPA
 
 on:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the IPA and update apps.json
+        type: boolean
+        default: false
   push:
     branches:
       - main
@@ -23,9 +28,9 @@ env:
 jobs:
   build-unsigned-ipa:
     name: Build unsigned IPA
-    # macos-26 hosted runners were not acquired (macOS arm64 capacity).
-    # CI already builds iOS on macos-15.
-    runs-on: macos-15
+    # Apple Silicon hosted runners (macos-15, macos-26) were not acquired.
+    # macos-15-intel is the x86_64 image. Device code still targets aarch64.
+    runs-on: macos-15-intel
     env:
       # Same pin as the upstream release job: newer Rust has crashed the
       # Xcode 26 linker on this project.
@@ -52,6 +57,7 @@ jobs:
           xcode-select -p
 
       - name: Check releases token before the build
+        if: github.event_name != 'workflow_dispatch' || inputs.publish == true
         env:
           RELEASES_REPO_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN }}
         run: |
@@ -85,7 +91,9 @@ jobs:
         uses: dtolnay/rust-toolchain@master
         with:
           toolchain: ${{ env.CARGOKIT_TOOLCHAIN }}
-          targets: aarch64-apple-ios
+          # x86_64 host: device slice is aarch64-apple-ios; the Intel
+          # simulator slice is x86_64-apple-ios.
+          targets: aarch64-apple-ios,x86_64-apple-ios
 
       - name: Setup Rust cache
         uses: Swatinem/rust-cache@v2.9.3
@@ -157,6 +165,7 @@ jobs:
       # An existing apps.json is updated in place: the new build is prepended
       # to versions and earlier releases stay in the file.
       - name: Publish IPA and SideStore source
+        if: github.event_name != 'workflow_dispatch' || inputs.publish == true
         env:
           RELEASES_REPO_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN }}
           GH_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN }}
