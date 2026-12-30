@@ -25,10 +25,11 @@ Future<void> showUpdateDialog(BuildContext context, UpdateInfo update) {
   if (Platform.isIOS) {
     final ipa = update.assets
         .map((asset) => asset.url)
-        .firstWhere((url) => url.toLowerCase().endsWith('.ipa'), orElse: () => update.pageUrl);
-    final install = Uri.parse(
-      'https://sideinstaller.net/open.html?url=${Uri.encodeComponent(ipa)}',
-    );
+        .firstWhere(
+          (url) => url.toLowerCase().endsWith('.ipa'),
+          orElse: () => update.pageUrl,
+        );
+    final install = sideInstallerLink(ipa);
     return showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(

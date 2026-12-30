@@ -24,6 +24,13 @@ class CheckForAppUpdates extends _$CheckForAppUpdates {
   }
 }
 
+const iosSourceUrl =
+    'https://raw.githubusercontent.com/adam72881/mangayomi-adam/releases/apps.json';
+
+Uri sideInstallerLink(String ipa) => Uri.parse(
+  'https://sideinstaller.net/open.html?url=${Uri.encodeComponent(ipa)}',
+);
+
 /// A file of a release, and its size in bytes.
 class UpdateAsset {
   final String url;
@@ -172,9 +179,7 @@ Future<UpdateInfo?> _fetchLatestRelease() async {
   try {
     final http = MClient.init(reqcopyWith: {'useDartHttpClient': true});
     final res = await http.get(
-      Uri.parse(
-        'https://raw.githubusercontent.com/adam72881/mangayomi-adam-releases/main/apps.json',
-      ),
+      Uri.parse(iosSourceUrl),
       headers: {'Accept': 'application/json'},
     );
     if (res.statusCode != 200) {
@@ -183,7 +188,8 @@ Future<UpdateInfo?> _fetchLatestRelease() async {
       }
       return null;
     }
-    final source = jsonDecode(res.body) as Map<String, dynamic>;
+    final source =
+        jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
     final apps = source['apps'] as List<dynamic>? ?? const [];
     Map<String, dynamic>? app;
     for (final item in apps) {
@@ -204,25 +210,24 @@ Future<UpdateInfo?> _fetchLatestRelease() async {
         .split('+')
         .first;
     if (cleanVersion.isEmpty) return null;
-    final download =
-        '${latest['downloadURL'] ?? app['downloadURL'] ?? ''}'.trim();
+    final download = '${latest['downloadURL'] ?? app['downloadURL'] ?? ''}'
+        .trim();
     final notes =
         '${latest['localizedDescription'] ?? latest['versionDescription'] ?? app['localizedDescription'] ?? ''}';
-    final size = (latest['size'] as num?)?.toInt() ??
+    final size =
+        (latest['size'] as num?)?.toInt() ??
         (app['size'] as num?)?.toInt() ??
         0;
-    final build =
-        '${latest['buildVersion'] ?? app['buildVersion'] ?? ''}'.trim();
+    final build = '${latest['buildVersion'] ?? app['buildVersion'] ?? ''}'
+        .trim();
     return UpdateInfo(
       version: cleanVersion,
       build: build,
       notes: notes,
       pageUrl: download.isEmpty
-          ? 'https://github.com/adam72881/mangayomi-adam-releases'
+          ? 'https://github.com/adam72881/mangayomi-adam/releases'
           : download,
-      assets: [
-        if (download.isNotEmpty) UpdateAsset(download, size: size),
-      ],
+      assets: [if (download.isNotEmpty) UpdateAsset(download, size: size)],
       publishedAt: DateTime.tryParse(
         '${latest['date'] ?? latest['versionDate'] ?? ''}',
       )?.toLocal(),

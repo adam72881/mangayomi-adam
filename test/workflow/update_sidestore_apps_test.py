@@ -13,8 +13,8 @@ SCRIPT = os.path.join(ROOT, ".github", "scripts", "update_sidestore_apps.py")
 PUBLISHED = {
     "name": "Mangayomi Adam",
     "identifier": "com.adam72881.mangayomi.source",
-    "sourceURL": "https://raw.githubusercontent.com/adam72881/mangayomi-adam-releases/main/apps.json",
-    "iconURL": "https://raw.githubusercontent.com/adam72881/mangayomi-adam-releases/main/icon.png",
+    "sourceURL": "https://raw.githubusercontent.com/adam72881/mangayomi-adam/releases/apps.json",
+    "iconURL": "https://raw.githubusercontent.com/adam72881/mangayomi-adam/releases/icon.png",
     "apps": [
         {
             "name": "Mangayomi",
@@ -22,11 +22,11 @@ PUBLISHED = {
             "developerName": "Adam",
             "subtitle": "Versione personale",
             "localizedDescription": "Mangayomi personale di Adam.",
-            "iconURL": "https://raw.githubusercontent.com/adam72881/mangayomi-adam-releases/main/icon.png",
+            "iconURL": "https://raw.githubusercontent.com/adam72881/mangayomi-adam/releases/icon.png",
             "version": "0.9.98",
             "buildVersion": "134",
             "versionDate": "2026-12-29",
-            "downloadURL": "https://github.com/adam72881/mangayomi-adam-releases/releases/download/v0.9.98-134/Mangayomi-0.9.98-134.ipa",
+            "downloadURL": "https://github.com/adam72881/mangayomi-adam/releases/download/ios-0.9.98-134/Mangayomi-0.9.98-134.ipa",
             "size": 115476491,
             "versions": [
                 {
@@ -34,7 +34,7 @@ PUBLISHED = {
                     "buildVersion": "134",
                     "date": "2026-12-29",
                     "localizedDescription": "Build 134 di prova.",
-                    "downloadURL": "https://github.com/adam72881/mangayomi-adam-releases/releases/download/v0.9.98-134/Mangayomi-0.9.98-134.ipa",
+                    "downloadURL": "https://github.com/adam72881/mangayomi-adam/releases/download/ios-0.9.98-134/Mangayomi-0.9.98-134.ipa",
                     "size": 115476491,
                     "minOSVersion": "15.0",
                 }
@@ -64,7 +64,7 @@ class UpdateSidestoreAppsTest(unittest.TestCase):
                 "135",
                 "2026-12-30",
                 "120000000",
-                "https://github.com/adam72881/mangayomi-adam-releases/releases/download/v0.9.98-135/Mangayomi-0.9.98-135.ipa",
+                "https://github.com/adam72881/mangayomi-adam/releases/download/ios-0.9.98-135/Mangayomi-0.9.98-135.ipa",
             ])
             with open(path, encoding="utf-8") as handle:
                 data = json.load(handle)
@@ -87,6 +87,30 @@ class UpdateSidestoreAppsTest(unittest.TestCase):
             self.assertEqual(app["versions"][1]["size"], 115476491)
             self.assertEqual(run(["already", path, "0.9.98", "135"]), "yes")
 
+    def test_sorgente_stabile_note_blocco_duplicati_e_versioni_vecchie(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "apps.json")
+            data = json.loads(json.dumps(PUBLISHED))
+            data["sourceURL"] = "https://example.test/archivio"
+            data["iconURL"] = "https://example.test/immagine"
+            with open(path, "w", encoding="utf-8") as handle:
+                json.dump(data, handle)
+            url = "https://github.com/adam72881/mangayomi-adam/releases/download/ios-0.9.98-141/Mangayomi-0.9.98-141.ipa"
+            args = ["publish", path, "0.9.98", "141", "2026-12-30", "133310927", url, "15.5", "Note: novità"]
+            run(args)
+            with open(path, encoding="utf-8") as handle:
+                feed = json.load(handle)
+            self.assertEqual(feed["sourceURL"], PUBLISHED["sourceURL"])
+            self.assertEqual(feed["iconURL"], PUBLISHED["iconURL"])
+            self.assertEqual(feed["apps"][0]["versions"][0]["localizedDescription"], "Note: novità")
+            self.assertEqual(feed["apps"][0]["versions"][0]["minOSVersion"], "15.5")
+            self.assertEqual(feed["apps"][0]["versions"][1:], PUBLISHED["apps"][0]["versions"])
+            for bad in [args, [s.replace("141", "140") for s in args],
+                        [s.replace("github.com", "example.test") for s in args]]:
+                self.assertNotEqual(subprocess.run(["python3", SCRIPT, *bad], capture_output=True).returncode, 0)
+            with open(path, encoding="utf-8") as handle:
+                self.assertEqual(json.load(handle), feed)
+
     def test_top_level_release_is_kept_when_versions_is_missing(self):
         with tempfile.TemporaryDirectory() as folder:
             path = os.path.join(folder, "apps.json")
@@ -101,7 +125,7 @@ class UpdateSidestoreAppsTest(unittest.TestCase):
                 "135",
                 "2026-12-30",
                 "120000000",
-                "https://example.test/Mangayomi-0.9.98-135.ipa",
+                "https://github.com/adam72881/mangayomi-adam/releases/download/ios-0.9.98-135/Mangayomi-0.9.98-135.ipa",
             ])
             with open(path, encoding="utf-8") as handle:
                 app = json.load(handle)["apps"][0]

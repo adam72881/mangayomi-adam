@@ -1,18 +1,19 @@
 #!/usr/bin/env python3
-"""Update the SideStore apps.json without dropping earlier releases.
+"""Aggiorna la sorgente iOS senza eliminare le versioni già distribuite.
 
 Usage:
   update_sidestore_apps.py already APPS_JSON VERSION BUILD
-  update_sidestore_apps.py publish APPS_JSON VERSION BUILD DATE SIZE DOWNLOAD_URL
+  update_sidestore_apps.py publish APPS_JSON VERSION BUILD DATE SIZE DOWNLOAD_URL [MIN_OS NOTES]
 """
 
 import json
 import os
+import re
 import sys
 
 BUNDLE_ID = "com.kodjodevf.mangayomi"
-ICON_URL = "https://raw.githubusercontent.com/adam72881/mangayomi-adam-releases/main/icon.png"
-SOURCE_URL = "https://raw.githubusercontent.com/adam72881/mangayomi-adam-releases/main/apps.json"
+ICON_URL = "https://raw.githubusercontent.com/adam72881/mangayomi-adam/releases/icon.png"
+SOURCE_URL = "https://raw.githubusercontent.com/adam72881/mangayomi-adam/releases/apps.json"
 
 
 def _same_release(item, version, build):
@@ -93,7 +94,15 @@ def already_published(path, version, build):
     return False
 
 
-def publish(path, version, build, date, size, url):
+def publish(path, version, build, date, size, url, min_os=None, notes=None):
+    if not re.fullmatch(r"[0-9]+(?:\.[0-9]+){2}", version) or not build.isdigit() or int(size) <= 0:
+        raise SystemExit("Versione, build o dimensione non valida")
+    expected = ("https://github.com/adam72881/mangayomi-adam/releases/download/"
+                f"ios-{version}-{build}/Mangayomi-{version}-{build}.ipa")
+    if url != expected:
+        raise SystemExit("Indirizzo dell'IPA diverso dal tag previsto")
+    if already_published(path, version, build):
+        raise SystemExit("Questa build è già stata pubblicata")
     data = _load(path)
     app = _app(data)
     versions = [
@@ -101,15 +110,17 @@ def publish(path, version, build, date, size, url):
         for item in _history(app)
         if not _same_release(item, version, build)
     ]
+    if versions and int(build) <= max(int(x.get("buildVersion") or 0) for x in versions):
+        raise SystemExit("Non è possibile sostituire una build più recente")
     previous = versions[0] if versions else {}
     entry = {
         "version": version,
         "buildVersion": build,
         "date": date,
-        "localizedDescription": "Versione %s, build %s." % (version, build),
+        "localizedDescription": notes or "Versione %s, build %s." % (version, build),
         "downloadURL": url,
         "size": int(size),
-        "minOSVersion": previous.get("minOSVersion") or app.get("minOSVersion") or "15.0",
+        "minOSVersion": min_os or previous.get("minOSVersion") or app.get("minOSVersion") or "15.5",
     }
     versions.insert(0, entry)
     app["iconURL"] = ICON_URL
@@ -119,8 +130,8 @@ def publish(path, version, build, date, size, url):
     app["downloadURL"] = url
     app["size"] = int(size)
     app["versions"] = versions
-    data.setdefault("iconURL", ICON_URL)
-    data.setdefault("sourceURL", SOURCE_URL)
+    data["iconURL"] = ICON_URL
+    data["sourceURL"] = SOURCE_URL
     data.setdefault("news", [])
     with open(path, "w", encoding="utf-8") as handle:
         json.dump(data, handle, indent=2, ensure_ascii=False)
@@ -134,8 +145,8 @@ def main(argv):
     if command == "already" and len(argv) == 5:
         print("yes" if already_published(argv[2], argv[3], argv[4]) else "no")
         return
-    if command == "publish" and len(argv) == 8:
-        publish(argv[2], argv[3], argv[4], argv[5], argv[6], argv[7])
+    if command == "publish" and len(argv) in (8, 10):
+        publish(*argv[2:])
         return
     raise SystemExit(__doc__)
 

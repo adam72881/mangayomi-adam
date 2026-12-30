@@ -10,6 +10,8 @@ permissions:
 
 jobs:
   update-source:
+    # La fonte iPhone personale usa il ramo releases, non il catalogo upstream.
+    if: github.repository != 'adam72881/mangayomi-adam'
     runs-on: ubuntu-latest
 
     steps:
