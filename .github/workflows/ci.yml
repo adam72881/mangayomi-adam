@@ -199,7 +199,12 @@ jobs:
 
   build-ios:
     name: Build (iOS debug)
-    runs-on: macos-15
+    # Apple Silicon hosted runners (macos-15) were not acquired for f291eafd.
+    # macos-15-intel is the x86_64 image already used by the unsigned IPA job.
+    runs-on: macos-15-intel
+    env:
+      # Same pin as the unsigned IPA job: newer Rust has crashed the Xcode 26 linker.
+      CARGOKIT_TOOLCHAIN: "1.99.1"
     steps:
       - name: Checkout
         uses: actions/checkout@v4.4.0
@@ -221,8 +226,20 @@ jobs:
       - name: Install flutter_rust_bridge_codegen
         run: cargo install 'flutter_rust_bridge_codegen'
 
-      - name: Select Xcode 16.4
-        run: sudo xcode-select --switch /Applications/Xcode_16.4.app || true
+      - name: Select Xcode
+        run: |
+          # Prefer Xcode 26 when this image has it. Otherwise take the newest
+          # installed Xcode, and leave the image default if none can be selected.
+          if [ -d /Applications/Xcode_26.app ]; then
+            sudo xcode-select --switch /Applications/Xcode_26.app
+          else
+            NEWEST=$(ls -d /Applications/Xcode_*.app 2>/dev/null | sort -V | tail -n 1 || true)
+            if [ -n "${NEWEST}" ]; then
+              sudo xcode-select --switch "${NEWEST}" || true
+            fi
+          fi
+          xcodebuild -version
+          xcode-select -p
 
       - name: Install dependencies
         run: flutter pub get
