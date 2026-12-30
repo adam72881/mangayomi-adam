@@ -34,9 +34,8 @@ Future<MPages?> getLatestUpdates(
     if (cached != null) return cached;
   }
   bypassListingCache = false;
-  final keepAlive = ref.keepAlive();
   final cancelToken = IsolateCancelToken();
-  ref.onDispose(cancelToken.cancel);
+  final releaseKeepAlive = keepSourceCallAlive(ref, cancelToken);
   try {
     final pages = await getIsolateService.get<MPages?>(
       page: page,
@@ -49,6 +48,6 @@ Future<MPages?> getLatestUpdates(
     if (pages != null) listingPageCache.set(cacheKey, pages);
     return pages;
   } finally {
-    keepAlive.close();
+    releaseKeepAlive();
   }
 }

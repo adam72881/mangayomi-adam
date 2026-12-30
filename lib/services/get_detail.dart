@@ -13,14 +13,9 @@ Future<MManga> getDetail(
   required String url,
   required Source source,
 }) async {
-  // ref.read closes its subscription immediately. Without keepAlive the
-  // autoDispose provider is torn down on the next microtask and onDispose
-  // cancels the source call while the detail page is still opening.
-  final keepAlive = ref.keepAlive();
   final proxyServer = ref.read(androidProxyServerStateProvider);
   final cancelToken = IsolateCancelToken();
-  ref.onDispose(cancelToken.cancel);
-
+  final releaseKeepAlive = keepSourceCallAlive(ref, cancelToken);
   try {
     return await getIsolateService.get<MManga>(
       url: url,
@@ -30,6 +25,6 @@ Future<MManga> getDetail(
       cancelToken: cancelToken,
     );
   } finally {
-    keepAlive.close();
+    releaseKeepAlive();
   }
 }

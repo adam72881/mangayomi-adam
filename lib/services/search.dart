@@ -35,9 +35,8 @@ Future<MPages?> search(
     if (cached != null) return cached;
   }
   bypassListingCache = false;
-  final keepAlive = ref.keepAlive();
   final cancelToken = IsolateCancelToken();
-  ref.onDispose(cancelToken.cancel);
+  final releaseKeepAlive = keepSourceCallAlive(ref, cancelToken);
   try {
     final pages = await getIsolateService.get<MPages?>(
       query: query,
@@ -51,6 +50,6 @@ Future<MPages?> search(
     if (pages != null) listingPageCache.set(cacheKey, pages);
     return pages;
   } finally {
-    keepAlive.close();
+    releaseKeepAlive();
   }
 }
