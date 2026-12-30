@@ -1,244 +1,135 @@
-name: Unsigned iOS IPA
+name: Distribuzione della 139 già compilata
 
+# Solo distribuzione dell'artefatto verificato. Non avvia compilazioni né modifica il ramo dell'app.
 on:
-  workflow_dispatch:
-    inputs:
-      publish:
-        description: Publish the IPA and update apps.json
-        type: boolean
-        default: false
   push:
     branches:
-      - main
-      - cursor/forum-translation-136-bb24
-      - cursor/source-cancel-runtime-137-bb24
-    tags:
-      - 'v*'
-    paths-ignore:
-      - 'docs/**'
-
-concurrency:
-  group: ios-unsigned-ipa-${{ github.ref }}
-  cancel-in-progress: true
+      - distribuzione/ios-139-85a66849
 
 permissions:
+  actions: read
   contents: read
 
-env:
-  GH_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN }}
-
 jobs:
-  build-unsigned-ipa:
-    name: Build unsigned IPA
-    # Apple Silicon hosted runners (macos-15, macos-26) were not acquired.
-    # macos-15-intel is the x86_64 image. Device code still targets aarch64.
-    runs-on: macos-15-intel
+  distribuisci:
+    name: Controlla e pubblica Mangayomi 139
+    if: github.repository == 'adam72881/mangayomi-adam' && github.event.created == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
     env:
-      # Same pin as the upstream release job: newer Rust has crashed the
-      # Xcode 26 linker on this project.
-      CARGOKIT_TOOLCHAIN: "1.99.1"
+      REPO_DESTINAZIONE: adam72881/mangayomi-adam-releases
+      URL_PACCHETTO: https://github.com/adam72881/mangayomi-adam-releases/releases/download/v0.9.98-139/Mangayomi-0.9.98-139.ipa
+      NOTE_IT: >-
+        Filtri più reattivi, verifiche dei siti con un solo nuovo tentativo, video apribili dalla Discussione e ripresa delle pagine di SimpCity. Corrette le durate e le segnalazioni del lettore.
     steps:
-      - name: Checkout
+      - name: Usa lo strumento del catalogo della revisione compilata
         uses: actions/checkout@v4.4.0
         with:
+          ref: 85a6684988f3aa41619c5b98d229f977c1a5adc2
           persist-credentials: false
+          sparse-checkout: .github/scripts
 
-      - name: Select Xcode
-        run: |
-          # Prefer Xcode 26 when this image has it. Otherwise take the newest
-          # installed Xcode, and leave the image default if none can be selected.
-          if [ -d /Applications/Xcode_26.app ]; then
-            sudo xcode-select --switch /Applications/Xcode_26.app
-          else
-            NEWEST=$(ls -d /Applications/Xcode_*.app 2>/dev/null | sort -V | tail -n 1 || true)
-            if [ -n "${NEWEST}" ]; then
-              sudo xcode-select --switch "${NEWEST}" || true
-            fi
-          fi
-          xcodebuild -version
-          xcode-select -p
-
-      - name: Check releases token before the build
-        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish == true)
+      - name: Scarica e verifica il pacchetto del ramo 139
         env:
-          RELEASES_REPO_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
         run: |
-          if [ -z "${RELEASES_REPO_TOKEN}" ]; then
-            echo "RELEASES_REPO_TOKEN is missing. Build stopped."
-            exit 1
-          fi
-          TOKEN_STATUS=$(curl -sS -o /tmp/releases-token.json -w '%{http_code}' \
-            -H "Authorization: Bearer ${RELEASES_REPO_TOKEN}" \
-            -H "Accept: application/vnd.github+json" \
-            -H "X-GitHub-Api-Version: 2022-11-28" \
-            https://api.github.com/repos/adam72881/mangayomi-adam-releases)
-          if [ "$TOKEN_STATUS" != "200" ]; then
-            echo "RELEASES_REPO_TOKEN cannot read adam72881/mangayomi-adam-releases (HTTP ${TOKEN_STATUS}). Build stopped."
-            exit 1
-          fi
+          set -euo pipefail
+          gh api repos/adam72881/mangayomi-adam/actions/runs/52752687396 > "$RUNNER_TEMP/azione.json"
+          gh api repos/adam72881/mangayomi-adam/actions/artifacts/18243504760/zip > "$RUNNER_TEMP/artefatto.zip"
           python3 - <<'PY'
+          import hashlib
           import json
-          data = json.load(open("/tmp/releases-token.json"))
-          if not data.get("permissions", {}).get("push"):
-              raise SystemExit("RELEASES_REPO_TOKEN cannot write adam72881/mangayomi-adam-releases. Build stopped.")
+          import os
+          import plistlib
+          import zipfile
+          from pathlib import Path
+
+          cartella = Path(os.environ['RUNNER_TEMP'])
+          azione = json.loads((cartella / 'azione.json').read_text())
+          assert azione['head_sha'] == '85a6684988f3aa41619c5b98d229f977c1a5adc2' and azione['conclusion'] == 'success'
+          assert azione['id'] == 52752687396 and azione['event'] == 'push'
+          assert azione['head_branch'] == 'cursor/source-cancel-runtime-137-bb24'
+          archivio = cartella / 'artefatto.zip'
+          assert archivio.stat().st_size == 132766009
+          assert hashlib.sha256(archivio.read_bytes()).hexdigest() == 'e22b08ce83617e63be7daaa21680ff51780c00d5cf40c5add2097b527612b71e'
+          with zipfile.ZipFile(archivio) as z:
+              elementi = [p for p in z.namelist() if p.endswith('.ipa')]
+              assert len(elementi) == 1
+              assert Path(elementi[0]).name == 'Mangayomi-adam-unsigned.ipa'
+              dati = z.read(elementi[0])
+          pacchetto = Path('Mangayomi-0.9.98-139.ipa')
+          pacchetto.write_bytes(dati)
+          with zipfile.ZipFile(pacchetto) as z:
+              assert z.testzip() is None
+              app = 'Payload/Runner.app/'
+              info = plistlib.loads(z.read(app + 'Info.plist'))
+              assert info['CFBundleIdentifier'] == 'com.kodjodevf.mangayomi'
+              assert info['CFBundleDisplayName'] == 'Mangayomi'
+              assert info['CFBundleShortVersionString'] == '0.9.98'
+              assert str(info['CFBundleVersion']) == '139'
+              assert 'iPhoneOS' in info['CFBundleSupportedPlatforms']
+              assert z.getinfo(app + info['CFBundleExecutable']).file_size > 0
+              assert z.getinfo(app + 'Frameworks/App.framework/App').file_size > 0
+          print('Verificati integrità, eseguibili, versione 0.9.98+139 e identificativo iPhone.')
+          print('Dimensioni e impronta del pacchetto:',len(dati),hashlib.sha256(dati).hexdigest())
           PY
 
-      - name: Setup Flutter
-        uses: subosito/flutter-action@v2.23.0
-        with:
-          channel: stable
-          architecture: x64
-
-      - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: ${{ env.CARGOKIT_TOOLCHAIN }}
-          # x86_64 host: device slice is aarch64-apple-ios; the Intel
-          # simulator slice is x86_64-apple-ios.
-          targets: aarch64-apple-ios,x86_64-apple-ios
-
-      - name: Setup Rust cache
-        uses: Swatinem/rust-cache@v2.9.3
-        with:
-          workspaces: rust
-          cache-on-failure: true
-
-      - name: Setup Go
+      - name: Prepara il catalogo senza cancellare le versioni precedenti
+        shell: bash
         run: |
-          GO_VERSION=1.25.5
-          ARCH=$(uname -m)
-          if [ "$ARCH" = "arm64" ]; then GOARCH=arm64; else GOARCH=amd64; fi
-          GO_ARCHIVE=".github/vendor/go${GO_VERSION}.darwin-${GOARCH}.tar.gz"
-          test -f "$GO_ARCHIVE"
-          (cd .github/vendor && shasum -a 256 -c SHA256SUMS)
-          cp "$GO_ARCHIVE" /tmp/go.tgz
-          sudo rm -rf /usr/local/go
-          sudo tar -C /usr/local -xzf /tmp/go.tgz
-          echo "/usr/local/go/bin" >> "$GITHUB_PATH"
-          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          set -euo pipefail
+          curl --fail --silent --show-error --retry 3 \
+            "https://api.github.com/repos/$REPO_DESTINAZIONE/contents/apps.json?ref=main" > "$RUNNER_TEMP/indice.json"
+          jq -r .content "$RUNNER_TEMP/indice.json" | base64 --decode > "$RUNNER_TEMP/apps.json"
+          test "$(python3 .github/scripts/update_sidestore_apps.py already "$RUNNER_TEMP/apps.json" 0.9.98 139)" = no
+          python3 .github/scripts/update_sidestore_apps.py publish "$RUNNER_TEMP/apps.json" 0.9.98 139 \
+            "$(date -u +%Y-%m-%d)" "$(stat -c%s Mangayomi-0.9.98-139.ipa)" "$URL_PACCHETTO"
+          python3 - <<'PY'
+          import base64
+          import json
+          import os
+          from pathlib import Path
 
-      - name: Rebuild iOS torrent framework
-        run: |
-          export PATH="/usr/local/go/bin:$(go env GOPATH)/bin:$PATH"
-          go version
-          go install golang.org/x/mobile/cmd/gomobile@v0.0.0-20260410095206-2cfb76559b7b
-          go install golang.org/x/mobile/cmd/gobind@v0.0.0-20260410095206-2cfb76559b7b
-          gomobile init
-          cd go
-          gomobile bind -v -tags mobile -target=ios -ldflags="-s -w -checklinkname=0" -trimpath \
-            -o "$RUNNER_TEMP/Libmtorrentserver.xcframework" ./binding/mobile
-          rm -rf ../ios/Frameworks/Libmtorrentserver.xcframework
-          mv "$RUNNER_TEMP/Libmtorrentserver.xcframework" ../ios/Frameworks/Libmtorrentserver.xcframework
-          test -f ../ios/Frameworks/Libmtorrentserver.xcframework/ios-arm64/Libmtorrentserver.framework/Libmtorrentserver
+          radice = Path(os.environ['RUNNER_TEMP'])
+          risposta = json.loads((radice / 'indice.json').read_text())
+          vecchio = json.loads(base64.b64decode(risposta['content']))
+          nuovo = json.loads((radice / 'apps.json').read_text())
 
-      - name: Flutter pub get
-        run: flutter pub get
+          def app(elenco):
+              media, = [v for v in elenco['apps'] if v['bundleIdentifier'] == 'com.kodjodevf.mangayomi']
+              return media
 
-      - name: Build unsigned iOS app
-        run: flutter build ios --release --no-codesign
+          prima = app(vecchio)
+          attuale = app(nuovo)
+          assert str(prima['buildVersion']) == '138'
+          assert attuale['versions'][1:] == prima['versions']
+          assert str(attuale['versions'][0]['buildVersion']) == '139'
+          assert sum(str(voce['buildVersion']) == '139' for voce in attuale['versions']) == 1
+          assert attuale['downloadURL'] == os.environ['URL_PACCHETTO']
+          assert attuale['downloadURL'] == attuale['versions'][0]['downloadURL']
+          attuale['versions'][0]['localizedDescription'] = os.environ['NOTE_IT']
+          contenuto = (json.dumps(nuovo, indent=2, ensure_ascii=False) + '\n').encode('utf-8')
+          richiesta = {
+              'branch': 'main',
+              'message': 'Pubblica Mangayomi 0.9.98 (139) e conserva le versioni precedenti',
+              'sha': risposta['sha'],
+              'content': base64.b64encode(contenuto).decode('ascii'),
+          }
+          (radice / 'catalogo.json').write_text(json.dumps(richiesta))
+          PY
 
-      - name: Package unsigned IPA
-        run: |
-          APP="build/ios/iphoneos/Runner.app"
-          test -d "$APP"
-          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist" | tee /tmp/bundle-id.txt
-          /usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$APP/Info.plist" | tee /tmp/display-name.txt
-          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Info.plist" | tee /tmp/short-version.txt
-          /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Info.plist" | tee /tmp/build-version.txt
-          grep -qx 'com.kodjodevf.mangayomi' /tmp/bundle-id.txt
-          grep -qx 'Mangayomi' /tmp/display-name.txt
-          mkdir -p build/ios/iphoneos/Payload
-          rm -rf build/ios/iphoneos/Payload/Runner.app
-          mv "$APP" build/ios/iphoneos/Payload/Runner.app
-          (cd build/ios/iphoneos && zip -r Mangayomi-adam-unsigned.ipa Payload)
-          test -f build/ios/iphoneos/Mangayomi-adam-unsigned.ipa
-          ls -lh build/ios/iphoneos/Mangayomi-adam-unsigned.ipa
-
-      - name: Upload unsigned IPA
-        uses: actions/upload-artifact@v4.6.2
-        with:
-          name: Mangayomi-adam-unsigned-ipa
-          path: build/ios/iphoneos/Mangayomi-adam-unsigned.ipa
-          if-no-files-found: error
-
-      # Push to main, a v* tag, or a manual run builds the IPA. Publishing
-      # fails if the releases token is missing or rejected. A version is
-      # skipped only when the same version and build are already listed.
-      # An existing apps.json is updated in place: the new build is prepended
-      # to versions and earlier releases stay in the file.
-      - name: Publish IPA and SideStore source
-        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish == true)
+      - name: Pubblica la release ufficiale e il catalogo di Adam
         env:
-          RELEASES_REPO_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN }}
           GH_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN }}
+        shell: bash
         run: |
-          if [ -z "${RELEASES_REPO_TOKEN}" ]; then
-            echo "RELEASES_REPO_TOKEN is missing. Publish stopped."
-            exit 1
-          fi
-          TOKEN_STATUS=$(curl -sS -o /tmp/releases-token.json -w '%{http_code}' \
-            -H "Authorization: Bearer ${RELEASES_REPO_TOKEN}" \
-            -H "Accept: application/vnd.github+json" \
-            -H "X-GitHub-Api-Version: 2022-11-28" \
-            https://api.github.com/repos/adam72881/mangayomi-adam-releases)
-          if [ "$TOKEN_STATUS" != "200" ]; then
-            echo "RELEASES_REPO_TOKEN is invalid or cannot read adam72881/mangayomi-adam-releases (HTTP ${TOKEN_STATUS}). Publish stopped."
-            exit 1
-          fi
-          VERSION=$(tr -d '\r' < /tmp/short-version.txt)
-          BUILD=$(tr -d '\r' < /tmp/build-version.txt)
-          PUBSPEC_VERSION=$(awk '/^version:/ {print $2; exit}' pubspec.yaml)
-          PUBSPEC_BUILD=${PUBSPEC_VERSION##*+}
-          PUBSPEC_VERSION=${PUBSPEC_VERSION%%+*}
-          if [ "$PUBSPEC_VERSION" != "$VERSION" ] || [ "$PUBSPEC_BUILD" != "$BUILD" ]; then
-            echo "Built ${VERSION}+${BUILD} does not match pubspec ${PUBSPEC_VERSION}+${PUBSPEC_BUILD}."
-            exit 1
-          fi
-          git clone "https://x-access-token:${RELEASES_REPO_TOKEN}@github.com/adam72881/mangayomi-adam-releases.git" /tmp/releases
-          if [ -f /tmp/releases/apps.json ]; then
-            ALREADY=$(python3 .github/scripts/update_sidestore_apps.py already /tmp/releases/apps.json "$VERSION" "$BUILD")
-            if [ "$ALREADY" = "yes" ]; then
-              echo "Version ${VERSION} build ${BUILD} is already in apps.json; skipping publish."
-              exit 0
-            fi
-          fi
-          IPA=build/ios/iphoneos/Mangayomi-adam-unsigned.ipa
-          SIZE=$(stat -f%z "$IPA")
-          TAG="v${VERSION}-${BUILD}"
-          ASSET="Mangayomi-${VERSION}-${BUILD}.ipa"
-          cp "$IPA" "/tmp/${ASSET}"
-          if gh release view "$TAG" --repo adam72881/mangayomi-adam-releases >/dev/null 2>&1; then
-            gh release upload "$TAG" "/tmp/${ASSET}" --repo adam72881/mangayomi-adam-releases --clobber
-          else
-            gh release create "$TAG" "/tmp/${ASSET}" \
-              --repo adam72881/mangayomi-adam-releases \
-              --title "Mangayomi ${VERSION} (${BUILD})" \
-              --notes "Versione ${VERSION}, build ${BUILD}."
-          fi
-          DOWNLOAD="https://github.com/adam72881/mangayomi-adam-releases/releases/download/${TAG}/${ASSET}"
-          DATE=$(date -u +%Y-%m-%d)
-          ICON_SRC="ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-1024x1024@1x.png"
-          test -f "$ICON_SRC"
-          cp "$ICON_SRC" /tmp/releases/icon.png
-          python3 .github/scripts/update_sidestore_apps.py publish \
-            /tmp/releases/apps.json "$VERSION" "$BUILD" "$DATE" "$SIZE" "$DOWNLOAD"
-          cd /tmp/releases
-          git config user.name "mangayomi-adam"
-          git config user.email "mangayomi-adam@users.noreply.github.com"
-          git add apps.json icon.png
-          git commit -m "Publish Mangayomi ${VERSION} (${BUILD})"
-          git push
-          ICON_STATUS=000
-          for _ in 1 2 3 4 5; do
-            ICON_STATUS=$(curl -sS -o /dev/null -w '%{http_code}' \
-              "https://raw.githubusercontent.com/adam72881/mangayomi-adam-releases/main/icon.png")
-            if [ "$ICON_STATUS" = "200" ]; then
-              break
-            fi
-            sleep 3
-          done
-          if [ "$ICON_STATUS" != "200" ]; then
-            echo "iconURL did not resolve (HTTP ${ICON_STATUS})."
-            exit 1
-          fi
-          echo "Published ${TAG} and icon.png."
+          set -euo pipefail
+          gh release create v0.9.98-139 Mangayomi-0.9.98-139.ipa \
+            --repo "$REPO_DESTINAZIONE" --target main \
+            --title 'Mangayomi 0.9.98 (139)' --notes "$NOTE_IT"
+          FILE_PUBBLICATO=$(gh api "repos/$REPO_DESTINAZIONE/releases/tags/v0.9.98-139" \
+            --jq '.assets[] | select(.name == "Mangayomi-0.9.98-139.ipa") | .digest')
+          test "$FILE_PUBBLICATO" = "sha256:$(sha256sum Mangayomi-0.9.98-139.ipa | cut -d' ' -f1)"
+          gh api --method PUT "repos/$REPO_DESTINAZIONE/contents/apps.json" \
+            --input "$RUNNER_TEMP/catalogo.json" --jq .commit.sha
