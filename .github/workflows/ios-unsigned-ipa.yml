@@ -10,6 +10,7 @@ on:
   push:
     branches:
       - main
+      - cursor/forum-translation-136-bb24
     tags:
       - 'v*'
     paths-ignore:
@@ -57,7 +58,7 @@ jobs:
           xcode-select -p
 
       - name: Check releases token before the build
-        if: github.event_name != 'workflow_dispatch' || inputs.publish == true
+        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish == true)
         env:
           RELEASES_REPO_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN }}
         run: |
@@ -165,7 +166,7 @@ jobs:
       # An existing apps.json is updated in place: the new build is prepended
       # to versions and earlier releases stay in the file.
       - name: Publish IPA and SideStore source
-        if: github.event_name != 'workflow_dispatch' || inputs.publish == true
+        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish == true)
         env:
           RELEASES_REPO_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN }}
           GH_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN }}
