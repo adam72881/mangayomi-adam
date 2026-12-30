@@ -62,6 +62,9 @@ class MProvider {
     get source() {
         return $sourceJson;
     }
+    hasApi(name) {
+        return typeof mangayomi !== "undefined" && mangayomi.has(name);
+    }
     get supportsLatest() {
         throw new Error("supportsLatest not implemented");
     }

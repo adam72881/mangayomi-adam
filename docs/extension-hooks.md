@@ -1438,18 +1438,27 @@ pagina in **`getDetail(url).episodePage`**: in tal caso l'app non richiama
   alcune righe valide si può restituire anche `pageError` con un messaggio in
   italiano. L'app salva le righe valide, conserva il punto precedente e propone
   **Riprova**. Non includere nel cursore URL firmati o dati di accesso.
-- Alla riapertura la prima chiamata può controllare solo le novità. Il cursore e
-  i contatori esistenti restano invariati, anche per una lista completa, salvo
-  `resumeCursor` esplicito nella prima risposta. In quel caso fornire anche
-  `hasNextPage`, `pagesDone` e `pagesTotal` aggiornati. Per le pagine successive
-  vale `cursor`. Solo le voci in libreria conservano la ripresa automatica senza
-  scadenza. Per le altre la durata è di un'ora dall'inizio della lettura; la
-  scadenza del cursore non cancella cronologia o episodi salvati.
+- Pull to refresh of a partially loaded library entry calls
+  `getEpisodes(url, 1, null)` once, with no cursor. The extension returns only
+  the new rows. The app merges them by stable `id` or URL and does not drop
+  stored episodes. The saved continuation cursor, `pagesDone`, and `pagesTotal`
+  stay unchanged. The extension replaces that cursor only by returning
+  `resumeCursor`, and then also the updated `hasNextPage`, `pagesDone`, and
+  `pagesTotal`. Later pages still use the third argument, `cursor`.
+- Reopening a library entry continues from the saved cursor. Only library
+  entries keep automatic resume without expiry. Other entries keep it for one
+  hour from the start of reading. An expired cursor does not delete history or
+  stored episodes.
+- `getEpisodes` stays positional: `(url, page, cursor)`. The app does not pass
+  a request object.
+- Capability `isInLibrary`: `mangayomi.has("isInLibrary")` and
+  `this.hasApi("isInLibrary")` are true in this build.
+  `mangayomi.isInLibrary(url)` returns whether this source URL is saved in the
+  library. Use the URL as received, before normalizing it. The call cannot read
+  another entry or source. An older app has neither the flag nor the helper.
 - Con `episodeResume`, **`mangayomi.episodeResume(url)`** restituisce, dentro
   `getDetail`, il cursore di ripresa per la stessa voce o `null`. In `getEpisodes`
-  usare il terzo argomento. Con `isInLibrary`, **`mangayomi.isInLibrary(url)`**
-  indica se la voce aperta dalla fonte è salvata. Usare l'URL ricevuto, prima
-  di normalizzarlo. Le chiamate non danno accesso ad altre voci o fonti.
+  usare il terzo argomento.
 - Restituire un `id` stabile e la stessa `url` dei blocchi video. `dateUpload`
   è un numero di millisecondi come stringa; `oldestFirst` inverte l'ordine
   cronologico del caricamento progressivo quando l'utente lo richiede.

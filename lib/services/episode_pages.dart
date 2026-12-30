@@ -166,11 +166,14 @@ Future<void> rememberFirstEpisodePage(
   final id = manga.id!;
   if ((first.pageError ?? '').isNotEmpty) throw Exception(first.pageError);
   final saved = episodePageCursors[id];
+  // A refresh with no cursor must not replace a continuation already saved.
   final resuming =
       saved != null &&
-      first.autoContinue &&
-      episodePageStore.get(id)?.autoContinue == true;
-  if (!first.autoContinue &&
+      (saved.page > 1 ||
+          saved.hasNext ||
+          episodePageStore.get(id)?.autoContinue == true);
+  if (!resuming &&
+      !first.autoContinue &&
       !episodeCursorShouldAdoptFirstPage(
         isInit: isInit,
         savedPage: saved?.page,

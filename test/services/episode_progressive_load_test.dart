@@ -169,7 +169,15 @@ void main() {
           cancelToken,
         }) async {
           supplementary++;
-          expect(cursor, supplementary == 1 ? 'primo' : 'ultimo');
+          // Continuation keeps the saved cursor. Refresh asks with no cursor.
+          expect(
+            cursor,
+            supplementary == 1
+                ? 'primo'
+                : supplementary == 2
+                ? 'ultimo'
+                : null,
+          );
           return MEpisodePage(
             episodes: supplementary == 1 ? [] : [_video('1'), _video('3')],
             autoContinue: true,
@@ -234,7 +242,7 @@ void main() {
     expect(await more(), isFalse);
     await refresh(false);
     expect(reads, 3);
-    expect(supplementary, 2);
+    expect(supplementary, 3);
     expect(episodePageCursors[1]?.cursor, 'finito');
     expect(episodePageCursors[1]?.hasNext, isFalse);
     final rows = await chapterRepository.getAllByMangaIds([1]);
@@ -626,8 +634,8 @@ class DefaultExtension extends MProvider {
       expect(stored.map((c) => c.url).toSet(), {'/v/1', '/v/9'});
       final watched = stored.firstWhere((c) => c.url == '/v/1');
       expect(watched.isRead, isTrue);
-      expect(episodePageCursors[1]?.page, 1);
-      expect(episodePageCursors[1]?.hasNext, isTrue);
+      expect(episodePageCursors[1]?.page, 2);
+      expect(episodePageCursors[1]?.hasNext, isFalse);
     },
   );
 

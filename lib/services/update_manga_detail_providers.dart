@@ -98,18 +98,28 @@ Future<dynamic> updateMangaDetail(
         ? await ref.refresh(detail.future)
         : await ref.read(detail.future);
     if (cancelToken.isCancelled) return;
-    // Se getDetail ha già chiamato getEpisodes, usa la pagina inclusa. Altrimenti
-    // rimane il contratto posizionale, incluso null per un metodo assente.
-    final MEpisodePage? firstEpisodePage =
-        getManga.episodePage ??
-        await episodePageRequest(
-          url: manga.link!,
-          page: 1,
-          cursor: stored?.autoContinue == true ? stored?.cursor : null,
-          source: source,
-          proxyServer: ref.read(androidProxyServerStateProvider),
-          cancelToken: cancelToken,
-        );
+    // Refresh of a saved list asks once with no cursor so new rows can merge.
+    // The saved continuation cursor stays unless the page returns resumeCursor.
+    // A first open may use the page already included in getDetail.
+    final refreshWithoutCursor = !isInit && stored != null;
+    final MEpisodePage? firstEpisodePage = refreshWithoutCursor
+        ? await episodePageRequest(
+            url: manga.link!,
+            page: 1,
+            cursor: null,
+            source: source,
+            proxyServer: ref.read(androidProxyServerStateProvider),
+            cancelToken: cancelToken,
+          )
+        : getManga.episodePage ??
+              await episodePageRequest(
+                url: manga.link!,
+                page: 1,
+                cursor: null,
+                source: source,
+                proxyServer: ref.read(androidProxyServerStateProvider),
+                cancelToken: cancelToken,
+              );
     if (cancelToken.isCancelled) return;
     if (firstEpisodePage != null) getManga.chapters = firstEpisodePage.episodes;
 
