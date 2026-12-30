@@ -1,9 +1,12 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:isar_community/isar.dart';
 import 'package:mangayomi/eval/javascript/service.dart';
 import 'package:mangayomi/eval/model/source_preference.dart';
+import 'package:mangayomi/eval/model/filter.dart';
+import 'package:mangayomi/services/saved_source_filters.dart';
 import 'package:mangayomi/main.dart';
 import 'package:mangayomi/models/source.dart';
 import 'package:mangayomi/repositories/db_write_queue.dart';
@@ -73,6 +76,29 @@ class DefaultExtension extends MProvider {
     await dbWriteQueue.run(() async {});
     await isar.close(deleteFromDisk: true);
     if (directory.existsSync()) directory.deleteSync(recursive: true);
+  });
+
+  test('139: due applicazioni immediate dello stesso filtro lasciano un solo valore persistente', () async {
+    CheckBoxFilter filtro(bool attivo) =>
+        CheckBoxFilter(null, 'Scelta', 'prova', 'CheckBox', state: attivo);
+    final sblocco = Completer<void>();
+    final occupata = dbWriteQueue.run(() => sblocco.future);
+    final salvataggi = Future.wait([
+      saveSourceFilters(1064, [filtro(true)]),
+      saveSourceFilters(1064, [filtro(false)]),
+    ]);
+    try {
+      expect(sourceHasSavedFilters(1064), isFalse);
+    } finally {
+      sblocco.complete();
+      await occupata;
+      await salvataggi;
+    }
+    final valori = await isar.sourcePreferenceStringValues.where().findAll();
+    expect(valori.length, 1);
+    expect(sourceHasSavedFilters(1064), isTrue);
+    final salvato = restoreSourceFilters(1064, [filtro(true)]);
+    expect((salvato.single as CheckBoxFilter).state, isFalse);
   });
 
   test('a source reading a setting in its headers can be installed', () {

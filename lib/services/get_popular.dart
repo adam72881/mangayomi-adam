@@ -46,7 +46,11 @@ Future<MPages?> getPopular(
       proxyServer: ref.read(androidProxyServerStateProvider),
       cancelToken: cancelToken,
     );
-    if (pages != null) listingPageCache.set(cacheKey, pages);
+    if (cancelToken.isCancelled) throw const IsolateCallCancelled();
+    if (pages == null) {
+      throw StateError('Nessuna risposta dalla fonte. Riprova.');
+    }
+    listingPageCache.set(cacheKey, pages);
     return pages;
   } finally {
     releaseKeepAlive();

@@ -20,6 +20,8 @@ class FilterSheetBody extends StatelessWidget {
     required this.onApply,
     required this.resetLabel,
     required this.applyLabel,
+    this.errorText,
+    this.onRetry,
   });
 
   final List<dynamic> filters;
@@ -28,6 +30,8 @@ class FilterSheetBody extends StatelessWidget {
   final VoidCallback onApply;
   final String resetLabel;
   final String applyLabel;
+  final String? errorText;
+  final VoidCallback? onRetry;
 
   @override
   Widget build(BuildContext context) {
@@ -60,6 +64,23 @@ class FilterSheetBody extends StatelessWidget {
               ],
             ),
           ),
+          if (errorText != null)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: ShioriSpace.s16),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      errorText!,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: context.shiori.caption,
+                    ),
+                  ),
+                  TextButton(onPressed: onRetry, child: const Text('Riprova')),
+                ],
+              ),
+            ),
           const Divider(height: 1),
           Flexible(
             child: FilterWidget(filterList: filters, onChanged: onChanged),
@@ -231,10 +252,18 @@ class _SeachFormTextFieldWidgetState extends State<SeachFormTextFieldWidget> {
 
   late final _controller = TextEditingController(text: widget.text);
   @override
-  Widget build(BuildContext context) {
-    if (widget.text.isEmpty) {
-      _controller.clear();
+  void didUpdateWidget(SeachFormTextFieldWidget oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_controller.text != widget.text) {
+      _controller.value = TextEditingValue(
+        text: widget.text,
+        selection: TextSelection.collapsed(offset: widget.text.length),
+      );
     }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.symmetric(
         horizontal: ShioriSpace.s16,

@@ -19,4 +19,4 @@ const Duration sourceCallHostTimeout = Duration(seconds: 125);
 
 /// After a cancel, how long the host waits for the worker to abort before it
 /// replaces that worker.
-const Duration sourceCallCancelGrace = Duration(seconds: 3);
+const Duration sourceCallCancelGrace = Duration(milliseconds: 950);

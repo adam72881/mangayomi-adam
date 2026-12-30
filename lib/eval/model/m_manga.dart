@@ -1,4 +1,5 @@
 import 'package:mangayomi/eval/model/m_chapter.dart';
+import 'package:mangayomi/eval/model/m_episode_page.dart';
 import 'package:mangayomi/models/manga.dart';
 import 'package:mangayomi/utils/extensions/string_extensions.dart';
 
@@ -21,6 +22,9 @@ class MManga {
 
   List<MChapter>? chapters;
 
+  // Solo tra estensione e aggiornamento; non modifica lo schema della libreria.
+  MEpisodePage? episodePage;
+
   String? kind;
 
   int? videoCount;
@@ -40,6 +44,7 @@ class MManga {
     this.status = Status.unknown,
     this.description,
     this.chapters,
+    this.episodePage,
     this.kind,
     this.videoCount,
     this.imageCount,
@@ -47,6 +52,9 @@ class MManga {
   });
 
   factory MManga.fromJson(Map<String, dynamic> json) {
+    final first = json['episodePage'] is Map
+        ? MEpisodePage.fromJson(Map<String, dynamic>.from(json['episodePage']))
+        : null;
     return MManga(
       name: json['name'],
       link: json['link'],
@@ -67,11 +75,18 @@ class MManga {
       videoCount: (json['videoCount'] as num?)?.toInt(),
       imageCount: (json['imageCount'] as num?)?.toInt(),
       hasDiscussion: json['hasDiscussion'] == true,
-      chapters: json['chapters'] != null
-          ? (json['chapters'] as List).map((e) => MChapter.fromJson(e)).toList()
-          : json['episodes'] != null
-          ? (json['episodes'] as List).map((e) => MChapter.fromJson(e)).toList()
-          : [],
+      episodePage: first,
+      chapters:
+          first?.episodes ??
+          (json['chapters'] != null
+              ? (json['chapters'] as List)
+                    .map((e) => MChapter.fromJson(e))
+                    .toList()
+              : json['episodes'] != null
+              ? (json['episodes'] as List)
+                    .map((e) => MChapter.fromJson(e))
+                    .toList()
+              : []),
     );
   }
   Map<String, dynamic> toJson() {

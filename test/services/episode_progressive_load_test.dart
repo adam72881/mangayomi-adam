@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:isar_community/isar.dart';
 import 'package:mangayomi/eval/model/m_chapter.dart';
 import 'package:mangayomi/eval/model/m_episode_page.dart';
+import 'package:mangayomi/eval/javascript/service.dart';
 import 'package:mangayomi/eval/model/m_manga.dart';
 import 'package:mangayomi/main.dart' as app;
 import 'package:mangayomi/models/chapter.dart';
@@ -20,7 +21,9 @@ import 'package:mangayomi/models/update.dart';
 import 'package:mangayomi/repositories/chapter_repository.dart';
 import 'package:mangayomi/services/episode_page_store.dart';
 import 'package:mangayomi/services/episode_pages.dart';
+import 'package:mangayomi/utils/extensions/manga_extensions.dart';
 import 'package:mangayomi/services/get_detail.dart';
+import 'package:mangayomi/services/forum/forum_video.dart';
 import 'package:mangayomi/services/isolate_cancel.dart';
 import 'package:mangayomi/services/missing_cover_fetcher.dart';
 import 'package:mangayomi/services/update_manga_detail_providers.dart';
@@ -114,6 +117,346 @@ void main() {
     await db.close(deleteFromDisk: true);
     await directory.delete(recursive: true);
     PathProviderPlatform.instance = previousPaths;
+  });
+
+  test('139: una pagina inclusa nella scheda, ripresa a freddo e nuovo controllo dopo ore', () async {
+    var reads = 0;
+    var supplementary = 0;
+    final container = ProviderContainer(
+      overrides: [
+        getDetailProvider.overrideWith((ref, args) async {
+          reads++;
+          return MManga.fromJson({
+            'name': 'Album',
+            'link': '/album',
+            'hasDiscussion': true,
+            'episodePage': {
+              'episodes': [
+                {
+                  'name': 'Video 1',
+                  'id': '1',
+                  'url': '/v/1',
+                  'dateUpload': '1000',
+                },
+                if (reads > 1)
+                  {
+                    'name': 'Video 2',
+                    'id': '2',
+                    'url': '/v/2',
+                    'dateUpload': '2000',
+                  },
+              ],
+              'autoContinue': true,
+              'pagesDone': 1,
+              'pagesTotal': 3,
+              'hasNextPage': true,
+              'partial': true,
+              'cursor': 'primo',
+              'nextDelayMs': 5000,
+            },
+          });
+        }),
+      ],
+    );
+    addTearDown(container.dispose);
+    episodePageRequest =
+        ({
+          required url,
+          required page,
+          cursor,
+          required source,
+          required proxyServer,
+          cancelToken,
+        }) async {
+          supplementary++;
+          expect(cursor, supplementary == 1 ? 'primo' : 'ultimo');
+          return MEpisodePage(
+            episodes: supplementary == 1 ? [] : [_video('1'), _video('3')],
+            autoContinue: true,
+            hasNextPage: supplementary == 1,
+            cursor: supplementary == 1 ? 'ultimo' : 'finito',
+            pagesDone: supplementary + 1,
+            pagesTotal: 3,
+            partial: supplementary == 1,
+          );
+        };
+    Future<void> refresh(bool init) async {
+      await container.refresh(
+        updateMangaDetailProvider(
+          mangaId: 1,
+          isInit: init,
+          showToast: false,
+        ).future,
+      );
+    }
+
+    Future<bool> more() =>
+        loadNextEpisodePage(manga: manga, source: source, proxyServer: '');
+    await refresh(true);
+    expect(reads, 1);
+    expect(supplementary, 0);
+    expect(episodePageStore.get(1)?.nextDelayMs, 5000);
+    final item = (await chapterRepository.getAllByMangaIds([1])).single;
+    db.writeTxnSync(
+      () => db.chapters.putSync(
+        item
+          ..isRead = true
+          ..lastPageRead = '34',
+      ),
+    );
+    await refresh(true);
+    expect(reads, 1);
+    expect(await more(), isTrue);
+    expect(episodePageStore.get(1)?.pagesDone, 2);
+    expect(episodePageStore.resumeFor(2, '/album'), isNull);
+    expect(episodePageStore.resumeFor(1, '/altra'), isNull);
+    expect(episodePageStore.resumeFor(1, '/album'), 'ultimo');
+    final restarted = EpisodePageStore(file: episodePageStore.file);
+    await Future.wait([restarted.load(), restarted.load()]);
+    expect(restarted.get(1)?.pagesDone, 2);
+    expect(restarted.get(1)?.cursor, 'ultimo');
+    final old = DateTime.now()
+        .subtract(const Duration(hours: 8))
+        .millisecondsSinceEpoch;
+    await episodePageStore.put(
+      1,
+      EpisodePageState.fromJson({
+        ...restarted.get(1)!.toJson(),
+        'startedAt': old,
+        'checkedAt': old,
+      }),
+    );
+    episodePageCursors.clear();
+    await refresh(true);
+    expect(reads, 2);
+    expect(episodePageCursors[1]?.cursor, 'ultimo');
+    expect(episodePageCursors[1]?.pagesDone, 2);
+    expect(await more(), isFalse);
+    await refresh(false);
+    expect(reads, 3);
+    expect(supplementary, 2);
+    expect(episodePageCursors[1]?.cursor, 'finito');
+    expect(episodePageCursors[1]?.hasNext, isFalse);
+    final rows = await chapterRepository.getAllByMangaIds([1]);
+    expect(rows.map((c) => c.url), unorderedEquals(['/v/1', '/v/2', '/v/3']));
+    expect(rows.firstWhere((c) => c.extensionId == '1').lastPageRead, '34');
+    expect(rows.firstWhere((c) => c.extensionId == '1').isRead, isTrue);
+    expect(
+      manga.getSortedFilteredChapters(progressive: rows).map((c) => c.url),
+      ['/v/3', '/v/2', '/v/1'],
+    );
+    manga.favorite = false;
+    await restoreEpisodePage(1, manga: manga);
+    expect(episodePageCursors[1], isNull);
+    expect(episodePageStore.get(1), isNull);
+    expect(await chapterRepository.getAllByMangaIds([1]), hasLength(3));
+  });
+
+  test('139: nessuna pagina riavviata se il server restituisce ancora lo stesso cursore', () async {
+    await rememberFirstEpisodePage(
+      manga,
+      MEpisodePage(
+        episodes: [],
+        autoContinue: true,
+        hasNextPage: true,
+        cursor: 'fermo',
+        pagesDone: 6,
+        pagesTotal: 174,
+      ),
+      isInit: true,
+    );
+    episodePageRequest =
+        ({
+          required url,
+          required page,
+          cursor,
+          required source,
+          required proxyServer,
+          cancelToken,
+        }) async => MEpisodePage(
+          episodes: [],
+          autoContinue: true,
+          hasNextPage: true,
+          cursor: 'fermo',
+          pagesDone: 6,
+          pagesTotal: 174,
+        );
+    await expectLater(
+      loadNextEpisodePage(manga: manga, source: source, proxyServer: ''),
+      throwsException,
+    );
+    expect(episodePageStore.get(1)?.failed, isTrue);
+    expect(episodePageStore.get(1)?.cursor, 'fermo');
+    expect(episodePageCursors[1]?.pagesDone, 6);
+  });
+
+  test('139: senza getEpisodes conserva getDetail; un errore reale non diventa una lista vuota', () async {
+    var fail = false;
+    // Come nell'app: nessun secondo tentativo implicito di Riverpod su un errore di rete.
+    final container = ProviderContainer(
+      retry: (_, _) => null,
+      overrides: [
+        getDetailProvider.overrideWith(
+          (ref, args) async => MManga(
+            name: 'Cartella',
+            link: '/album',
+            hasDiscussion: true,
+            chapters: [_video('11')],
+          ),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+    episodePageRequest =
+        ({
+          required url,
+          required page,
+          cursor,
+          required source,
+          required proxyServer,
+          cancelToken,
+        }) async {
+          if (fail) throw Exception('Verifica richiesta');
+          return null;
+        };
+    final detail = updateMangaDetailProvider(
+      mangaId: 1,
+      isInit: false,
+      showToast: false,
+    );
+    await container.read(detail.future);
+    expect((await chapterRepository.getAllByMangaIds([1])).single.url, '/v/11');
+    fail = true;
+    await expectLater(
+      container.refresh(detail.future),
+      throwsA(predicate((e) => e.toString().contains('Verifica richiesta'))),
+    );
+    expect((await chapterRepository.getAllByMangaIds([1])).single.url, '/v/11');
+  });
+
+  test('139: QuickJS vede lo stato solo per la voce aperta e riceve il cursore originale', () async {
+    source.sourceCode = '''
+class DefaultExtension extends MProvider {
+  async getDetail(url) {
+    if (!mangayomi.has('episodesAutoContinue') || !mangayomi.has('episodeResume')) throw new Error('API assenti');
+    if (mangayomi.isInLibrary('/diverso') || mangayomi.episodeResume('/diverso')) throw new Error('Scheda diversa');
+    const first = await this.getEpisodes(url, 1, mangayomi.episodeResume(url));
+    return { name: 'Prova', link: url, hasDiscussion: true, episodePage: first };
+  }
+  async getEpisodes(url, page, cursor) {
+    if (!mangayomi.has('isInLibrary') || !mangayomi.isInLibrary(url)) throw new Error('Voce non salvata');
+    return { episodes: [{name:'Video', id:'id-' + page, url: '/v/' + page}],
+      autoContinue:true, hasNextPage: true, cursor: String(cursor) + '/' + page, pagesDone: page, pagesTotal: 3 };
+  }
+}
+''';
+    final js = JsExtensionService(source)..detailCursor = 'partenza';
+    addTearDown(js.dispose);
+    final info = await js.getDetail('/album');
+    expect(info.episodePage?.cursor, 'partenza/1');
+    expect(info.episodePage?.episodes.single.id, 'id-1');
+    final next = await js.getEpisodes('/album', 2, info.episodePage?.cursor);
+    expect(next?.cursor, 'partenza/1/2');
+  });
+
+  test('139: video dalla Discussione prima degli episodi, poi stessa cronologia e URL', () async {
+    final chapter = await chapterForForumVideo(
+      manga: manga,
+      videoUrl: '/v/11',
+      title: 'Prova',
+      episodeId: '11',
+      thumbnailUrl: 'https://example.test/11.png',
+    );
+    expect(chapter.id, isNotNull);
+    db.writeTxnSync(
+      () => db.chapters.putSync(
+        chapter
+          ..isRead = true
+          ..lastPageRead = '16',
+      ),
+    );
+    final stored = await chapterForForumVideo(
+      manga: manga,
+      videoUrl: '/v/11',
+      episodeId: '11',
+    );
+    expect(stored.id, chapter.id);
+    expect(stored.manga.value?.id, manga.id);
+    await rememberFirstEpisodePage(
+      manga,
+      MEpisodePage(
+        episodes: [],
+        cursor: '2',
+        hasNextPage: true,
+        autoContinue: true,
+      ),
+      isInit: true,
+    );
+    episodePageRequest =
+        ({
+          required url,
+          required page,
+          cursor,
+          required source,
+          required proxyServer,
+          cancelToken,
+        }) async => MEpisodePage(
+          episodes: [_video('11'), _video('12')],
+          cursor: '3',
+          hasNextPage: false,
+          autoContinue: true,
+        );
+    await loadNextEpisodePage(manga: manga, source: source, proxyServer: '');
+    final rows = await chapterRepository.getAllByMangaIds([1]);
+    expect(rows, hasLength(2));
+    expect(
+      rows.singleWhere((row) => row.extensionId == '11').lastPageRead,
+      '16',
+    );
+  });
+
+  test('139: salva le righe valide ma riprova la pagina con album incompleto una sola volta su richiesta', () async {
+    await rememberFirstEpisodePage(
+      manga,
+      MEpisodePage(
+        episodes: [],
+        cursor: 'due',
+        hasNextPage: true,
+        autoContinue: true,
+      ),
+      isInit: true,
+    );
+    var attempts = 0;
+    episodePageRequest =
+        ({
+          required url,
+          required page,
+          cursor,
+          required source,
+          required proxyServer,
+          cancelToken,
+        }) async {
+          attempts++;
+          expect(cursor, 'due');
+          return MEpisodePage(
+            episodes: [_video('3'), if (attempts > 1) _video('4')],
+            cursor: 'tre',
+            autoContinue: true,
+            pageError: attempts == 1 ? 'Album incompleto' : null,
+          );
+        };
+    await expectLater(
+      loadNextEpisodePage(manga: manga, source: source, proxyServer: ''),
+      throwsException,
+    );
+    expect(await chapterRepository.getAllByMangaIds([1]), hasLength(1));
+    expect(episodePageCursors[1]?.cursor, 'due');
+    expect(episodePageCursors[1]?.failed, isTrue);
+    expect(attempts, 1);
+    await loadNextEpisodePage(manga: manga, source: source, proxyServer: '');
+    expect(attempts, 2);
+    expect(episodePageCursors[1]?.failed, isFalse);
+    expect(await chapterRepository.getAllByMangaIds([1]), hasLength(2));
   });
 
   test('first page lands before a slow later page, then more append', () async {

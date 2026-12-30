@@ -15,10 +15,8 @@ bool torrentRetryNeeded({
   required bool playbackStarted,
 }) => playingTorrent && !playbackStarted;
 
-bool playbackHasStarted({
-  required Duration position,
-  required bool playing,
-}) => playing || position > Duration.zero;
+bool playbackHasStarted({required Duration position, required bool playing}) =>
+    playing || position > Duration.zero;
 
 /// Watch time counts only while the picture is actually advancing.
 bool watchTimeShouldAccumulate({
@@ -31,3 +29,17 @@ bool watchTimeShouldAccumulate({
 Duration recoveryResumePosition(Duration positionBeforeError) =>
     positionBeforeError;
 
+/// Questi messaggi riguardano l'avanzamento richiesto e non l'apertura del
+/// flusso. Se il video non parte davvero rimane attivo il controllo di avvio.
+bool isSeekWarning(String message) => RegExp(
+  r'cannot seek in this stream|not seekable|stream is unseekable|force-seekable|seeking (?:is )?not supported',
+  caseSensitive: false,
+).hasMatch(message);
+
+bool playbackFailureStillApplies({
+  required int attempt,
+  required int currentAttempt,
+  required int progress,
+  required int currentProgress,
+  required bool completed,
+}) => attempt == currentAttempt && progress == currentProgress && !completed;

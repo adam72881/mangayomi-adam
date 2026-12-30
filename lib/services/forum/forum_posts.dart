@@ -59,7 +59,12 @@ Future<MForumPage?> loadForumPage({
   ForumPageLoader loader = loadForumPageFromSource,
 }) async {
   if (!refresh) {
-    final cached = forumPageCache.get(sourceId: sourceId, url: url, page: page);
+    final cached = forumPageCache.get(
+      sourceId: sourceId,
+      url: url,
+      page: page,
+      cursor: cursor,
+    );
     if (cached != null) return cached;
   }
   final loaded = await loader(
@@ -70,7 +75,26 @@ Future<MForumPage?> loadForumPage({
     proxyServer: proxyServer,
   );
   if (loaded == null) return null;
-  forumPageCache.set(sourceId: sourceId, url: url, page: page, value: loaded);
+  forumPageCache.set(
+    sourceId: sourceId,
+    url: url,
+    page: page,
+    cursor: cursor,
+    value: loaded,
+  );
+  // La prima richiesta può restituire l'ultima pagina: non equivale al salto alla prima.
+  final actual = loaded.page;
+  if (actual != null &&
+      actual > 0 &&
+      (cursor == null || cursor == '' || cursor == '$actual')) {
+    forumPageCache.set(
+      sourceId: sourceId,
+      url: url,
+      page: actual,
+      cursor: '$actual',
+      value: loaded,
+    );
+  }
   forumPageCursors['$sourceId|$url'] = ForumPageCursor(
     page: loaded.page ?? page,
     cursor: loaded.cursor,
@@ -80,13 +104,35 @@ Future<MForumPage?> loadForumPage({
   return loaded;
 }
 
-/// Cursor to send when asking for [page]. Page 1 never sends a cursor.
+typedef ForumRequest = ({int page, String? cursor});
+
+// Un numero esplicito come cursore distingue il salto alla pagina 1
+// dall'apertura iniziale, anche per le estensioni anteriori alla 139.
+ForumRequest forumJump(int page) => (page: page, cursor: '$page');
+
+ForumRequest? forumContinuation(MForumPage loaded, ForumRequest requested) {
+  if (!loaded.hasNextPage) return null;
+  final current = loaded.page ?? requested.page;
+  final token = loaded.cursor?.trim();
+  final numeric = int.tryParse(token ?? '');
+  if (token != null && token.isNotEmpty && token == requested.cursor) {
+    return null;
+  }
+  final next = numeric != null && numeric != current ? numeric : current + 1;
+  if (next < 1 || (loaded.totalPages != null && next > loaded.totalPages!)) {
+    return null;
+  }
+  return (page: next, cursor: token == '' ? null : token);
+}
+
 String? forumCursorForPage({
   required int page,
   required ForumPageCursor? previous,
 }) {
-  if (page <= 1) return null;
-  if (previous == null) return null;
-  if (previous.page == page - 1) return previous.cursor;
-  return previous.cursor;
+  if (previous == null || !previous.hasNext) return null;
+  final numeric = int.tryParse(previous.cursor ?? '');
+  if (numeric == page || (numeric == null && previous.page + 1 == page)) {
+    return previous.cursor;
+  }
+  return null;
 }

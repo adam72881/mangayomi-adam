@@ -1,4 +1,37 @@
-/// One ordered piece of a forum post.
+/// Primo valore presente, incluse le varianti delle vecchie estensioni.
+String? _firstValue(List<dynamic> values) {
+  for (final value in values) {
+    final text = value?.toString().trim() ?? '';
+    if (text.isNotEmpty) return text;
+  }
+  return null;
+}
+
+String forumDateLabel(String? value) {
+  final raw = value?.trim() ?? '';
+  if (!RegExp(r'^\d{9,13}$').hasMatch(raw)) return raw;
+  final epoch = int.tryParse(raw);
+  if (epoch == null || epoch <= 0) return '';
+  final day = DateTime.fromMillisecondsSinceEpoch(
+    raw.length <= 10 ? epoch * 1000 : epoch,
+  );
+  const months = [
+    'gen',
+    'feb',
+    'mar',
+    'apr',
+    'mag',
+    'giu',
+    'lug',
+    'ago',
+    'set',
+    'ott',
+    'nov',
+    'dic',
+  ];
+  return '${day.day} ${months[day.month - 1]} ${day.year}';
+}
+
 class MForumBlock {
   MForumBlock({
     required this.type,
@@ -8,6 +41,7 @@ class MForumBlock {
     this.author,
     this.title,
     this.thumbnailUrl,
+    this.episodeId,
     this.children = const [],
   });
 
@@ -19,18 +53,26 @@ class MForumBlock {
   final String? author;
   final String? title;
   final String? thumbnailUrl;
+  final String? episodeId;
   final List<MForumBlock> children;
 
   factory MForumBlock.fromJson(Map<String, dynamic> json) {
     final rawChildren = json['blocks'] ?? json['children'];
+    final episode = json['episode'] is Map ? json['episode'] as Map : const {};
+    final rawType = (json['type'] ?? json['kind'] ?? 'text').toString();
     return MForumBlock(
-      type: (json['type'] ?? json['kind'] ?? 'text').toString(),
+      type: rawType == 'album' ? 'link' : rawType,
       text: json['text']?.toString(),
       html: json['html']?.toString(),
-      url: json['url']?.toString(),
+      url: _firstValue([json['url'], episode['url'], json['originalUrl']]),
       author: json['author']?.toString(),
-      title: json['title']?.toString(),
-      thumbnailUrl: (json['thumbnailUrl'] ?? json['imageUrl'])?.toString(),
+      title: _firstValue([json['title'], episode['name'], json['name']]),
+      thumbnailUrl: _firstValue([
+        json['thumbnailUrl'],
+        json['imageUrl'],
+        episode['thumbnailUrl'],
+      ]),
+      episodeId: _firstValue([json['episodeId'], episode['id']]),
       children: rawChildren is List
           ? [
               for (final child in rawChildren)
@@ -49,6 +91,7 @@ class MForumBlock {
     if (author != null) 'author': author,
     if (title != null) 'title': title,
     if (thumbnailUrl != null) 'thumbnailUrl': thumbnailUrl,
+    if (episodeId != null) 'episodeId': episodeId,
     if (children.isNotEmpty)
       'blocks': [for (final child in children) child.toJson()],
   };
@@ -98,6 +141,7 @@ class MForumPost {
     this.author,
     this.avatar,
     this.date,
+    this.dateUpload,
     this.text,
     this.html,
     this.blocks = const [],
@@ -110,6 +154,7 @@ class MForumPost {
   final String? author;
   final String? avatar;
   final String? date;
+  final String? dateUpload;
   final String? text;
   final String? html;
   final List<MForumBlock> blocks;
@@ -123,12 +168,14 @@ class MForumPost {
   factory MForumPost.fromJson(Map<String, dynamic> json) {
     final rawBlocks = json['blocks'];
     final rawAttachments = json['attachments'];
-    final id = (json['id'] ?? json['url'] ?? '').toString();
+    final id =
+        _firstValue([json['id'], json['url'], json['originalUrl']]) ?? '';
     return MForumPost(
       id: id,
       author: json['author']?.toString(),
       avatar: (json['avatar'] ?? json['avatarUrl'])?.toString(),
-      date: (json['date'] ?? json['dateUpload'])?.toString(),
+      date: _firstValue([json['date'], json['dateUpload']]),
+      dateUpload: json['dateUpload']?.toString(),
       text: json['text']?.toString(),
       html: json['html']?.toString(),
       blocks: rawBlocks is List
@@ -145,7 +192,7 @@ class MForumPost {
                   MForumAttachment.fromJson(Map<String, dynamic>.from(item)),
             ]
           : const [],
-      url: json['url']?.toString(),
+      url: _firstValue([json['url'], json['originalUrl']]),
       error: json['error']?.toString(),
     );
   }
@@ -155,6 +202,7 @@ class MForumPost {
     if (author != null) 'author': author,
     if (avatar != null) 'avatar': avatar,
     if (date != null) 'date': date,
+    if (dateUpload != null) 'dateUpload': dateUpload,
     if (text != null) 'text': text,
     if (html != null) 'html': html,
     if (blocks.isNotEmpty) 'blocks': [for (final b in blocks) b.toJson()],
@@ -163,6 +211,19 @@ class MForumPost {
     if (url != null) 'url': url,
     if (error != null) 'error': error,
   };
+
+  MForumBlock? videoFor(String url) {
+    MForumBlock? find(List<MForumBlock> items) {
+      for (final item in items) {
+        if (item.isVideo && item.url == url) return item;
+        final child = find(item.children);
+        if (child != null) return child;
+      }
+      return null;
+    }
+
+    return find(blocks);
+  }
 
   bool get hasVideo {
     if (blocks.any(_blockHasVideo)) return true;
@@ -186,11 +247,14 @@ class MForumPost {
 
   String get plainText {
     final buffer = StringBuffer();
-    if ((text ?? '').trim().isNotEmpty) buffer.writeln(text!.trim());
+    // Il testo riassuntivo spesso duplica i blocchi già presenti.
     for (final block in blocks) {
       _collectText(block, buffer);
     }
-    return buffer.toString().trim();
+    final fromBlocks = buffer.toString().trim();
+    if (fromBlocks.isNotEmpty) return fromBlocks;
+    if (blocks.any((b) => b.type == 'link' || b.type == 'spoiler')) return '';
+    return (text ?? '').trim();
   }
 }
 
@@ -209,6 +273,10 @@ String? _firstVideoUrl(MForumBlock block) {
 }
 
 void _collectText(MForumBlock block, StringBuffer buffer) {
+  if (block.isVideo ||
+      const {'link', 'image', 'embed', 'spoiler'}.contains(block.type)) {
+    return;
+  }
   final value = (block.text ?? '').trim();
   if (value.isNotEmpty) buffer.writeln(value);
   for (final child in block.children) {
@@ -244,8 +312,8 @@ class MForumPage {
           : const [],
       hasNextPage: json['hasNextPage'] == true,
       cursor: json['cursor']?.toString(),
-      page: (json['page'] as num?)?.toInt(),
-      totalPages: (json['totalPages'] as num?)?.toInt(),
+      page: int.tryParse('${json['page']}'),
+      totalPages: int.tryParse('${json['totalPages'] ?? json['pagesTotal']}'),
     );
   }
 

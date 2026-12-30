@@ -5,10 +5,34 @@ import 'package:flutter_qjs/flutter_qjs.dart';
 import 'package:mangayomi/models/source.dart';
 import 'package:mangayomi/app_build.dart';
 import 'package:mangayomi/services/extension_cache.dart';
+import 'package:mangayomi/repositories/manga_repository.dart';
 
 /// Optional APIs a source can call: capability flags and a small cache.
-void installJsAdvancedApi(JavascriptRuntime runtime, Source source) {
+void installJsAdvancedApi(
+  JavascriptRuntime runtime,
+  Source source, {
+  String? Function()? currentEntry,
+  String? Function()? resumeCursor,
+}) {
   final sourceId = source.id ?? 0;
+  // Nessuna interrogazione arbitraria della libreria da parte del codice esterno.
+  bool matches(dynamic args) =>
+      source.id != null &&
+      args is List &&
+      args.isNotEmpty &&
+      args[0] is String &&
+      args[0] != '' &&
+      args[0] == currentEntry?.call();
+  runtime.onMessage(
+    'entry_saved',
+    (dynamic args) =>
+        matches(args) &&
+        mangaRepository.inSourceLibrary(sourceId, args[0] as String),
+  );
+  runtime.onMessage(
+    'entry_cursor',
+    (dynamic args) => matches(args) ? resumeCursor?.call() : null,
+  );
   runtime.onMessage('cache_get', (dynamic args) {
     return extensionCache.get(sourceId, '${args[0]}');
   });
@@ -52,10 +76,21 @@ globalThis.mangayomi = {
     "partialEpisodes",
     "stableEpisodeIds",
     "dependentFilters",
-    "forumPosts"
+    "forumPosts",
+    "browserVerification",
+    "forumCursor",
+    "episodesAutoContinue",
+    "isInLibrary",
+    "episodeResume"
   ],
   has: function (name) {
     return this.features.indexOf(name) >= 0;
+  },
+  isInLibrary: function (url) {
+    return sendMessage("entry_saved", JSON.stringify([url])) === true;
+  },
+  episodeResume: function (url) {
+    return sendMessage("entry_cursor", JSON.stringify([url])) || null;
   },
   cache: {
     get: function (key) {
@@ -72,5 +107,7 @@ globalThis.mangayomi = {
     }
   }
 };
+// Il risultato di evaluate non deve trattenere le funzioni di mangayomi.
+void 0;
 ''');
 }

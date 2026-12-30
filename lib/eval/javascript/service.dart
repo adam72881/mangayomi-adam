@@ -32,6 +32,8 @@ class JsExtensionService implements ExtensionService {
   @override
   late Source source;
   bool _isInitialized = false;
+  String? _currentEntry;
+  String? detailCursor;
   late JsDomSelector _jsDomSelector;
 
   JsExtensionService(this.source);
@@ -47,7 +49,12 @@ class JsExtensionService implements ExtensionService {
     JsPreferences(runtime, source).init();
     // After Client and Document exist: fetch uses Client, DOMParser uses Document.
     installJsPolyfills(runtime);
-    installJsAdvancedApi(runtime, source);
+    installJsAdvancedApi(
+      runtime,
+      source,
+      currentEntry: () => _currentEntry,
+      resumeCursor: () => detailCursor,
+    );
     final sourceJson = jsonEncode(source.toMSource().toJson());
 
     runtime.evaluate('''
@@ -154,6 +161,7 @@ async function jsonStringify(fn) {
     _throwIfError(
       runtime.evaluate('''${source.sourceCode}
 var extention = new DefaultExtension();
+void 0;
 '''),
       'loading the source',
     );
@@ -221,6 +229,7 @@ var extention = new DefaultExtension();
     int page,
     String? cursor,
   ) async {
+    _currentEntry = url;
     _init();
     // Sources that never overrode the base method must not pay for a call.
     final custom = runtime.evaluate(
@@ -245,7 +254,7 @@ var extention = new DefaultExtension();
   bool supportsForumPosts() {
     _init();
     final custom = runtime.evaluate(
-      'extention.getForumPosts !== MProvider.prototype.getForumPosts',
+      'typeof extention.getForumPosts === "function" && extention.getForumPosts !== MProvider.prototype.getForumPosts',
     );
     return custom.stringResult == 'true';
   }
@@ -258,7 +267,7 @@ var extention = new DefaultExtension();
   ) async {
     _init();
     final custom = runtime.evaluate(
-      'extention.getForumPosts !== MProvider.prototype.getForumPosts',
+      'typeof extention.getForumPosts === "function" && extention.getForumPosts !== MProvider.prototype.getForumPosts',
     );
     if (custom.stringResult != 'true') return null;
     try {
@@ -325,6 +334,13 @@ var extention = new DefaultExtension();
     } catch (_) {
       return null;
     }
+  }
+
+  Future<String?> browseCover(String url) async {
+    final cover = await generatedCover(url);
+    // Non aprire una discussione con tutti i suoi album per riempire una miniatura.
+    if (cover != null || supportsForumPosts()) return cover;
+    return (await getDetail(url)).imageUrl;
   }
 
   Future<String?> generatedCover(String url) async {
@@ -411,6 +427,7 @@ var extention = new DefaultExtension();
 
   @override
   Future<MManga> getDetail(String url) async {
+    _currentEntry = url;
     return MManga.fromJson(
       await _extensionCallAsync('getDetail(${jsonEncode(url)})'),
     );
@@ -490,19 +507,33 @@ var extention = new DefaultExtension();
   }
 
   Future<FilterList> getFilterListAsync({Map<String, dynamic>? context}) async {
+    _init();
+    final custom = runtime.evaluate(
+      'typeof extention.getFilterList === "function" && extention.getFilterList !== MProvider.prototype.getFilterList',
+    );
+    if (custom.stringResult != 'true') return FilterList([]);
+    final filters = context?['filters'];
+    final payload = {
+      'filters': filters is List
+          ? filterValuesListToJson(filters)
+          : filters ?? const [],
+    };
     try {
-      final filters = context?['filters'];
-      final payload = {
-        'filters': filters is List
-            ? filterValuesListToJson(filters)
-            : filters ?? const [],
-      };
       final raw = await _extensionCallAsync<dynamic>(
         'getFilterList(${jsonEncode(payload)})',
       );
-      if (raw is List) return FilterList(fromJsonFilterValuesToList(raw));
-    } catch (_) {}
-    return getFilterList();
+      if (raw == null) return FilterList([]);
+      if (raw is! List) {
+        throw const FormatException(
+          'La fonte non ha restituito un elenco di filtri.',
+        );
+      }
+      return FilterList(fromJsonFilterValuesToList(raw));
+    } catch (error) {
+      if (isNotImplementedError(error.toString())) return FilterList([]);
+      // Non richiamare il metodo in modo sincrono dopo un errore o un annullamento.
+      rethrow;
+    }
   }
 
   @override

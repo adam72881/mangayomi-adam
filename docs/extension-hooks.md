@@ -2,7 +2,7 @@
 
 This file is the contract for a JavaScript extension on Mangayomi **0.9.98**
 (API version **4**). Every statement below was checked against the app code
-on this branch. Build number **0.9.98+136**.
+on this branch. Build number **0.9.98+139**. Per le novità della 139, vedi la sezione 17.
 
 An extension written for upstream Mangayomi 0.9.97 still runs. Extra
 arguments are ignored by an older function signature. The class name must be
@@ -1373,3 +1373,94 @@ async getForumPosts(url, page, cursor) {
   };
 }
 ```
+
+## 17. Novità facoltative di Mangayomi 0.9.98+139 (API 4)
+
+I metodi già esistenti conservano la stessa firma. La presenza di `mangayomi`
+e la capacità specifica vanno controllate prima dell'uso. Sulla 138 o sulla
+TV, se manca la capacità, continuare a restituire il risultato classico.
+
+```javascript
+function disponibile(nome) {
+  return typeof mangayomi !== "undefined" && mangayomi &&
+    typeof mangayomi.has === "function" && mangayomi.has(nome);
+}
+```
+
+### Elenchi e verifica del sito
+
+`getFilterList(context)` può essere asincrono. Il foglio mostra le opzioni già
+note mentre aggiorna le dipendenze. `context.filters` è una copia delle scelte:
+modificarla non equivale ad applicare il filtro. **Applica** avvia una ricerca
+senza aspettare il salvataggio. Un errore reale va segnalato, non convertito in
+una lista vuota. Una copertina mancante su una fonte con `getForumPosts` non
+provoca il caricamento dell'intera discussione: usare `getCover` se disponibile.
+
+`browserVerification` indica la gestione di una verifica esplicita da parte
+dell'app, non la garanzia che il sito consenta l'accesso. Il controllo non si
+identifica con un generico 403. Se il sito richiede un intervento, segnalare
+`NEEDS_USER_VERIFICATION` seguito dall'indirizzo HTTPS della pagina di verifica
+sull'origine dichiarata in `baseUrl` o `apiUrl`, senza segreti. Per una richiesta
+in primo piano l'utente può aprire il sito e completare personalmente la verifica.
+Alla chiusura l'app ripete la chiamata una volta, anche a cookie invariati.
+Un altro rifiuto resta visibile. Niente avvisi generati da immagini o filtri
+caricati in secondo piano. Non registrare cookie, credenziali o URL firmati.
+
+### Video a pagine e ripresa
+
+`getEpisodes(url, page, cursor)` usa ancora tre argomenti posizionali. Se è
+assente o restituisce `null`, valgono gli episodi di `getDetail`. Se
+`episodesAutoContinue` è presente, è possibile includere direttamente la prima
+pagina in **`getDetail(url).episodePage`**: in tal caso l'app non richiama
+`getEpisodes` per quella pagina. Non includere una seconda copia degli episodi.
+
+```javascript
+{
+  episodes: [{id: "v-38", name: "Video 38", url: "/video/38", dateUpload: "1710000000000"}],
+  cursor: "prossima-pagina",
+  hasNextPage: true,
+  partial: true,
+  pagesDone: 2,
+  pagesTotal: 12,
+  autoContinue: true,
+  nextDelayMs: 5000,
+  oldestFirst: false
+}
+```
+
+- Con `autoContinue: true` l'app chiede una sola pagina alla volta finché
+  `hasNextPage` è vero e la scheda Video è visibile in primo piano. L'attesa
+  `nextDelayMs` parte dopo il completamento: predefinita 1500 ms, da 0 a 60000.
+  Le altre fonti mantengono il caricamento manuale. Pausa, Discussione, lettore
+  e passaggio in secondo piano sospendono le richieste successive.
+- Il cursore è una stringa opaca: deve avanzare anche se una pagina leggibile
+  non contiene video. In caso di errore lanciare un'eccezione; se sono disponibili
+  alcune righe valide si può restituire anche `pageError` con un messaggio in
+  italiano. L'app salva le righe valide, conserva il punto precedente e propone
+  **Riprova**. Non includere nel cursore URL firmati o dati di accesso.
+- Alla riapertura la prima chiamata può controllare solo le novità. Il cursore e
+  i contatori esistenti restano invariati, anche per una lista completa, salvo
+  `resumeCursor` esplicito nella prima risposta. In quel caso fornire anche
+  `hasNextPage`, `pagesDone` e `pagesTotal` aggiornati. Per le pagine successive
+  vale `cursor`. Solo le voci in libreria conservano la ripresa automatica senza
+  scadenza. Per le altre la durata è di un'ora dall'inizio della lettura; la
+  scadenza del cursore non cancella cronologia o episodi salvati.
+- Con `episodeResume`, **`mangayomi.episodeResume(url)`** restituisce, dentro
+  `getDetail`, il cursore di ripresa per la stessa voce o `null`. In `getEpisodes`
+  usare il terzo argomento. Con `isInLibrary`, **`mangayomi.isInLibrary(url)`**
+  indica se la voce aperta dalla fonte è salvata. Usare l'URL ricevuto, prima
+  di normalizzarlo. Le chiamate non danno accesso ad altre voci o fonti.
+- Restituire un `id` stabile e la stessa `url` dei blocchi video. `dateUpload`
+  è un numero di millisecondi come stringa; `oldestFirst` inverte l'ordine
+  cronologico del caricamento progressivo quando l'utente lo richiede.
+
+### Discussione
+
+Con `forumCursor` la prima chiamata `getForumPosts(url, 1, null)` può restituire
+l'ultima pagina. `page` nella risposta è il numero reale; `totalPages` è il
+totale. Con `hasNextPage` vero, `cursor` numerico indica la pagina da leggere
+anche in ordine decrescente. Un salto esplicito alla prima pagina passa `1` e
+la stringa `"1"`, non `null`. Se non ci sono messaggi visibili ma restano pagine,
+restituire comunque il cursore successivo. Per un blocco `video` usare `url`,
+`episodeId`, `title` e, se c'è, `thumbnailUrl`. Nessuna richiesta preventiva
+per ogni messaggio. Le versioni precedenti mantengono la loro numerazione.

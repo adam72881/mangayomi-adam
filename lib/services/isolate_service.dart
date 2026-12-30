@@ -17,6 +17,7 @@ import 'package:mangayomi/services/http/m_client.dart';
 import 'package:mangayomi/services/isolate_cancel.dart';
 import 'package:mangayomi/services/source_call_timeout.dart';
 import 'package:mangayomi/services/source_login.dart';
+import 'package:mangayomi/services/user_verification.dart';
 import 'package:mangayomi/utils/log/log.dart';
 
 export 'package:mangayomi/services/isolate_cancel.dart';
@@ -65,14 +66,16 @@ class _IsolateWorker {
           Logger.add(LoggerLevel.info, logged);
         }
         if (kDebugMode) {
-          print(message.replaceFirst('LoggerLevel.warning:', ''));
+          print(logged.replaceFirst('LoggerLevel.warning:', ''));
         }
       }
     });
 
     sendPort = await completer.future.timeout(
       const Duration(seconds: 5),
-      onTimeout: () => throw StateError('Isolate handshake timed out'),
+      onTimeout: () => throw StateError(
+        'Tempo di attesa scaduto durante l’avvio del motore.',
+      ),
     );
   }
 
@@ -91,7 +94,35 @@ class _IsolateWorker {
     sendPort = null;
     receivePort = null;
     receiveSub = null;
-    isBusy = false;
+  }
+}
+
+typedef BrowseFilters = ({List<dynamic> filters, bool latest});
+
+// La scadenza viene disarmata appena arriva una risposta. Anche in caso di
+// formato inatteso occorre completare il Future: un cast lanciato dal listener
+// lascerebbe la schermata in caricamento senza più alcun timer.
+void completeIsolateReply<T>(Completer<T> result, Object? response) {
+  if (result.isCompleted) return;
+  if (response is! Map) {
+    result.completeError(Exception('Risposta del motore non valida. Riprova.'));
+    return;
+  }
+  if (response['success'] != true) {
+    result.completeError(
+      Exception('${response['error'] ?? 'Richiesta alla fonte non riuscita.'}'),
+    );
+    return;
+  }
+  final data = response['data'];
+  if (data is T) {
+    result.complete(data);
+  } else {
+    result.completeError(
+      FormatException(
+        'Formato della risposta inatteso (${data.runtimeType} invece di $T). Riprova.',
+      ),
+    );
   }
 }
 
@@ -102,23 +133,32 @@ class GetIsolateService {
   final IsolatePoolScheduler _scheduler = IsolatePoolScheduler();
   static const int _poolSize = 4;
 
-  Future<void> start() async {
-    if (!_isRunning) {
-      try {
-        final rootToken = RootIsolateToken.instance;
-        if (rootToken == null) {
-          throw StateError('Isolate root token is not available');
-        }
-        _rootToken = rootToken;
-        for (int i = 0; i < _poolSize; i++) {
-          final worker = _IsolateWorker();
-          await worker.start(rootToken);
-          _workers.add(worker);
-        }
-        _isRunning = true;
-      } catch (_) {
-        await stop();
+  Future<void>? _starting;
+
+  Future<void> start() {
+    if (_isRunning) return Future.value();
+    // Filtri, elenco e copertine condividono un solo avvio a freddo.
+    return _starting ??= _openPool().whenComplete(() => _starting = null);
+  }
+
+  Future<void> _openPool() async {
+    final root = RootIsolateToken.instance;
+    if (root == null) {
+      throw StateError('Motore delle estensioni non disponibile.');
+    }
+    final pending = <_IsolateWorker>[];
+    try {
+      for (int i = 0; i < _poolSize; i++) {
+        final worker = _IsolateWorker();
+        pending.add(worker);
+        await worker.start(root);
       }
+      _workers.addAll(pending);
+      _rootToken = root;
+      _isRunning = true;
+    } catch (_) {
+      await Future.wait(pending.map((worker) => worker.stop()));
+      rethrow;
     }
   }
 
@@ -144,11 +184,12 @@ class GetIsolateService {
         )
         .run(() async {
           isolateData.sendPort.send(receivePort.sendPort);
+          SendPort? activeCall;
           receivePort.listen((message) async {
             if (message is Map) {
               final map = Map<String, dynamic>.from(message);
               if (map['cancel'] == true) {
-                cancelAllExtensionHttp();
+                if (map['cancelFor'] == activeCall) cancelAllExtensionHttp();
                 return;
               }
               final invalidateSourceId = map['invalidateSourceId'];
@@ -158,6 +199,14 @@ class GetIsolateService {
               }
               final responsePort = map['responsePort'] as SendPort?;
               if (responsePort == null) return;
+              activeCall = responsePort;
+              final owner = map['source'] as Source?;
+              final check = SourceBrowserCheck(
+                owner?.name,
+                manualRetry: map['manualRetry'] == true,
+                onStarted: () =>
+                    responsePort.send({'verificationPending': true}),
+              );
               try {
                 final url = map['url'] as String?;
                 final page = map['page'] as int?;
@@ -173,14 +222,17 @@ class GetIsolateService {
                   useLogger = useLoggerValue;
                 }
                 if (source == null) {
-                  throw StateError('Source call is missing its source');
+                  throw StateError('Nessuna fonte selezionata.');
                 }
-                final result = await withExtensionService(
-                  source,
-                  proxyServer ?? '',
-                  (service) async {
+                final result = await check.run(
+                  () => withExtensionService(source, proxyServer ?? '', (
+                    service,
+                  ) async {
                     switch (serviceType) {
                       case 'getDetail':
+                        if (service is JsExtensionService) {
+                          service.detailCursor = query;
+                        }
                         return await service.getDetail(url ?? '');
                       case 'getPopular':
                         return await service.getPopular(
@@ -218,6 +270,11 @@ class GetIsolateService {
                         );
                       case 'getRelated':
                         return await service.getRelated(url ?? '');
+                      case 'browseCover':
+                        if (service is JsExtensionService) {
+                          return service.browseCover(url ?? '');
+                        }
+                        return (await service.getDetail(url ?? '')).imageUrl;
                       case 'getCover':
                         if (service is JsExtensionService) {
                           return await service.generatedCover(url ?? '');
@@ -228,6 +285,16 @@ class GetIsolateService {
                           return await service.generatedThumbnail(url ?? '');
                         }
                         return null;
+                      case 'browseFilters':
+                        final options = service is JsExtensionService
+                            ? await service.getFilterListAsync(
+                                context: {'filters': filterList ?? const []},
+                              )
+                            : service.getFilterList();
+                        return (
+                          filters: options.filters,
+                          latest: service.supportsLatest,
+                        );
                       case 'getFilterListContext':
                         if (service is JsExtensionService) {
                           return (await service.getFilterListAsync(
@@ -277,14 +344,20 @@ class GetIsolateService {
                         await service.logout();
                         return true;
                       default:
-                        throw Exception('Unknown service type: $serviceType');
+                        throw Exception(
+                          'Operazione non riconosciuta: $serviceType',
+                        );
                     }
-                  },
+                  }),
                 );
                 responsePort.send({'success': true, 'data': result});
               } catch (e) {
-                responsePort.send({'success': false, 'error': e.toString()});
+                responsePort.send({
+                  'success': false,
+                  'error': check.failure(e, owner?.baseUrl, api: owner?.apiUrl),
+                });
               } finally {
+                activeCall = null;
                 useLogger = false;
               }
             } else if (message == 'dispose') {
@@ -303,44 +376,38 @@ class GetIsolateService {
     IsolateCancelToken? cancelToken,
   ) async {
     if (!_isRunning) {
-      throw Exception('Isolate service not running');
+      throw Exception('Motore delle estensioni non disponibile.');
     }
     await _scheduler.acquire(priority, cancelToken: cancelToken);
+    _IsolateWorker? selected;
     try {
-      for (final worker in _workers) {
-        if (!worker.isBusy) {
-          if (!worker.isAlive) {
-            await _restartWorker(worker, releaseScheduler: false);
-          }
-          if (!worker.isAlive) {
-            throw StateError('Isolate worker failed to start');
-          }
-          worker.isBusy = true;
-          worker.priority = priority;
-          return worker;
+      if (cancelToken?.isCancelled ?? false) throw const IsolateCallCancelled();
+      final free = _workers.where((worker) => !worker.isBusy);
+      selected =
+          free.where((worker) => worker.isAlive).firstOrNull ??
+          free.firstOrNull;
+      if (selected == null) {
+        throw StateError('Nessun motore disponibile. Riprova.');
+      }
+      selected.isBusy = true;
+      selected.priority = priority;
+      if (!selected.isAlive) {
+        selected = await _restartWorker(selected, releaseScheduler: false);
+        if (!selected.isAlive) {
+          throw StateError('Riavvio del motore non riuscito.');
         }
       }
-      // Scheduler granted a slot, so a worker must be free unless one died
-      // while marked busy. Repair and take the first live worker.
-      for (var i = 0; i < _workers.length; i++) {
-        final worker = _workers[i];
-        if (!worker.isAlive) {
-          await _restartWorker(worker, releaseScheduler: false);
-        }
-        if (worker.isAlive && !worker.isBusy) {
-          worker.isBusy = true;
-          worker.priority = priority;
-          return worker;
-        }
-      }
-      throw StateError('No isolate worker is available');
-    } catch (error) {
+      // Annullamento o scadenza mentre il motore veniva riavviato.
+      if (cancelToken?.isCancelled ?? false) throw const IsolateCallCancelled();
+      return selected;
+    } catch (_) {
+      selected?.isBusy = false;
       _scheduler.release(priority);
       rethrow;
     }
   }
 
-  Future<void> _restartWorker(
+  Future<_IsolateWorker> _restartWorker(
     _IsolateWorker worker, {
     bool releaseScheduler = true,
   }) async {
@@ -368,15 +435,18 @@ class GetIsolateService {
       }
     }
     replacement ??= _IsolateWorker();
-    if (index >= 0) {
+    replacement.isBusy = !releaseScheduler;
+    replacement.priority = priority;
+    if (_isRunning &&
+        index >= 0 &&
+        index < _workers.length &&
+        identical(_workers[index], worker)) {
       _workers[index] = replacement;
-    } else {
-      _workers.add(replacement);
+    } else if (replacement.isAlive) {
+      await replacement.stop();
     }
-    if (releaseScheduler) {
-      replacement.isBusy = false;
-      _scheduler.release(priority);
-    }
+    if (releaseScheduler) _scheduler.release(priority);
+    return replacement;
   }
 
   void _releaseWorker(_IsolateWorker worker) {
@@ -407,10 +477,22 @@ class GetIsolateService {
     final runsInIsolate =
         language == SourceCodeLanguage.lnreader ||
         language == SourceCodeLanguage.javascript;
+    var manualRetry = false;
+    final listing = const {
+      'search',
+      'getLatestUpdates',
+      'getPopular',
+      'getFilterListContext',
+      'browseFilters',
+    }.contains(serviceType);
+    final budget = listing
+        ? const Duration(seconds: 42)
+        : sourceCallHostTimeout;
     Future<T> run() async {
+      if (cancelToken?.isCancelled ?? false) throw const IsolateCallCancelled();
       if (!runsInIsolate) {
         if (source == null) {
-          throw StateError('Source call is missing its source');
+          throw StateError('Nessuna fonte selezionata.');
         }
         return withExtensionService(source, proxyServer ?? '', (service) async {
           switch (serviceType) {
@@ -446,6 +528,11 @@ class GetIsolateService {
               )) as T;
             case 'getRelated':
               return (await service.getRelated(url ?? '')) as T;
+            case 'browseCover':
+              if (service is JsExtensionService) {
+                return (await service.browseCover(url ?? '')) as T;
+              }
+              return (await service.getDetail(url ?? '')).imageUrl as T;
             case 'getCover':
               if (service is JsExtensionService) {
                 return (await service.generatedCover(url ?? '')) as T;
@@ -456,6 +543,14 @@ class GetIsolateService {
                 return (await service.generatedThumbnail(url ?? '')) as T;
               }
               return null as T;
+            case 'browseFilters':
+              final options = service is JsExtensionService
+                  ? await service.getFilterListAsync(
+                      context: {'filters': filterList ?? const []},
+                    )
+                  : service.getFilterList();
+              return (filters: options.filters, latest: service.supportsLatest)
+                  as T;
             case 'getFilterListContext':
               if (service is JsExtensionService) {
                 return (await service.getFilterListAsync(
@@ -496,19 +591,32 @@ class GetIsolateService {
               await service.logout();
               return true as T;
             default:
-              throw Exception('Unknown service type: $serviceType');
+              throw Exception('Operazione non riconosciuta: $serviceType');
           }
         }).timeout(
-          sourceCallHostTimeout,
-          onTimeout: () =>
-              throw Exception('${source.name ?? 'This source'} timed out'),
+          budget,
+          onTimeout: () => throw Exception(
+            '${source.name ?? 'Questa fonte'}: tempo di attesa scaduto.',
+          ),
         );
       }
-      if (!_isRunning) {
-        await start();
+      // Un solo limite per avvio, coda ed esecuzione della richiesta.
+      final waiting = Stopwatch()..start();
+      if (!_isRunning) await start().timeout(budget);
+      if (cancelToken?.isCancelled ?? false) throw const IsolateCallCancelled();
+      final queueToken = IsolateCancelToken();
+      cancelToken?.onCancel(queueToken.cancel);
+      final worker = await _getAvailableWorker(priority, queueToken).timeout(
+        budget - waiting.elapsed,
+        onTimeout: () {
+          queueToken.cancel();
+          throw TimeoutException('Tempo di attesa scaduto in coda.');
+        },
+      );
+      if (queueToken.isCancelled) {
+        _releaseWorker(worker);
+        throw const IsolateCallCancelled();
       }
-
-      final worker = await _getAvailableWorker(priority, cancelToken);
       final responsePort = ReceivePort();
       final completer = Completer<T>();
       late final StreamSubscription sub;
@@ -524,41 +632,43 @@ class GetIsolateService {
         }
       }
 
-      final timer = Timer(sourceCallHostTimeout, () {
-        if (!completer.isCompleted) {
-          sub.cancel();
-          responsePort.close();
-          // The worker already had sourceCallTimeout to dispose its runtime.
-          // If it still has not answered, replace it so the next source is
-          // not stuck behind a dead SendPort.
-          finishWorker(restart: true);
-          completer.completeError(
-            Exception('${source?.name ?? 'This source'} timed out'),
-          );
-        }
-      });
-
-      void cancelCall() {
-        if (completer.isCompleted) return;
-        try {
-          worker.sendPort?.send({'cancel': true});
-        } catch (_) {}
-        Timer(sourceCallCancelGrace, () {
+      late Timer timer;
+      Timer? cancelGrace;
+      void cancelCall([Object? reason]) {
+        if (released || completer.isCompleted) return;
+        timer.cancel();
+        worker.sendPort?.send({
+          'cancel': true,
+          'cancelFor': responsePort.sendPort,
+        });
+        completer.completeError(reason ?? const IsolateCallCancelled());
+        // Attendi la conferma, senza lasciare il chiamante bloccato. Non
+        // assegnare un'altra operazione allo stesso JS prima della chiusura.
+        cancelGrace = Timer(sourceCallCancelGrace, () {
           if (released) return;
-          timer.cancel();
           sub.cancel();
           responsePort.close();
           finishWorker(restart: true);
-          if (!completer.isCompleted) {
-            completer.completeError(const IsolateCallCancelled());
-          }
         });
       }
 
-      cancelToken?.onCancel(cancelCall);
-
+      Timer deadline(Duration allowance) => Timer(
+        allowance - waiting.elapsed,
+        () => cancelCall(TimeoutException('Tempo di attesa scaduto. Riprova.')),
+      );
+      timer = deadline(budget);
+      var extended = false;
       sub = responsePort.listen((response) {
+        if (response is Map && response['verificationPending'] == true) {
+          if (listing && !extended && !completer.isCompleted) {
+            extended = true;
+            timer.cancel();
+            timer = deadline(budget + const Duration(seconds: 20));
+          }
+          return;
+        }
         timer.cancel();
+        cancelGrace?.cancel();
         sub.cancel();
         responsePort.close();
         finishWorker(restart: false);
@@ -567,26 +677,13 @@ class GetIsolateService {
           completer.completeError(const IsolateCallCancelled());
           return;
         }
-        if (response is Map) {
-          final map = Map<String, dynamic>.from(response);
-          if (map['success'] == true) {
-            completer.complete(map['data'] as T);
-          } else {
-            completer.completeError(
-              Exception('${map['error'] ?? 'Source call failed'}'),
-            );
-          }
-        } else {
-          completer.completeError(
-            Exception('Invalid isolate response: $response'),
-          );
-        }
+        completeIsolateReply(completer, response);
       });
 
       try {
         final port = worker.sendPort;
         if (port == null) {
-          throw StateError('Isolate worker is not running');
+          throw StateError('Motore delle estensioni non disponibile.');
         }
         port.send({
           'url': ?url,
@@ -599,11 +696,13 @@ class GetIsolateService {
           'source': ?source,
           'proxyServer': ?proxyServer,
           'responsePort': responsePort.sendPort,
+          'manualRetry': manualRetry,
           'useLogger': ?useLogger,
           'cfPort': cfPort,
           'webviewBridgeToken': webviewBridgeToken,
           'fields': ?fields,
         });
+        cancelToken?.onCancel(cancelCall);
       } catch (e) {
         timer.cancel();
         sub.cancel();
@@ -623,19 +722,30 @@ class GetIsolateService {
         serviceType != 'supportsLogin' &&
         serviceType != 'loginFields';
     if (!canRelogin) return run();
-    try {
-      return await retryAfterLogin(sourceForLogin, run);
-    } catch (error) {
-      if (error is IsolateCallCancelled) rethrow;
-      if (!error.toString().toUpperCase().contains('NEEDS_USER_VERIFICATION')) {
-        rethrow;
-      }
-      final handler = userVerificationHandler;
-      if (handler == null) rethrow;
-      final verified = await handler(sourceForLogin, error);
-      if (!verified) rethrow;
-      return await run();
-    }
+    return afterUserVerification(
+      initial: () => retryAfterLogin(sourceForLogin, run),
+      prompt: (error) async {
+        if ((cancelToken?.isCancelled ?? false) ||
+            priority != IsolateCallPriority.user ||
+            const {
+              'getCover',
+              'getThumbnail',
+              'getImageHeaders',
+              'getFilterListContext',
+              'browseFilters',
+              'browseCover',
+              'getHomeSections',
+            }.contains(serviceType)) {
+          return false;
+        }
+        final handler = userVerificationHandler;
+        return handler != null && await handler(sourceForLogin, error);
+      },
+      retry: () {
+        manualRetry = true;
+        return run();
+      },
+    );
   }
 
   /// Drops one source's extension cache on every worker, including a worker
@@ -656,11 +766,11 @@ class GetIsolateService {
       return;
     }
 
-    for (final worker in _workers) {
-      await worker.stop();
-    }
-    _workers.clear();
     _isRunning = false;
+    _rootToken = null;
+    final previous = _workers.toList();
+    _workers.clear();
+    await Future.wait(previous.map((worker) => worker.stop()));
   }
 }
 

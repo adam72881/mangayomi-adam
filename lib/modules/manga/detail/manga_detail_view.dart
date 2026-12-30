@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:mangayomi/modules/manga/detail/episode_watch_progress.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mangayomi/modules/manga/detail/widgets/missing_chapters_label.dart';
 import 'package:mangayomi/modules/manga/detail/widgets/chapter_selection_reset_scope.dart';
@@ -8,6 +11,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mangayomi/eval/model/m_bridge.dart';
 import 'package:mangayomi/models/chapter.dart';
 import 'package:mangayomi/models/manga.dart';
+import 'package:mangayomi/models/source.dart';
 import 'package:mangayomi/modules/library/library_screen.dart';
 import 'package:mangayomi/modules/library/providers/library_filter_provider.dart';
 import 'package:mangayomi/modules/library/providers/local_archive.dart';
@@ -30,6 +34,8 @@ import 'package:mangayomi/repositories/manga_repository.dart';
 import 'package:mangayomi/utils/chapter_entry.dart';
 import 'package:mangayomi/services/photo_filter.dart';
 import 'package:mangayomi/services/episode_pages.dart';
+import 'package:mangayomi/services/episode_page_store.dart';
+import 'package:mangayomi/services/source_error_message.dart';
 import 'package:mangayomi/utils/utils.dart';
 import 'package:mangayomi/modules/widgets/bottom_select_bar.dart';
 import 'package:mangayomi/modules/widgets/error_state.dart';
@@ -73,9 +79,101 @@ class MangaDetailView extends ConsumerStatefulWidget {
 }
 
 class _MangaDetailViewState extends ConsumerState<MangaDetailView>
-    with TickerProviderStateMixin {
+    with TickerProviderStateMixin, WidgetsBindingObserver {
   String _entryQuery = '';
   bool _episodeLoadPaused = false;
+  bool _episodeCurrent = false;
+  bool _episodeRestored = false;
+  final _autoTimer = EpisodeAutoTimer();
+
+  bool get _foreground {
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    return lifecycle == null || lifecycle == AppLifecycleState.resumed;
+  }
+
+  bool get _canContinue =>
+      mounted &&
+      _episodeRestored &&
+      _episodeCurrent &&
+      _foreground &&
+      !_discussionTab &&
+      widget.sourceExist &&
+      !isTv;
+
+  void _scheduleEpisodes() {
+    final id = widget.manga?.id;
+    if (id == null) return;
+    _autoTimer.update(
+      state: episodePageStore.get(id),
+      visible: _canContinue,
+      paused: _episodeLoadPaused || episodeRefreshErrors.containsKey(id),
+      busy:
+          episodePageLoads.containsKey(id) ||
+          episodeRefreshLoads.containsKey(id),
+      load: () => _loadMoreEpisodes(),
+    );
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      _scheduleEpisodes();
+    } else {
+      _autoTimer.cancel();
+    }
+  }
+
+  void _onProgress() {
+    if (!mounted || episodeProgressRevision.value.$1 != widget.manga?.id) {
+      return;
+    }
+    setState(() {});
+  }
+
+  Future<void> _restoreEpisodes() async {
+    final manga = widget.manga;
+    final id = manga?.id;
+    if (manga == null ||
+        id == null ||
+        !widget.sourceExist ||
+        manga.lang == null ||
+        manga.source == null) {
+      return;
+    }
+    // Solo le estensioni JavaScript possono offrire un cursore di episodi.
+    // Una scheda locale o non più installata non deve aprire questo archivio.
+    final source = getSource(
+      manga.lang!,
+      manga.source!,
+      manga.sourceId,
+      installedOnly: true,
+    );
+    if (source?.sourceCodeLanguage != SourceCodeLanguage.javascript) return;
+    try {
+      await restoreEpisodePage(id, manga: manga);
+    } catch (_) {
+      if (mounted) {
+        botToast('Impossibile leggere il punto di ripresa delle pagine.');
+      }
+      return;
+    }
+    if (mounted && widget.manga?.id == id) {
+      setState(() => _episodeRestored = true);
+    }
+  }
+
+  @override
+  void didUpdateWidget(MangaDetailView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.manga?.id != widget.manga?.id ||
+        oldWidget.sourceExist != widget.sourceExist ||
+        oldWidget.manga?.favorite != widget.manga?.favorite) {
+      _autoTimer.cancel();
+      _episodeRestored = false;
+      _restoreEpisodes();
+    }
+  }
+
   bool _coverView = false;
   bool _hasDiscussion = false;
   bool _discussionTab = false;
@@ -85,11 +183,11 @@ class _MangaDetailViewState extends ConsumerState<MangaDetailView>
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    episodeProgressRevision.addListener(_onProgress);
     final mangaId = widget.manga?.id;
     if (mangaId != null) {
-      restoreEpisodePage(mangaId).then((_) {
-        if (mounted) setState(() {});
-      });
+      _restoreEpisodes();
       _coverView = entryCoverViewStore.coverView(mangaId);
       entryCoverViewStore.load().then((_) {
         if (!mounted) return;
@@ -112,6 +210,7 @@ class _MangaDetailViewState extends ConsumerState<MangaDetailView>
         ref.read(offetProvider.notifier).state = _scrollController.offset;
         final position = _scrollController.position;
         if (!_episodeLoadPaused &&
+            episodePageStore.get(widget.manga!.id!)?.autoContinue != true &&
             position.pixels >= position.maxScrollExtent - 400) {
           _loadMoreEpisodes();
         }
@@ -120,7 +219,10 @@ class _MangaDetailViewState extends ConsumerState<MangaDetailView>
 
   @override
   void dispose() {
-    cancelEpisodePageLoad(widget.manga?.id);
+    _autoTimer.cancel();
+    episodeProgressRevision.removeListener(_onProgress);
+    WidgetsBinding.instance.removeObserver(this);
+    if (!isTv) cancelEpisodePageLoad(widget.manga?.id);
     _scrollController.dispose();
     _discussionScrollController.dispose();
     _forumController.dispose();
@@ -224,11 +326,7 @@ class _MangaDetailViewState extends ConsumerState<MangaDetailView>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final saved = forumHistoryStore.get(key);
-      if (discussion &&
-          _discussionScrollController.hasClients &&
-          saved.discussionScroll > 0) {
-        _discussionScrollController.jumpTo(saved.discussionScroll);
-      } else if (!discussion &&
+      if (!discussion &&
           _scrollController.hasClients &&
           saved.videoScroll > 0) {
         _scrollController.jumpTo(saved.videoScroll);
@@ -251,6 +349,10 @@ class _MangaDetailViewState extends ConsumerState<MangaDetailView>
     if (isTv && widget.itemType == ItemType.anime) {
       return TvAnimeDetailView(manga: widget.manga!);
     }
+    _episodeCurrent =
+        (ModalRoute.isCurrentOf(context) ?? true) &&
+        TickerMode.valuesOf(context).enabled;
+    _scheduleEpisodes();
     // Watch all sort/filter providers so the list rebuilds whenever
     // the user changes settings in _showDraggableMenu().
     ref.watch(scanlatorsFilterStateProvider(widget.manga!));
@@ -263,14 +365,20 @@ class _MangaDetailViewState extends ConsumerState<MangaDetailView>
     );
     return ChapterSelectionResetScope(
       child: chapters.when(
-        data: (_) {
+        data: (stored) {
+          final paging = episodePageStore.get(widget.manga!.id!);
           List<Chapter> chapters = widget.manga!
-              .getSortedFilteredChapters()
+              .getSortedFilteredChapters(
+                progressive: paging?.autoContinue == true ? stored : null,
+                oldestFirst: paging?.oldestFirst ?? false,
+              )
               .where((chapter) {
                 final query = _entryQuery.trim().toLowerCase();
                 if (query.isEmpty) return true;
                 return (chapter.name ?? '').toLowerCase().contains(query) ||
-                    (chapter.duration ?? '').toLowerCase().contains(query) ||
+                    episodeDurationLabel(chapter)
+                        .toLowerCase()
+                        .contains(query) ||
                     (chapter.downloadSize ?? '').toLowerCase().contains(
                       query,
                     ) ||
@@ -291,7 +399,7 @@ class _MangaDetailViewState extends ConsumerState<MangaDetailView>
               .toList();
           _visibleChapters = chapters;
           ref.read(chaptersListttStateProvider.notifier).set(chapters);
-          _notifyUnrecognizedChapterNumbers();
+          if (paging?.autoContinue != true) _notifyUnrecognizedChapterNumbers();
           return _buildWidget(chapters: chapters);
         },
         error: (Object error, StackTrace stackTrace) {
@@ -325,10 +433,17 @@ class _MangaDetailViewState extends ConsumerState<MangaDetailView>
 
   Future<void> _loadMoreEpisodes({bool force = false}) async {
     final manga = widget.manga;
-    if (manga == null || (_episodeLoadPaused && !force)) return;
-    if (manga.id != null && episodePageLoads.containsKey(manga.id)) return;
+    if (manga == null || !_canContinue || (_episodeLoadPaused && !force)) {
+      return;
+    }
+    if (episodePageLoads.containsKey(manga.id) ||
+        episodeRefreshLoads.containsKey(manga.id) ||
+        episodeRefreshErrors.containsKey(manga.id)) {
+      return;
+    }
     final state = episodePageCursors[manga.id];
-    if (state == null || !state.hasNext) return;
+    if (state == null || !state.hasNext || (state.failed && !force)) return;
+    _autoTimer.cancel();
     final source = getSource(
       manga.lang!,
       manga.source!,
@@ -345,13 +460,86 @@ class _MangaDetailViewState extends ConsumerState<MangaDetailView>
     } catch (error) {
       // The saved state keeps hasNext so the reader can retry this page.
       if (mounted) {
-        botToast('Carica altri episodi: $error');
+        botToast(describeSourceError(error, sourceName: manga.source).reason);
       }
     }
     if (mounted) setState(() {});
   }
 
+  Widget _pageBar({required bool automatic}) {
+    final id = widget.manga!.id!;
+    final state = episodePageCursors[id];
+    final error = episodeRefreshErrors[id];
+    final busy =
+        episodeRefreshLoads.containsKey(id) || episodePageLoads.containsKey(id);
+    final count = state?.pagesDone != null && state?.pagesTotal != null
+        ? '${state!.pagesDone}/${state.pagesTotal}'
+        : '';
+    final more = state?.hasNext == true;
+    final failed = state?.failed == true;
+    final label =
+        error ??
+        (failed
+            ? 'Pagina non caricata'
+            : _episodeLoadPaused && more
+            ? 'In pausa'
+            : automatic && more
+            ? 'Caricamento'
+            : more && count.isEmpty
+            ? 'Elenco parziale'
+            : 'Pagine caricate');
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: ShioriSpace.s12),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Flexible(
+            child: Text(
+              count.isEmpty || error != null ? label : '$label $count',
+              style: context.shiori.caption,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          if (error != null || failed)
+            TextButton(
+              onPressed: busy
+                  ? null
+                  : () {
+                      if (error != null) {
+                        widget.checkForUpdate(true);
+                      } else {
+                        setState(() => _episodeLoadPaused = false);
+                        _loadMoreEpisodes(force: true);
+                      }
+                    },
+              child: const Text('Riprova'),
+            )
+          else if (more) ...[
+            TextButton(
+              onPressed: () => setState(() {
+                _episodeLoadPaused = !_episodeLoadPaused;
+                if (_episodeLoadPaused) _autoTimer.cancel();
+              }),
+              child: Text(_episodeLoadPaused ? 'Riprendi' : 'Pausa'),
+            ),
+            if (!automatic && !_episodeLoadPaused)
+              TextButton(
+                onPressed: busy ? null : () => _loadMoreEpisodes(force: true),
+                child: const Text('Continua caricamento'),
+              ),
+          ],
+        ],
+      ),
+    );
+  }
+
   Widget _buildWidget({required List<Chapter> chapters}) {
+    final progressId = widget.manga!.id!;
+    final automatic = episodePageStore.get(progressId)?.autoContinue == true;
+    final showProgress =
+        episodeRefreshErrors.containsKey(progressId) ||
+        (automatic && episodePageCursors[progressId]?.hasNext == true);
     final chapterList = ref.watch(chaptersListStateProvider);
     final current = resumeChapterFor(
       widget.manga!,
@@ -448,6 +636,8 @@ class _MangaDetailViewState extends ConsumerState<MangaDetailView>
                             ],
                           ),
                         ),
+                      if (!_discussionTab && showProgress)
+                        _pageBar(automatic: automatic),
                       Expanded(
                         child: _discussionTab
                             ? ForumDiscussionView(
@@ -462,6 +652,8 @@ class _MangaDetailViewState extends ConsumerState<MangaDetailView>
                                 controller: _scrollController,
                                 child: CustomScrollView(
                                   controller: _scrollController,
+                                  physics:
+                                      const AlwaysScrollableScrollPhysics(),
                                   slivers: [
                                     SliverPadding(
                                       padding: const EdgeInsets.only(
@@ -473,11 +665,12 @@ class _MangaDetailViewState extends ConsumerState<MangaDetailView>
                                         itemCount:
                                             chapters.length +
                                             1 +
-                                            (_showEpisodePageFooter(
-                                                  episodePageCursors[widget
-                                                      .manga!
-                                                      .id],
-                                                )
+                                            (!showProgress &&
+                                                    _showEpisodePageFooter(
+                                                      episodePageCursors[widget
+                                                          .manga!
+                                                          .id],
+                                                    )
                                                 ? 1
                                                 : 0),
                                         itemBuilder: (context, index) {
@@ -487,88 +680,8 @@ class _MangaDetailViewState extends ConsumerState<MangaDetailView>
                                           int finalIndex = index - 1;
                                           final chapterSlots = chapters.length;
                                           if (index == chapterSlots + 1) {
-                                            final pageState =
-                                                episodePageCursors[widget
-                                                    .manga!
-                                                    .id];
-                                            final progress =
-                                                pageState?.pagesDone != null &&
-                                                    pageState?.pagesTotal !=
-                                                        null
-                                                ? ' · ${pageState!.pagesDone}/${pageState.pagesTotal}'
-                                                : '';
-                                            final progressText =
-                                                progress.isEmpty
-                                                ? ''
-                                                : progress.substring(3);
-                                            final partial =
-                                                pageState?.pagesDone != null &&
-                                                    pageState?.pagesTotal !=
-                                                        null
-                                                ? 'Pagine caricate: ${pageState!.pagesDone} di ${pageState.pagesTotal}'
-                                                : pageState?.partial == true
-                                                ? 'Elenco parziale$progress'
-                                                : progressText;
-                                            final failed =
-                                                pageState?.failed == true;
-                                            return Padding(
-                                              padding: const EdgeInsets.all(
-                                                ShioriSpace.s12,
-                                              ),
-                                              child: Column(
-                                                children: [
-                                                  if (partial.isNotEmpty ||
-                                                      pageState?.hasNext ==
-                                                          true)
-                                                    Padding(
-                                                      padding:
-                                                          const EdgeInsets.only(
-                                                            bottom:
-                                                                ShioriSpace.s8,
-                                                          ),
-                                                      child: Row(
-                                                        mainAxisAlignment:
-                                                            MainAxisAlignment
-                                                                .center,
-                                                        children: [
-                                                          if (partial
-                                                              .isNotEmpty)
-                                                            Flexible(
-                                                              child: Text(
-                                                                partial,
-                                                              ),
-                                                            ),
-                                                          if (pageState
-                                                                  ?.hasNext ==
-                                                              true)
-                                                            TextButton(
-                                                              onPressed: () => setState(
-                                                                () => _episodeLoadPaused =
-                                                                    !_episodeLoadPaused,
-                                                              ),
-                                                              child: Text(
-                                                                _episodeLoadPaused
-                                                                    ? 'Riprendi'
-                                                                    : 'Pausa',
-                                                              ),
-                                                            ),
-                                                        ],
-                                                      ),
-                                                    ),
-                                                  if (pageState?.hasNext ==
-                                                          true ||
-                                                      failed)
-                                                    ShioriButton.secondary(
-                                                      label: failed
-                                                          ? 'Riprova pagina'
-                                                          : 'Continua caricamento',
-                                                      onPressed: () =>
-                                                          _loadMoreEpisodes(
-                                                            force: true,
-                                                          ),
-                                                    ),
-                                                ],
-                                              ),
+                                            return _pageBar(
+                                              automatic: automatic,
                                             );
                                           }
                                           if (index == 0) {
@@ -995,18 +1108,7 @@ class _MangaDetailViewState extends ConsumerState<MangaDetailView>
     );
   }
 
-  bool _showEpisodePageFooter(
-    ({
-      int page,
-      String? cursor,
-      bool hasNext,
-      bool partial,
-      int? pagesDone,
-      int? pagesTotal,
-      bool failed,
-    })?
-    state,
-  ) {
+  bool _showEpisodePageFooter(EpisodeProgress? state) {
     if (state == null) return false;
     return state.hasNext ||
         state.partial ||

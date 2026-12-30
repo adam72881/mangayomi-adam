@@ -3,6 +3,48 @@ import 'package:mangayomi/eval/model/m_forum_post.dart';
 import 'package:mangayomi/eval/model/m_manga.dart';
 
 void main() {
+  test(
+    '139: blocchi delle vecchie versioni e testo tradotto una volta sola',
+    () {
+      final page = MForumPage.fromJson({
+        'pagesTotal': '174',
+        'posts': [
+          {
+            'originalUrl': '/messaggio',
+            'avatarUrl': '/utente',
+            'dateUpload': 1710000000,
+            'text': 'Ciao',
+            'blocks': [
+              {'type': 'text', 'text': 'Ciao'},
+              {
+                'type': 'video',
+                'episode': {
+                  'url': '/video',
+                  'name': 'Titolo',
+                  'thumbnailUrl': '/foto',
+                  'id': 'ep',
+                },
+              },
+              {'type': 'link', 'text': 'Album', 'url': '/album'},
+              {'type': 'spoiler', 'text': 'Non mostrare'},
+            ],
+          },
+        ],
+      });
+      final post = page.posts.single;
+      expect(page.totalPages, 174);
+      expect(post.plainText, 'Ciao');
+      expect(post.url, '/messaggio');
+      expect(post.avatar, '/utente');
+      expect(post.videoFor('/video')?.episodeId, 'ep');
+      expect(post.videoFor('/video')?.title, 'Titolo');
+      expect(post.videoFor('/video')?.thumbnailUrl, '/foto');
+      expect(forumDateLabel(post.date), forumDateLabel('1710000000000'));
+      expect(forumDateLabel(post.date), contains('mar 2024'));
+      expect(forumDateLabel('Ieri'), 'Ieri');
+    },
+  );
+
   test('parses a forum page with blocks, attachments, and cursor', () {
     final page = MForumPage.fromJson({
       'posts': [

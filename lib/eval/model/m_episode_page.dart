@@ -9,6 +9,11 @@ class MEpisodePage {
     this.partial = false,
     this.pagesDone,
     this.pagesTotal,
+    this.autoContinue = false,
+    this.nextDelayMs = 1500,
+    this.resumeCursor,
+    this.oldestFirst = false,
+    this.pageError,
   });
 
   final List<MChapter> episodes;
@@ -17,6 +22,11 @@ class MEpisodePage {
   final bool partial;
   final int? pagesDone;
   final int? pagesTotal;
+  final bool autoContinue;
+  final int nextDelayMs;
+  final String? resumeCursor;
+  final bool oldestFirst;
+  final String? pageError;
 
   factory MEpisodePage.fromJson(Map<String, dynamic> json) {
     final raw = json['episodes'] ?? json['chapters'] ?? json['list'];
@@ -32,6 +42,13 @@ class MEpisodePage {
       partial: json['partial'] == true,
       pagesDone: (json['pagesDone'] as num?)?.toInt(),
       pagesTotal: (json['pagesTotal'] as num?)?.toInt(),
+      autoContinue: json['autoContinue'] == true,
+      nextDelayMs: (int.tryParse('${json['nextDelayMs']}') ?? 1500)
+          .clamp(0, 60000)
+          .toInt(),
+      resumeCursor: json['resumeCursor']?.toString(),
+      oldestFirst: json['oldestFirst'] == true,
+      pageError: json['pageError']?.toString().trim(),
     );
   }
 }

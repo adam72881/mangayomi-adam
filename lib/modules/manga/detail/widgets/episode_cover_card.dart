@@ -126,7 +126,7 @@ class EpisodeListRow extends ConsumerWidget {
             width: episodeListThumbWidth,
             height: episodeListThumbHeight,
             radius: 10, // shiori: episode thumbnail corner from the list spec
-            badge: (chapter.duration ?? '').trim(),
+            badge: episodeDurationLabel(chapter),
           ),
           const SizedBox(width: ShioriSpace.s12),
           Expanded(
@@ -252,7 +252,8 @@ class EpisodeCoverCard extends ConsumerWidget {
         : episodeReadingProgress(chapter, manga, l10n);
     final metadata = episodeMetadataLine(chapter);
     final badge = [
-      if ((chapter.duration ?? '').trim().isNotEmpty) chapter.duration!.trim(),
+      if (episodeDurationLabel(chapter).isNotEmpty)
+        episodeDurationLabel(chapter),
       if ((chapter.downloadSize ?? '').trim().isNotEmpty)
         chapter.downloadSize!.trim(),
     ].join(' · ');

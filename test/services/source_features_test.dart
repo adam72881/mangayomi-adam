@@ -27,7 +27,7 @@ void main() {
       'SocketException: Failed host lookup',
       sourceName: 'AnimeWorld',
     );
-    expect(offline.reason, contains('could not be reached'));
+    expect(offline.reason, contains('connessione non riuscita'));
   });
 
   test('recognizes expired video failures', () {

@@ -1,8 +1,138 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:mangayomi/services/http/m_client.dart';
+import 'package:mangayomi/services/user_verification.dart';
 
 void main() {
+  test(
+    '139: un vecchio dato del browser o una pagina intermedia non bastano',
+    () {
+      expect(
+        completedBrowserCheck(
+          changed: false,
+          title: 'Pagina',
+          sameOrigin: true,
+        ),
+        isFalse,
+      );
+      expect(
+        completedBrowserCheck(
+          changed: true,
+          title: 'Just a moment...',
+          sameOrigin: true,
+        ),
+        isFalse,
+      );
+      expect(
+        completedBrowserCheck(
+          changed: true,
+          title: 'Pagina',
+          sameOrigin: false,
+        ),
+        isFalse,
+      );
+      expect(
+        completedBrowserCheck(changed: true, title: 'Pagina', sameOrigin: true),
+        isTrue,
+      );
+      expect(
+        isCloudflare(
+          http.Response(
+            'controllo',
+            200,
+            headers: {'cf-mitigated': 'challenge'},
+          ),
+        ),
+        isTrue,
+      );
+      expect(isCloudflare(http.Response('{"results":[]}', 200)), isFalse);
+    },
+  );
+
+  test(
+    '139: un solo nuovo tentativo dopo la chiusura, anche a sessione invariata',
+    () async {
+      var tries = 0;
+      var dialogs = 0;
+      Future<int> denied() async {
+        tries++;
+        throw Exception(
+          'NEEDS_USER_VERIFICATION https://forum.example/captcha',
+        );
+      }
+
+      await expectLater(
+        afterUserVerification<int>(
+          initial: denied,
+          prompt: (error) async {
+            dialogs++;
+            expect(
+              trustedVerificationUrl(error, 'https://forum.example', null),
+              'https://forum.example/captcha',
+            );
+            return true;
+          },
+          retry: denied,
+        ),
+        throwsException,
+      );
+      expect(tries, 2);
+      expect(dialogs, 1);
+      await expectLater(
+        afterUserVerification<int>(
+          initial: denied,
+          prompt: (_) async => false,
+          retry: denied,
+        ),
+        throwsException,
+      );
+      expect(tries, 3);
+      expect(
+        trustedVerificationUrl(
+          'NEEDS_USER_VERIFICATION https://forum.example.evil.test/',
+          'https://forum.example',
+          null,
+        ),
+        isNull,
+      );
+    },
+  );
+
+  test(
+    '139: l’errore del client arriva alla fonte corretta, senza query',
+    () async {
+      final first = SourceBrowserCheck('A');
+      final second = SourceBrowserCheck('B');
+      await first.run(() async {
+        final request = http.Request(
+          'GET',
+          Uri.parse('https://example.test/search?q=privato'),
+        );
+        final response = http.StreamedResponse(
+          const Stream.empty(),
+          403,
+          headers: {'cf-mitigated': 'challenge'},
+          request: request,
+        );
+        await expectLater(
+          LoggerInterceptor(true).interceptResponse(response: response),
+          throwsException,
+        );
+      });
+      expect(
+        first.failure('HTTP 403', 'https://example.test/'),
+        contains('NEEDS_USER_VERIFICATION https://example.test/'),
+      );
+      expect(second.failure('HTTP 403', 'https://example.test/'), 'HTTP 403');
+      expect(first.failure('HTTP 403', 'https://altra.test/'), 'HTTP 403');
+      expect(
+        first.failure('privato', 'https://example.test/'),
+        isNot(contains('privato')),
+      );
+      expect(SourceBrowserCheck.current, isNull);
+    },
+  );
+
   group('isCloudflare', () {
     test('does not mistake an ordinary proxied 403 for a challenge', () {
       final response = http.Response(

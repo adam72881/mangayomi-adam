@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:mangayomi/modules/manga/detail/episode_watch_progress.dart';
 import 'package:mangayomi/models/chapter.dart';
 import 'package:mangayomi/providers/l10n_providers.dart';
 import 'package:shiori/shiori.dart';
@@ -190,10 +191,10 @@ class _TvDetailEpisodeRowState extends State<TvDetailEpisodeRow> {
                     ),
                   ),
                 ),
-              if ((ep.duration ?? '').isNotEmpty) ...[
+              if (episodeDurationLabel(ep).isNotEmpty) ...[
                 const SizedBox(width: 10),
                 Text(
-                  ep.duration!,
+                  episodeDurationLabel(ep),
                   style: TextStyle(
                     fontSize: ShioriType.reference.meta.fontSize,
                     color: context.shiori.color.fgMuted,

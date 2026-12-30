@@ -92,7 +92,10 @@ extension MangaExtensions on Manga {
   /// Filtered chapters respecting the user's active filters (unread,
   /// bookmarked, downloaded, scanlator). Sorted by chapter number ascending.
   /// Base list — no user-chosen sort, no deduplication.
-  List<Chapter> getFilteredChapters([Settings? settingsOverride]) {
+  List<Chapter> getFilteredChapters([
+    Settings? settingsOverride,
+    List<Chapter>? current,
+  ]) {
     final settings = settingsOverride ?? settingsRepository.current;
 
     final filterUnread =
@@ -120,7 +123,7 @@ extension MangaExtensions on Manga {
     final filter = scanlators.where((e) => e.mangaId == id);
     final filterScanlator = filter.firstOrNull?.scanlators ?? [];
 
-    final data = _chaptersByNumber();
+    final data = current ?? _chaptersByNumber();
 
     final chapterIds = data.map((c) => c.id).whereType<int>().toList();
     final downloadedIds = (filterDownloaded == 0 || chapterIds.isEmpty)
@@ -153,7 +156,10 @@ extension MangaExtensions on Manga {
 
   /// Filtered chapters for display in the chapter list UI: same filters as
   /// [getFilteredChapters] with the user's chosen sort order and direction applied.
-  List<Chapter> getSortedFilteredChapters() {
+  List<Chapter> getSortedFilteredChapters({
+    List<Chapter>? progressive,
+    bool oldestFirst = false,
+  }) {
     final settings = settingsRepository.current;
 
     final sortChapterEntry =
@@ -165,11 +171,29 @@ extension MangaExtensions on Manga {
     final reverse = sortChapterEntry.reverse!;
 
     // Build on getFilteredChapters so filter logic lives in one place.
-    List<Chapter> list = getFilteredChapters(settings);
+    // Le pagine aggiunte non rispettano l'ordine degli id Isar e possono
+    // non comparire ancora nei collegamenti memorizzati dalla vista.
+    List<Chapter> list = getFilteredChapters(settings, progressive);
+    if (progressive != null && sortIndex == 1) {
+      final ascending = reverse != oldestFirst;
+      list.sort((a, b) {
+        final first = int.tryParse(a.dateUpload ?? '') ?? 0;
+        final second = int.tryParse(b.dateUpload ?? '') ?? 0;
+        final byDate = ascending
+            ? first.compareTo(second)
+            : second.compareTo(first);
+        if (byDate != 0) return byDate;
+        return (a.id ?? 0).compareTo(b.id ?? 0);
+      });
+      return list;
+    }
 
     switch (sortIndex) {
       case 0: // by scanlator, then chapter number
-        final sortKeys = _chapterSortKeys(name ?? '', chapters.toList());
+        final sortKeys = _chapterSortKeys(
+          name ?? '',
+          progressive ?? chapters.toList(),
+        );
         // Same stability concern as getFilteredChapters: break remaining
         // ties by list's current (already deterministic) order.
         final originalIndex = {

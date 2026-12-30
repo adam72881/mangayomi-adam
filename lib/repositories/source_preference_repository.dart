@@ -117,16 +117,17 @@ class SourcePreferenceRepository {
     SourcePreferenceStringValue? existing,
   ) => dbWriteQueue.run(
     () => isar.writeTxn(() async {
-      if (existing != null) {
-        await isar.sourcePreferenceStringValues.put(existing..value = value);
-      } else {
-        await isar.sourcePreferenceStringValues.put(
-          SourcePreferenceStringValue()
-            ..key = key
-            ..sourceId = sourceId
-            ..value = value,
-        );
-      }
+      // Due «Applica» possono leggere entrambi una chiave assente prima che
+      // la coda abbia scritto il primo valore. Ricontrolla nella transazione.
+      final row =
+          existing ??
+          await isar.sourcePreferenceStringValues
+              .filter()
+              .sourceIdEqualTo(sourceId)
+              .keyEqualTo(key)
+              .findFirst() ??
+          SourcePreferenceStringValue(key: key, sourceId: sourceId);
+      await isar.sourcePreferenceStringValues.put(row..value = value);
     }),
   );
 

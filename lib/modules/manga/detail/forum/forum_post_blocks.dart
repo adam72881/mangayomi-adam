@@ -21,29 +21,153 @@ class ForumPostBlocks extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (translatedText != null) {
-      return Text(translatedText!, style: context.shiori.text.body);
+    final content = <Widget>[];
+    final videos = <MForumBlock>[];
+    final seenUrls = <String>{};
+    void flushVideos() {
+      if (videos.isEmpty) return;
+      content.add(_VideoGrid(items: List.of(videos), onOpen: onOpenVideo));
+      videos.clear();
     }
-    if (post.blocks.isNotEmpty) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          for (final block in post.blocks)
-            Padding(
-              padding: const EdgeInsets.only(bottom: ShioriSpace.s8),
-              child: _Block(
-                block: block,
-                onOpenVideo: onOpenVideo,
-                onOpenLink: onOpenLink,
-              ),
+
+    if (translatedText != null) {
+      content.add(Text(translatedText!, style: context.shiori.text.body));
+    } else if (post.blocks.isEmpty) {
+      if ((post.html ?? '').trim().isNotEmpty) {
+        content.add(Html(data: post.html));
+      } else if ((post.text ?? '').trim().isNotEmpty) {
+        content.add(Text(post.text!, style: context.shiori.text.body));
+      }
+    }
+    for (final block in post.blocks) {
+      if (block.isVideo && (block.url ?? '').isNotEmpty) {
+        if (seenUrls.add(block.url!)) videos.add(block);
+        continue;
+      }
+      if (translatedText != null &&
+          (block.type == 'text' || block.type == 'quote')) {
+        // Un testo è già stato tradotto, i collegamenti e i lettori no.
+        for (final child in block.children) {
+          if (child.type == 'text' || child.type == 'quote') continue;
+          flushVideos();
+          content.add(
+            _Block(
+              block: child,
+              onOpenVideo: onOpenVideo,
+              onOpenLink: onOpenLink,
             ),
-        ],
+          );
+        }
+        continue;
+      }
+      flushVideos();
+      content.add(
+        _Block(block: block, onOpenVideo: onOpenVideo, onOpenLink: onOpenLink),
       );
     }
-    if ((post.html ?? '').trim().isNotEmpty) {
-      return Html(data: post.html);
+    for (final item in post.attachments) {
+      final url = item.url ?? '';
+      if (item.isVideo && url.isNotEmpty && seenUrls.add(url)) {
+        videos.add(MForumBlock(type: 'video', url: url, title: item.name));
+      }
     }
-    return Text(post.text ?? '', style: context.shiori.text.body);
+    flushVideos();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (var i = 0; i < content.length; i++) ...[
+          if (i != 0) const SizedBox(height: ShioriSpace.s8),
+          content[i],
+        ],
+      ],
+    );
+  }
+}
+
+class _VideoGrid extends StatelessWidget {
+  const _VideoGrid({required this.items, required this.onOpen});
+  final List<MForumBlock> items;
+  final ValueChanged<String> onOpen;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) {
+      final columns = items.length == 1 || box.maxWidth < 245
+          ? 1
+          : box.maxWidth > 520
+          ? 3
+          : 2;
+      final width = (box.maxWidth - (columns - 1) * ShioriSpace.s8) / columns;
+      return Wrap(
+        spacing: ShioriSpace.s8,
+        runSpacing: ShioriSpace.s8,
+        children: [
+          for (final item in items)
+            SizedBox(width: width, child: _tile(context, item)),
+        ],
+      );
+    },
+  );
+
+  Widget _tile(BuildContext context, MForumBlock video) {
+    final image = video.thumbnailUrl ?? '';
+    final title = (video.title ?? '').trim();
+    return Material(
+      borderRadius: BorderRadius.circular(ShioriShape.cover),
+      clipBehavior: Clip.antiAlias,
+      color: Theme.of(context).colorScheme.surfaceContainerHighest
+          .withValues(alpha: 1),
+      child: InkWell(
+        onTap: () => onOpen(video.url!),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            AspectRatio(
+              aspectRatio: 16 / 9,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (image.isNotEmpty)
+                    cachedNetworkImage(
+                      imageUrl: image,
+                      width: double.infinity,
+                      height: double.infinity,
+                      fit: BoxFit.cover,
+                      errorWidget: const SizedBox.shrink(),
+                    ),
+                  Center(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.65),
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Padding(
+                        padding: EdgeInsets.all(ShioriSpace.s4),
+                        child: Icon(
+                          Symbols.play_arrow_rounded,
+                          fill: 1,
+                          color: Colors.white,
+                          size: ShioriSpace.s24,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.all(ShioriSpace.s8),
+              child: Text(
+                title.isEmpty ? 'Riproduci video' : title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: context.shiori.text.meta,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
 
@@ -98,13 +222,10 @@ class _Block extends StatelessWidget {
           fit: BoxFit.contain,
         );
       case 'video':
-        final url = block.url ?? '';
-        return ShioriButton.secondary(
-          label: (block.title ?? '').trim().isEmpty
-              ? 'Apri video'
-              : block.title!,
-          onPressed: url.isEmpty ? null : () => onOpenVideo(url),
-        );
+        if ((block.url ?? '').isEmpty) {
+          return Text('Video non disponibile', style: context.shiori.caption);
+        }
+        return _VideoGrid(items: [block], onOpen: onOpenVideo);
       case 'link':
         final url = block.url ?? '';
         return ShioriButton.quiet(

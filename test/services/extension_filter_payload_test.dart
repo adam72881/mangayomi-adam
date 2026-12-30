@@ -87,6 +87,67 @@ Source _source(String code) => Source(
 
 void main() {
   test(
+    '139: un errore durante la lettura dei filtri non rilancia il metodo',
+    () async {
+      final service = JsExtensionService(
+        _source('''
+      class DefaultExtension extends MProvider {
+        async getFilterList() {
+          this.letture = (this.letture || 0) + 1;
+          throw new Error('Categorie non disponibili');
+        }
+      }
+    '''),
+      );
+      addTearDown(service.dispose);
+      await expectLater(
+        service.getFilterListAsync(),
+        throwsA(
+          predicate(
+            (errore) => errore.toString().contains('Categorie non disponibili'),
+          ),
+        ),
+      );
+      expect(service.runtime.evaluate('extention.letture').stringResult, '1');
+    },
+  );
+
+  test(
+    '139: una copertina mancante non carica i video della discussione',
+    () async {
+      final service = JsExtensionService(
+        _source('''
+      class DefaultExtension extends MProvider {
+        async getForumPosts() { return { posts: [] }; }
+        async getDetail() { throw new Error('Caricamento non richiesto'); }
+      }
+    '''),
+      );
+      addTearDown(service.dispose);
+      expect(await service.browseCover('/discussione/1'), isNull);
+    },
+  );
+
+  test(
+    '139: aprire, cambiare o chiudere il foglio non cambia la ricerca attiva',
+    () {
+      final original = pmvHavenFilters();
+      final active = copySourceFilters(original);
+      final draft = copySourceFilters(active);
+      (draft[1] as SelectFilter).state = 2;
+      expect((active[1] as SelectFilter).state, 0);
+      final result = mergeSavedFilterList(copySourceFilters(original), draft);
+      expect(listingFiltersActive(result, original), isTrue);
+      expect((result[1] as SelectFilter).state, 2);
+      expect((original[1] as SelectFilter).state, 0);
+      expect(
+        listingFiltersActive(copySourceFilters(original), original),
+        isFalse,
+      );
+    },
+  );
+
+  test(
     'PMVHaven keeps the chosen select values through the search payload',
     () {
       final defaults = pmvHavenFilters();

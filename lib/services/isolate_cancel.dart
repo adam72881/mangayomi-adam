@@ -145,6 +145,9 @@ void Function() keepSourceCallAlive(Ref ref, IsolateCancelToken token) {
   scheduleMicrotask(() {
     if (ref.mounted && !ref.isPaused) watched = true;
   });
+  // Una prima lettura senza osservatori non impedisce di annullare una
+  // richiesta che la schermata ha iniziato ad osservare successivamente.
+  ref.onResume(() => watched = true);
   ref.onCancel(() {
     if (watched) token.cancel();
   });

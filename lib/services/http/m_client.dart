@@ -36,6 +36,58 @@ import 'package:mangayomi/services/http/cookie_jar.dart';
 flutter_inappwebview.WebViewEnvironment? webViewEnvironment;
 String? customDns;
 
+// Ogni operazione della fonte ha il suo stato. Una verifica durante la
+// lettura di un'altra scheda non deve nascondere gli errori della ricerca.
+class SourceBrowserCheck {
+  SourceBrowserCheck(this.name, {this.onStarted, this.manualRetry = false});
+  final String? name;
+  final void Function()? onStarted;
+  final bool manualRetry;
+  bool started = false;
+  bool blocked = false;
+  String? blockedHost;
+  final _sessions = <int, Future<SourceLoginSession?>>{};
+  static final _key = Object();
+  static SourceBrowserCheck? get current =>
+      Zone.current[_key] as SourceBrowserCheck?;
+  Future<T> run<T>(Future<T> Function() operation) =>
+      runZoned(operation, zoneValues: {_key: this});
+
+  Future<SourceLoginSession?> readSession(int id) =>
+      _sessions.putIfAbsent(id, () => sourceLoginStore.readSession(id));
+
+  void note(String phase) {
+    recordDiagnosis(kind: 'verifica', sourceName: name, message: phase);
+  }
+
+  void begin() {
+    if (started) return;
+    started = true;
+    note('Cloudflare: rilevata una pagina di verifica.');
+    onStarted?.call();
+  }
+
+  String failure(Object error, String? base, {String? api}) {
+    final message = error.toString();
+    if (!blocked ||
+        message.contains('NEEDS_USER_VERIFICATION') ||
+        base == null ||
+        !base.startsWith('https://')) {
+      return message;
+    }
+    final uri = Uri.tryParse(base);
+    if (uri == null || uri.host.isEmpty || uri.userInfo.isNotEmpty) {
+      return message;
+    }
+    if (blockedHost != null &&
+        blockedHost != uri.host &&
+        blockedHost != Uri.tryParse(api ?? '')?.host) {
+      return message;
+    }
+    return 'NEEDS_USER_VERIFICATION ${uri.origin}/ Cloudflare: il sito richiede un controllo.';
+  }
+}
+
 class MClient {
   MClient();
   static final defaultClient = IOClient(HttpClient());
@@ -153,9 +205,8 @@ class MClient {
 
   static Future<void> ensureCookieJar() async {
     try {
-      await cookieJar.load();
       await cookieJar.reloadFromDisk();
-      if (cookieJar.memory.isNotEmpty) {
+      if (cookieJar.hasSnapshot || cookieJar.memory.isNotEmpty) {
         cookieJar.dropExpired();
         return;
       }
@@ -196,6 +247,7 @@ class MClient {
       if (fromJar.isNotEmpty) {
         return {HttpHeaders.cookieHeader: fromJar};
       }
+      if (cookieJar.hasSnapshot) return {};
     }
     cookiesList ??= settingsRepository.currentOrNull?.cookiesList ?? [];
     if (cookiesList.isEmpty) return {};
@@ -234,44 +286,54 @@ class MClient {
     flutter_inappwebview.InAppWebViewController? webViewController, {
     String? cookie,
   }) async {
-    List<String> cookies = [];
-    // if incoming cookie is not empty, use it first
+    final uri = Uri.tryParse(url);
+    if (uri == null ||
+        uri.scheme != 'https' && uri.scheme != 'http' ||
+        uri.host.isEmpty) {
+      return;
+    }
+    final values = <String>[];
     if (cookie != null && cookie.isNotEmpty) {
-      cookies = cookie
-          .split(RegExp('(?<=)(,)(?=[^;]+?=)'))
-          .where((cookie) => cookie.isNotEmpty)
-          .toList();
+      values.addAll(splitSetCookieHeader(cookie));
     } else if (!Platform.isLinux) {
-      cookies =
-          (await flutter_inappwebview.CookieManager.instance(
-                webViewEnvironment: webViewEnvironment,
-              ).getCookies(
-                url: flutter_inappwebview.WebUri(url),
-                webViewController: webViewController,
-              ))
-              .map((e) => "${e.name}=${e.value}")
-              .toList();
+      final cookies =
+          await flutter_inappwebview.CookieManager.instance(
+            webViewEnvironment: webViewEnvironment,
+          ).getCookies(
+            url: flutter_inappwebview.WebUri(url),
+            webViewController: webViewController,
+          );
+      for (final c in cookies) {
+        final domain = c.domain ?? '';
+        final expiry = c.expiresDate;
+        if (domain.isNotEmpty &&
+            !domainMatches(
+              uri.host,
+              domain.replaceFirst(RegExp(r'^\.'), ''),
+              hostOnly: !domain.startsWith('.'),
+            )) {
+          continue;
+        }
+        // Non allargare al dominio principale i cookie riservati all'host.
+        values.add(
+          [
+            '${c.name}=${c.value}',
+            'Path=${c.path ?? '/'}',
+            if (domain.startsWith('.')) 'Domain=$domain',
+            if (expiry != null && expiry > 0)
+              'Expires=${HttpDate.format(DateTime.fromMillisecondsSinceEpoch(expiry, isUtc: true))}',
+            if (c.isSecure == true) 'Secure',
+            if (c.isHttpOnly == true) 'HttpOnly',
+          ].join('; '),
+        );
+      }
     }
-    if (cookies.isNotEmpty) {
-      await ensureCookieJar();
-      final uri = Uri.parse(url);
-      // Store under the registrable domain so a clearance solved on
-      // www.iwara.tv is sent to api.iwara.tv as well.
-      final storeHost = registrableDomain(uri.host);
-      cookieJar.mergeNameValues(uri, [
-        for (final cookie in cookies)
-          cookie.toLowerCase().contains('domain=')
-              ? cookie
-              : '$cookie; Domain=$storeHost; Path=/',
-      ]);
-      await persistCookieJar();
-    }
-    ua = normalizeUserAgent(ua);
-    if (ua.isNotEmpty) {
-      cookieJar.cloudflareUserAgent = ua;
-      await persistCookieJar();
-      await settingsRepository.update((s) => s.userAgent = ua);
-    }
+    if (values.isEmpty) return;
+    await ensureCookieJar();
+    final before = cookieJar.revision;
+    cookieJar.mergeNameValues(uri, values);
+    cookieJar.rememberBrowser(uri, normalizeUserAgent(ua));
+    if (before != cookieJar.revision) await persistCookieJar();
   }
 
   static List<MCookie> removeCookiesForHost(
@@ -295,8 +357,9 @@ class MClient {
     final header = setCookieHeader(response.headers);
     if (header == null || header.trim().isEmpty) return;
     await ensureCookieJar();
+    final before = cookieJar.revision;
     cookieJar.mergeSetCookie(uri, header);
-    await persistCookieJar();
+    if (before != cookieJar.revision) await persistCookieJar();
   }
 }
 
@@ -320,7 +383,7 @@ class MCookieManager extends InterceptorContract {
     final cookie = MClient.getCookiesPref(request.url.toString());
     // Prefer the User-Agent saved with the clearance. Settings written on the
     // main isolate are not always visible to a worker before the retry.
-    final solvedUa = cookieJar.cloudflareUserAgent;
+    final solvedUa = cookieJar.browserAgent(request.url);
     applyStoredRequestHeaders(
       request,
       cookieHeaders: cookie,
@@ -331,7 +394,9 @@ class MCookieManager extends InterceptorContract {
     );
     final id = sourceId;
     if (id != null) {
-      final session = await sourceLoginStore.readSession(id);
+      final session =
+          await (SourceBrowserCheck.current?.readSession(id) ??
+              sourceLoginStore.readSession(id));
       if (session != null &&
           loginSessionAllowedForHost(
             request.url.host,
@@ -537,7 +602,7 @@ class LoggerInterceptor extends InterceptorContract {
       // The console keeps the real headers for debugging; only the log file,
       // which gets shared, has them redacted.
       // ignore: avoid_print
-      print("$head${request.headers}");
+      print("$head${redactHeaders(request.headers)}");
       Logger.add(LoggerLevel.info, "$head${redactHeaders(request.headers)}");
     }
 
@@ -557,20 +622,36 @@ class LoggerInterceptor extends InterceptorContract {
     if (showCloudFlareError) {
       final cloudflare = isCloudflare(response);
       final content =
-          "----- Response -----\n${response.request?.method}: ${response.request?.url}, statusCode: ${response.statusCode} ${cloudflare ? "Failed to bypass Cloudflare" : ""}";
+          "----- Response -----\n${response.request?.method}: ${response.request?.url}, statusCode: ${response.statusCode} ${cloudflare ? "Verifica Cloudflare richiesta" : ""}";
 
       if (kDebugMode || useLogger) {
         // ignore: avoid_print
         print(content);
         Logger.add(LoggerLevel.info, content);
       }
+      final check = SourceBrowserCheck.current;
+      if (check != null && check.started && !cloudflare) {
+        check.note(
+          'Cloudflare: risposta dopo il controllo, HTTP ${response.statusCode}.',
+        );
+        check.started = false;
+      }
       if (cloudflare) {
+        if (check != null) {
+          check.blocked = true;
+          check.blockedHost = response.request?.url.host;
+          check.note(
+            'Cloudflare: verifica ancora richiesta (HTTP ${response.statusCode}).',
+          );
+        }
         final scope = Zone.current[_cloudflareAlertScopeKey];
         if (scope is CloudflareAlertScope) {
           scope._record(response);
         } else {
           try {
-            _showCloudflareAlert(response, sourceName: sourceName);
+            if (check == null) {
+              _showCloudflareAlert(response, sourceName: sourceName);
+            }
           } catch (_) {}
           // Retry already ran before this interceptor. A remaining challenge
           // must fail with status and message, never a bare String: the JS
@@ -646,8 +727,8 @@ void _showCloudflareAlert(BaseResponse response, {String? sourceName}) {
   try {
     botToast(
       noResolverAvailable
-          ? "$subject needs a Cloudflare browser check. Add bypass URL: Settings > General."
-          : "$subject: Cloudflare verification required (HTTP ${response.statusCode})",
+          ? "$subject: verifica Cloudflare non disponibile su questo dispositivo."
+          : "$subject: completa la verifica Cloudflare (HTTP ${response.statusCode}).",
       // The button opens the webview resolver, which does nothing on Linux.
       hasCloudFlare: !noResolverAvailable,
       url: response.request?.url.toString(),
@@ -664,40 +745,23 @@ String _cloudflareSubject(BaseResponse response, String? sourceName) {
   final name = sourceName?.trim() ?? '';
   if (name.isNotEmpty) return name;
   final host = response.request?.url.host ?? '';
-  return host.isNotEmpty ? host : 'This source';
+  return host.isNotEmpty ? host : 'Questa fonte';
 }
 
 /// Explains a challenge that no clearance path could solve. A reader that
 /// shows this instead of an empty page says why the source returned nothing.
 String _cloudflareErrorMessage(BaseResponse response, {String? sourceName}) {
   final subject = _cloudflareSubject(response, sourceName);
-  var proxyUrl = '';
-  try {
-    proxyUrl = CfProxyStore.url.trim();
-  } catch (_) {}
-  if (Platform.isLinux && proxyUrl.isEmpty) {
-    return "$subject needs a Cloudflare browser check, and this desktop app "
-        "cannot complete one. Set a FlareSolverr or Byparr URL in "
-        "Settings > General, then reload.";
-  }
-  return "$subject did not pass the Cloudflare browser check "
-      "(HTTP ${response.statusCode}). Use \"Resolve challenge\" in the "
-      "notification, or set a bypass URL in Settings > General.";
+  return '$subject: verifica Cloudflare richiesta (HTTP ${response.statusCode}).';
 }
 
-/// The markers Cloudflare's managed-challenge page always carries. A challenge
-/// replayed from a cache can arrive without the `cf-mitigated` header, so the
-/// page itself is the remaining signal.
 final _cloudflareInterstitial = RegExp(
   r'_cf_chl_opt|challenge-platform/scripts|cf-browser-verification|just a moment',
   caseSensitive: false,
 );
 
 bool isCloudflare(BaseResponse response) {
-  // Only a 403/503 challenge counts. `server: cloudflare` only means Cloudflare
-  // proxied the response, and a site can answer its own 403 or 503, neither of
-  // which a browser could solve.
-  if (response.statusCode != 403 && response.statusCode != 503) return false;
+  // L'intestazione esplicita vale anche per una risposta HTML con stato 200.
   var sawMitigatedHeader = false;
   for (final entry in response.headers.entries) {
     if (entry.key.trim().toLowerCase() == 'cf-mitigated') {
@@ -711,6 +775,14 @@ bool isCloudflare(BaseResponse response) {
   }
   if (sawMitigatedHeader) return false;
   final body = response is http.Response ? response.body : '';
+  if (response.statusCode != 403 && response.statusCode != 503) {
+    return response.statusCode == 200 &&
+        body.contains('_cf_chl_opt') &&
+        RegExp(
+          r'<title[^>]*>\s*(Just a moment|Un attimo)',
+          caseSensitive: false,
+        ).hasMatch(body);
+  }
   if (_cloudflareInterstitial.hasMatch(body)) return true;
   return isDdosGuardChallenge(response);
 }
@@ -742,12 +814,19 @@ class ResolveCloudFlareChallenge extends RetryPolicy {
   Future<bool> shouldAttemptRetryOnResponse(BaseResponse response) async {
     if (!showCloudFlareError) return false;
     if (!isCloudflare(response)) return false;
+    final check = SourceBrowserCheck.current;
+    check?.begin();
+    final method = response.request?.method;
+    if (check?.manualRetry == true || (method != 'GET' && method != 'HEAD')) {
+      return false;
+    }
     final challenged = response.request?.url.toString();
     if (challenged == null || challenged.isEmpty) return false;
     // API hosts cannot complete a browser challenge. Solve on the site origin
     // and reuse the registrable-domain clearance on the retried API request.
     final url = cloudflareSolveUrl(challenged, sourceBaseUrl: sourceBaseUrl);
-    final requestUa = _requestUserAgent(response.request);
+    // Su iPhone la verifica usa il browser nativo.
+    final requestUa = Platform.isIOS ? '' : _requestUserAgent(response.request);
 
     // Prefer an external Cloudflare-bypass proxy (FlareSolverr / Byparr) when
     // one is configured. It also works on Linux, where the in-app webview
@@ -765,6 +844,7 @@ class ResolveCloudFlareChallenge extends RetryPolicy {
     // Fall back to the bundled webview resolver (not available on Linux).
     if (Platform.isLinux) return false;
     if (cfPort <= 0) return false;
+    check?.note('Cloudflare: controllo del sito nel browser dell’app.');
     cloudflareSolvesInFlight++;
     try {
       return await http
@@ -776,10 +856,19 @@ class ResolveCloudFlareChallenge extends RetryPolicy {
               if (requestUa.isNotEmpty) 'userAgent': requestUa,
             }),
           )
+          .timeout(const Duration(seconds: 19))
           .then((res) {
             if (res.statusCode == 200) {
               final data = jsonDecode(res.body) as Map<String, dynamic>;
-              return data['result'] as bool;
+              final valid = data['result'] == true;
+              check?.note(
+                valid
+                    ? 'Cloudflare: pagina disponibile, un solo nuovo tentativo.'
+                    : data['stale'] == true
+                    ? 'Cloudflare: dati del browser invariati, verifica non confermata.'
+                    : 'Cloudflare: controllo non completato nel tempo disponibile.',
+              );
+              return valid;
             }
             return false;
           });
@@ -926,10 +1015,25 @@ Future<void> stopwebviewServer() async {
   }
 }
 
+// Non dichiarare il successo solo perché il browser conservava un dato
+// della visita precedente. Non si risolvono qui i controlli interattivi.
+bool completedBrowserCheck({
+  required bool changed,
+  required String? title,
+  required bool sameOrigin,
+}) =>
+    changed &&
+    sameOrigin &&
+    title != null &&
+    !RegExp(
+      'Just a moment|Un attimo|Attention Required|Verifica richiesta|Checking your browser',
+      caseSensitive: false,
+    ).hasMatch(title);
+
 Future<void> _handleResolveCf(HttpRequest request) async {
-  int time = 0;
-  bool timeOut = false;
-  bool solved = false;
+  flutter_inappwebview.HeadlessInAppWebView? headlessWebView;
+  final done = Completer<bool>();
+  bool stale = false;
   try {
     final body = await utf8.decoder.bind(request).join();
     final data = jsonDecode(body) as Map<String, dynamic>;
@@ -948,82 +1052,77 @@ Future<void> _handleResolveCf(HttpRequest request) async {
 
     final webUri = flutter_inappwebview.WebUri(url);
 
-    // Whether the challenge actually passed is determined by Cloudflare's
-    // own cf_clearance cookie, which it only sets once the challenge is
-    // solved. The previous check (a string search for '#challenge-success-
-    // text' in document.head.innerHTML) is unreliable: Cloudflare's
-    // challenge template references that id in a <style> block in <head>
-    // from the very first load, pass or fail, so the search was true
-    // immediately and the resolver silently ran out the clock without ever
-    // saving cookies.
-    Future<bool> hasClearanceCookie(
+    // Confronto soltanto locale. Nessun valore del browser va al registro.
+    Future<String?> currentValue(
       flutter_inappwebview.InAppWebViewController? controller,
     ) async {
-      try {
-        final cookies = await flutter_inappwebview.CookieManager.instance(
-          webViewEnvironment: webViewEnvironment,
-        ).getCookies(url: webUri, webViewController: controller);
-        return cookies.any((c) => c.name == 'cf_clearance');
-      } catch (_) {
-        return false;
+      final cookies = await flutter_inappwebview.CookieManager.instance(
+        webViewEnvironment: webViewEnvironment,
+      ).getCookies(url: webUri, webViewController: controller);
+      for (final item in cookies) {
+        if (item.name == 'cf_clearance') return item.value?.toString();
       }
+      return null;
     }
 
-    flutter_inappwebview.HeadlessInAppWebView? headlessWebView;
+    final before = await currentValue(null);
+    var load = 0;
     headlessWebView = flutter_inappwebview.HeadlessInAppWebView(
       webViewEnvironment: webViewEnvironment,
       initialSettings: requestedUa.isEmpty
           ? null
           : flutter_inappwebview.InAppWebViewSettings(userAgent: requestedUa),
       initialUrlRequest: flutter_inappwebview.URLRequest(url: webUri),
-      onLoadStop: (controller, url) async {
-        solved = await hasClearanceCookie(controller);
-
-        await Future.doWhile(() async {
-          if (!timeOut && !solved) {
-            solved = await hasClearanceCookie(controller);
+      onLoadStart: (controller, current) async {
+        load++;
+      },
+      onLoadStop: (controller, current) async {
+        final generation = load;
+        if (done.isCompleted || current == null) return;
+        try {
+          final value = await currentValue(controller);
+          final title = await controller.getTitle();
+          stale = value != null && value == before;
+          if (generation != load ||
+              done.isCompleted ||
+              !completedBrowserCheck(
+                changed: value != null && value.isNotEmpty && value != before,
+                title: title,
+                sameOrigin: current.origin == webUri.origin,
+              )) {
+            return;
           }
-          if (!solved) {
-            await Future.delayed(const Duration(milliseconds: 300));
-          }
-          return !solved && !timeOut;
-        });
-
-        if (solved) {
-          final ua =
-              await controller.evaluateJavascript(
-                source: "navigator.userAgent",
-              ) ??
-              "";
-          await MClient.setCookie(url.toString(), ua, controller);
+          final ua = await controller.evaluateJavascript(
+            source: 'navigator.userAgent',
+          );
+          if (done.isCompleted || load != generation) return;
+          await MClient.setCookie(
+            current.toString(),
+            ua is String ? ua : '',
+            controller,
+          );
+          if (!done.isCompleted && generation == load) done.complete(true);
+        } catch (_) {
+          if (!done.isCompleted) done.complete(false);
         }
       },
     );
-
-    headlessWebView.run();
-
-    await Future.doWhile(() async {
-      timeOut = time == 15;
-      if (solved || timeOut) {
-        return false;
-      }
-      await Future.delayed(const Duration(seconds: 1));
-      time++;
-      return true;
-    });
-    try {
-      headlessWebView.dispose();
-    } catch (_) {}
-
+    await headlessWebView.run().timeout(const Duration(seconds: 3));
+    final confirmed = await done.future.timeout(
+      const Duration(seconds: 15),
+      onTimeout: () => false,
+    );
     request.response
       ..headers.contentType = ContentType.json
-      ..write(jsonEncode({'result': solved}))
-      ..close();
-  } catch (e) {
+      ..write(jsonEncode({'result': confirmed, 'stale': stale}));
+  } catch (_) {
     request.response
       ..statusCode = HttpStatus.badRequest
-      ..write(jsonEncode({'error': 'Invalid JSON'}))
-      ..close();
+      ..write(jsonEncode({'error': 'Verifica del sito non disponibile'}));
+  } finally {
+    if (!done.isCompleted) done.complete(false);
+    await request.response.close();
+    await headlessWebView?.dispose();
   }
 }
 

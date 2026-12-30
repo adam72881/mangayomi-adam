@@ -12,21 +12,24 @@ class ForumPageCache {
     required int sourceId,
     required String url,
     required int page,
-  }) => '$sourceId|$url|$page';
+    String? cursor,
+  }) => '$sourceId|$url|$page|${cursor ?? ''}';
 
   MForumPage? get({
     required int sourceId,
     required String url,
     required int page,
-  }) => _pages[key(sourceId: sourceId, url: url, page: page)];
+    String? cursor,
+  }) => _pages[key(sourceId: sourceId, url: url, page: page, cursor: cursor)];
 
   void set({
     required int sourceId,
     required String url,
     required int page,
+    String? cursor,
     required MForumPage value,
   }) {
-    final id = key(sourceId: sourceId, url: url, page: page);
+    final id = key(sourceId: sourceId, url: url, page: page, cursor: cursor);
     _pages[id] = value;
     _order.remove(id);
     _order.add(id);

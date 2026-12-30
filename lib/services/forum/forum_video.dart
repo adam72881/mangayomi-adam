@@ -12,10 +12,13 @@ Future<Chapter> chapterForForumVideo({
   required Manga manga,
   required String videoUrl,
   String? title,
+  String? episodeId,
+  String? thumbnailUrl,
+  String? dateUpload,
 }) async {
   final mangaId = manga.id;
   if (mangaId == null) {
-    throw StateError('Forum video needs a stored entry');
+    throw StateError('La discussione non è ancora stata salvata.');
   }
   final exact = chapterRepository.findByUrlAndMangaId(videoUrl, mangaId);
   if (exact != null) return exact..manga.value = manga;
@@ -25,7 +28,14 @@ Future<Chapter> chapterForForumVideo({
   for (final chapter in existing) {
     final url = chapter.url?.trim() ?? '';
     if (url.isEmpty) continue;
-    if (url == videoUrl || url.getUrlWithoutDomain == key) {
+    final sameId =
+        (episodeId ?? '').isNotEmpty && chapter.extensionId == episodeId;
+    final relative =
+        Uri.tryParse(url)?.hasAuthority == false ||
+        Uri.tryParse(videoUrl)?.hasAuthority == false;
+    if (sameId ||
+        url == videoUrl ||
+        (relative && url.getUrlWithoutDomain == key)) {
       return chapter..manga.value = manga;
     }
   }
@@ -34,14 +44,16 @@ Future<Chapter> chapterForForumVideo({
   final chapter = Chapter(
     name: (title ?? '').trim().isEmpty ? videoUrl : title,
     url: videoUrl,
-    dateUpload: now.toString(),
+    dateUpload: dateUpload ?? now.toString(),
+    extensionId: episodeId,
+    thumbnailUrl: thumbnailUrl,
     scanlator: '',
     mangaId: mangaId,
     updatedAt: now,
     kind: 'video',
     mediaType: 'video',
   )..manga.value = manga;
-  await chapterRepository.putAllAsync([chapter]);
-  await chapter.manga.save();
+  // Riga e collegamento Isar devono essere scritti nella stessa transazione.
+  await chapterRepository.putAllAndSaveLinks([chapter]);
   return chapter;
 }

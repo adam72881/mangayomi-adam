@@ -12,6 +12,7 @@ import 'package:mangayomi/modules/widgets/progress_center.dart';
 import 'package:mangayomi/repositories/manga_repository.dart';
 import 'package:mangayomi/repositories/source_repository.dart';
 import 'package:mangayomi/services/photo_filter.dart';
+import 'package:mangayomi/services/episode_pages.dart';
 import 'package:mangayomi/services/source_login.dart';
 
 class MangaReaderDetail extends ConsumerStatefulWidget {
@@ -50,6 +51,7 @@ class _MangaReaderDetailState extends ConsumerState<MangaReaderDetail> {
   Future<void> _init() async {
     // Wait for the widget tree to settle before loading detail
     await WidgetsBinding.instance.endOfFrame;
+    if (!mounted) return;
     await ref.read(
       updateMangaDetailProvider(mangaId: widget.mangaId, isInit: true).future,
     );
@@ -64,6 +66,13 @@ class _MangaReaderDetailState extends ConsumerState<MangaReaderDetail> {
         _isLoading = false;
       });
     }
+  }
+
+  Future<void> _reload(int? id) async {
+    if (id == null || episodeRefreshLoads.containsKey(id)) return;
+    final provider = updateMangaDetailProvider(mangaId: id, isInit: false);
+    ref.invalidate(provider);
+    await ref.read(provider.future);
   }
 
   bool _isLoading = true;
@@ -99,12 +108,7 @@ class _MangaReaderDetailState extends ConsumerState<MangaReaderDetail> {
               return RefreshIndicator(
                 onRefresh: () async {
                   if (sourceExist && !_isLoading) {
-                    await ref.read(
-                      updateMangaDetailProvider(
-                        mangaId: manga.id,
-                        isInit: false,
-                      ).future,
-                    );
+                    await _reload(manga.id);
                   }
                 },
                 child: Stack(
@@ -118,12 +122,7 @@ class _MangaReaderDetailState extends ConsumerState<MangaReaderDetail> {
                             _isLoading = true;
                           });
                           if (sourceExist) {
-                            await ref.read(
-                              updateMangaDetailProvider(
-                                mangaId: manga.id,
-                                isInit: false,
-                              ).future,
-                            );
+                            await _reload(manga.id);
                           }
                           if (mounted) {
                             setState(() {

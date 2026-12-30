@@ -453,7 +453,6 @@ class _AnimeStreamPageState extends riv.ConsumerState<AnimeStreamPage>
   final Stopwatch _watchStopwatch = Stopwatch();
   StreamSubscription<bool>? _playingSub;
   StreamSubscription<bool>? _bufferingSub;
-  bool _sawPlaybackProgress = false;
   bool _torrentPlaybackStarted = false;
   late final _firstVid = widget.videos.first;
 
@@ -620,7 +619,7 @@ class _AnimeStreamPageState extends riv.ConsumerState<AnimeStreamPage>
 
   void _unifiedPositionHandler(Duration position) {
     final currentSecs = position.inSeconds;
-    if (position > Duration.zero) _sawPlaybackProgress = true;
+    _observeProgress(position);
     if (position > Duration.zero || _player.state.playing) {
       _torrentPlaybackStarted = true;
     }
@@ -761,13 +760,7 @@ class _AnimeStreamPageState extends riv.ConsumerState<AnimeStreamPage>
     _playerErrorSub = _player.stream.error.listen((error) {
       reportPlaybackError(error);
       recordDiagnosis(kind: 'player', message: error);
-      final classified = describePlaybackError(error);
-      if (mounted) {
-        setState(
-          () => _playbackFailure = '${classified.reason}\n${classified.detail}',
-        );
-      }
-      unawaited(_recoverExpiredVideo(error));
+      _considerFailure(error);
     });
     _playingSub = _player.stream.playing.listen((playing) {
       if (playing) _torrentPlaybackStarted = true;
@@ -775,20 +768,6 @@ class _AnimeStreamPageState extends riv.ConsumerState<AnimeStreamPage>
     });
     _bufferingSub = _player.stream.buffering.listen((_) {
       _syncWatchStopwatch();
-    });
-    _playbackWatchdog = Timer(const Duration(seconds: 25), () {
-      if (!mounted || _playbackFailure != null) return;
-      if (!playbackWatchdogFailed(
-        position: _player.state.position,
-        playing: _player.state.playing,
-        sawProgress: _sawPlaybackProgress,
-      )) {
-        return;
-      }
-      final classified = describePlaybackError('timeout');
-      setState(
-        () => _playbackFailure = '${classified.reason}\n${classified.detail}',
-      );
     });
     if (widget.infoHashList.isNotEmpty) {
       _torrentStatusTimer = Timer.periodic(const Duration(seconds: 1), (_) {
@@ -853,10 +832,6 @@ class _AnimeStreamPageState extends riv.ConsumerState<AnimeStreamPage>
     }
   }
 
-  bool _videoRefreshAttempted = false;
-  bool _videoRecoveryRunning = false;
-  String? _playbackFailure;
-  Timer? _playbackWatchdog;
   Timer? _torrentStatusTimer;
   final _torrentSampler = TorrentStatusSampler();
   TorrentStatus? get _torrentStatus => _torrentSampler.status;
@@ -864,21 +839,39 @@ class _AnimeStreamPageState extends riv.ConsumerState<AnimeStreamPage>
 
   Future<void> _openMedia(VideoPrefs prefs, [Duration? position]) async {
     final start = position ?? _currentPosition.value;
+    _watchNewMedia(start);
+    final attempt = _mediaAttempt;
     resetAudioFallbackState(resetRequestedLanguage: true);
-    await _player.open(
-      playbackMedia(
-        prefs.videoTrack!.id,
-        isLocal: widget.isLocal,
-        httpHeaders: prefs.headers,
-        start: start,
-      ),
-    );
+    try {
+      await _player.open(
+        playbackMedia(
+          prefs.videoTrack!.id,
+          isLocal: widget.isLocal,
+          httpHeaders: prefs.headers,
+          start: start,
+        ),
+      );
+    } catch (error) {
+      if (attempt == _mediaAttempt && mounted) {
+        recordDiagnosis(kind: 'player', message: error.toString());
+        _considerFailure(error.toString());
+      }
+      return;
+    }
+    if (!mounted || attempt != _mediaAttempt) return;
     if (start > Duration.zero) {
       unawaited(
         _player.stream.duration
             .firstWhere((d) => d > Duration.zero)
             .timeout(const Duration(seconds: 8))
-            .then((_) => mounted ? _player.seek(start) : null)
+            .then(
+              (_) =>
+                  mounted &&
+                      attempt == _mediaAttempt &&
+                      _player.state.position < start
+                  ? _player.seek(start)
+                  : null,
+            )
             .catchError((_) {}),
       );
     }
@@ -929,6 +922,7 @@ class _AnimeStreamPageState extends riv.ConsumerState<AnimeStreamPage>
   @override
   void dispose() {
     _playbackWatchdog?.cancel();
+    _failureTimer?.cancel();
     _torrentStatusTimer?.cancel();
     _revealControls.dispose();
     _tvVideoFocus.dispose();
@@ -1247,8 +1241,7 @@ class _AnimeStreamPageState extends riv.ConsumerState<AnimeStreamPage>
         if (_playbackFailure != null)
           Positioned.fill(
             child: ColoredBox(
-              color: Colors
-                  .black54, // shiori: dim the video behind the playback error
+              color: Theme.of(context).colorScheme.surface.withValues(alpha: 1),
               child: ErrorState(
                 message: _playbackFailure!.split('\n').first,
                 detail: _playbackFailure,

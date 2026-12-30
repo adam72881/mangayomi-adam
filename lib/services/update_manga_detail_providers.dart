@@ -2,6 +2,7 @@ import 'package:mangayomi/utils/chapter_recognition.dart';
 import 'package:mangayomi/models/chapter.dart';
 import 'package:mangayomi/models/update.dart';
 import 'package:mangayomi/models/manga.dart';
+import 'package:mangayomi/models/source.dart';
 import 'package:mangayomi/repositories/chapter_repository.dart';
 import 'package:mangayomi/repositories/manga_repository.dart';
 import 'package:mangayomi/repositories/update_repository.dart';
@@ -13,6 +14,8 @@ import 'package:mangayomi/providers/browse_state_provider.dart';
 import 'package:mangayomi/services/get_detail.dart';
 import 'package:mangayomi/services/data_image.dart';
 import 'package:mangayomi/services/episode_pages.dart';
+import 'package:mangayomi/services/episode_page_store.dart';
+import 'package:mangayomi/services/source_error_message.dart';
 import 'package:mangayomi/services/isolate_service.dart';
 import 'package:mangayomi/utils/chapter_entry.dart';
 import 'package:mangayomi/utils/episode_identity.dart';
@@ -35,6 +38,7 @@ Future<dynamic> updateMangaDetail(
 }) async {
   final cancelToken = IsolateCancelToken();
   final releaseKeepAlive = keepSourceCallAlive(ref, cancelToken);
+  var started = false;
   try {
     final initialManga = mangaRepository.findById(mangaId!);
     if (initialManga == null) return;
@@ -42,10 +46,7 @@ Future<dynamic> updateMangaDetail(
 
     manga.chapters.loadSync();
 
-    if ((manga.isLocalArchive ?? false) ||
-        (manga.chapters.isNotEmpty && isInit)) {
-      return;
-    }
+    if (manga.isLocalArchive ?? false) return;
     final source = getSource(
       manga.lang!,
       manga.source!,
@@ -53,58 +54,64 @@ Future<dynamic> updateMangaDetail(
       installedOnly: true,
     );
     if (source == null) return;
+    final supportsPaging =
+        source.sourceCodeLanguage == SourceCodeLanguage.javascript;
+    if (episodeRefreshLoads.containsKey(mangaId)) return;
+    if (supportsPaging || episodePageStore.get(mangaId) != null) {
+      await restoreEpisodePage(mangaId, manga: manga);
+    }
+    final stored = episodePageStore.get(mangaId);
+    if (isInit) {
+      if (stored?.autoContinue == true) {
+        if (!stored!.failed &&
+            !stored.needsCheck(DateTime.now().millisecondsSinceEpoch)) {
+          return;
+        }
+      } else if (manga.chapters.isNotEmpty) {
+        // Consente la prima ripresa dopo l'aggiornamento dalla 138.
+        await forumEntryStore.load();
+        if (!forumEntryStore.hasDiscussion(mangaId)) return;
+      }
+    }
+    if (cancelToken.isCancelled || episodeRefreshLoads.containsKey(mangaId)) {
+      return;
+    }
+    if (episodePageLoads.containsKey(mangaId)) {
+      if (!showToast || isInit) return;
+      cancelEpisodePageLoad(mangaId);
+    }
+    if (supportsPaging) {
+      episodeRefreshLoads[mangaId] = cancelToken;
+      episodeRefreshErrors.remove(mangaId);
+      started = true;
+      notifyEpisodeProgress(mangaId);
+    }
     final requestedLink = manga.link;
     final requestedSourceId = manga.sourceId;
     final requestedSource = manga.source;
     final requestedLang = manga.lang;
     final requestedItemType = manga.itemType;
 
-    final getManga = await ref.read(
-      getDetailProvider(url: manga.link!, source: source).future,
-    );
+    // Una vera rilettura, anche se il provider è ancora mantenuto in vita.
+    final detail = getDetailProvider(url: manga.link!, source: source);
+    final getManga = supportsPaging
+        ? await ref.refresh(detail.future)
+        : await ref.read(detail.future);
     if (cancelToken.isCancelled) return;
-    // A source that paginates episodes returns the first page here. Later
-    // pages are appended by the detail screen. Sources without the hook keep
-    // the chapter list from getDetail.
-    MEpisodePage? firstEpisodePage;
-    try {
-      firstEpisodePage = await episodePageRequest(
-        url: manga.link!,
-        page: 1,
-        source: source,
-        proxyServer: ref.read(androidProxyServerStateProvider),
-        cancelToken: cancelToken,
-      );
-    } on IsolateCallCancelled {
-      return;
-    } catch (_) {
-      // A source without a working getEpisodes keeps the list from getDetail.
-      firstEpisodePage = null;
-    }
-    if (cancelToken.isCancelled) return;
-    if (firstEpisodePage != null) {
-      getManga.chapters = firstEpisodePage.episodes;
-      await restoreEpisodePage(mangaId);
-      final saved = episodePageCursors[mangaId];
-      // Opening the entry fetches page 1 again. A cursor already past that
-      // page stays, otherwise the next scroll would start over. A manual
-      // refresh of a finished list adopts page 1 again so new pages can load.
-      if (episodeCursorShouldAdoptFirstPage(
-        isInit: isInit,
-        savedPage: saved?.page,
-        savedHasNext: saved?.hasNext,
-      )) {
-        await rememberEpisodePage(mangaId, (
+    // Se getDetail ha già chiamato getEpisodes, usa la pagina inclusa. Altrimenti
+    // rimane il contratto posizionale, incluso null per un metodo assente.
+    final MEpisodePage? firstEpisodePage =
+        getManga.episodePage ??
+        await episodePageRequest(
+          url: manga.link!,
           page: 1,
-          cursor: firstEpisodePage.cursor,
-          hasNext: firstEpisodePage.hasNextPage,
-          partial: firstEpisodePage.partial,
-          pagesDone: firstEpisodePage.pagesDone,
-          pagesTotal: firstEpisodePage.pagesTotal,
-          failed: false,
-        ));
-      }
-    }
+          cursor: stored?.autoContinue == true ? stored?.cursor : null,
+          source: source,
+          proxyServer: ref.read(androidProxyServerStateProvider),
+          cancelToken: cancelToken,
+        );
+    if (cancelToken.isCancelled) return;
+    if (firstEpisodePage != null) getManga.chapters = firstEpisodePage.episodes;
 
     final genre =
         getManga.genre
@@ -146,7 +153,7 @@ Future<dynamic> updateMangaDetail(
     // Persist the discussion flag only. Posts load when Discussione opens.
     await forumEntryStore.load();
     var hasDiscussion = getManga.hasDiscussion;
-    if (!hasDiscussion) {
+    if (!hasDiscussion && supportsPaging) {
       try {
         hasDiscussion = await getIsolateService.get<bool>(
           source: source,
@@ -169,11 +176,13 @@ Future<dynamic> updateMangaDetail(
 
     final metadata = manga;
     final aliases = <int, Chapter>{};
+    var accepted = false;
     await mangaRepository.writeTransactionAsync(() async {
       // Reading, another refresh, or source migration may have changed the
       // stored objects while the network request was in flight.
       final current = await mangaRepository.findByIdAsync(mangaId);
-      if (current == null ||
+      if (cancelToken.isCancelled ||
+          current == null ||
           current.link != requestedLink ||
           current.sourceId != requestedSourceId ||
           current.source != requestedSource ||
@@ -210,6 +219,7 @@ Future<dynamic> updateMangaDetail(
         ..updatedAt = now;
       manga = current;
       final savedMangaId = await mangaRepository.putAsync(manga);
+      accepted = true;
 
       if (chaps.isEmpty) return;
 
@@ -381,10 +391,12 @@ Future<dynamic> updateMangaDetail(
             ..scanlator = stored ? existing.scanlator : chap.scanlator
             ..updatedAt = now
             ..isFiller = chap.isFiller
-            ..thumbnailUrl = chap.thumbnailUrl
-            ..description = chap.description
-            ..downloadSize = chap.downloadSize
-            ..duration = chap.duration
+            ..thumbnailUrl = chap.thumbnailUrl ?? existing.thumbnailUrl
+            ..description = chap.description ?? existing.description
+            ..downloadSize = chap.downloadSize ?? existing.downloadSize
+            ..duration = chap.duration ?? existing.duration
+            ..resolution = chap.resolution ?? existing.resolution
+            ..dateUpload = chap.dateUpload ?? existing.dateUpload
             ..kind = chap.kind ?? existing.kind
             ..mediaType = chap.mediaType ?? existing.mediaType;
           chaptersToUpdate.add(existing);
@@ -448,13 +460,31 @@ Future<dynamic> updateMangaDetail(
         await mangaRepository.putAsync(manga);
       }
     }, afterCommit: () => chapterRepository.publishAliases(aliases));
+    if (!accepted || cancelToken.isCancelled) return;
+    if (firstEpisodePage != null) {
+      await rememberFirstEpisodePage(manga, firstEpisodePage, isInit: isInit);
+    } else if (stored?.autoContinue == true) {
+      episodePageCursors.remove(mangaId);
+      await episodePageStore.remove(mangaId);
+    }
+  } on IsolateCallCancelled {
+    if (!cancelToken.isCancelled) rethrow;
   } catch (e, s) {
+    if (showToast && mangaId != null && started) {
+      episodeRefreshErrors[mangaId] = describeSourceError(e).reason;
+    }
     if (showToast) {
       toastError(e, stack: s, source: 'updateMangaDetail');
     } else {
       rethrow;
     }
   } finally {
+    if (mangaId != null &&
+        started &&
+        identical(episodeRefreshLoads[mangaId], cancelToken)) {
+      episodeRefreshLoads.remove(mangaId);
+      notifyEpisodeProgress(mangaId);
+    }
     releaseKeepAlive();
   }
 }

@@ -5,6 +5,79 @@ import 'package:mangayomi/services/forum/forum_page_cache.dart';
 import 'package:mangayomi/services/forum/forum_posts.dart';
 
 void main() {
+  test(
+    '139: ultima pagina, salto alla prima e cursore inverso non si confondono',
+    () async {
+      final source = Source()
+        ..id = 7
+        ..name = 'Forum';
+      var calls = 0;
+      Future<MForumPage?> load(ForumRequest query) => loadForumPage(
+        sourceId: 7,
+        url: '/discussione',
+        page: query.page,
+        cursor: query.cursor,
+        source: source,
+        proxyServer: '',
+        loader:
+            ({
+              required url,
+              required page,
+              cursor,
+              required source,
+              required proxyServer,
+            }) async {
+              calls++;
+              final number = cursor == null ? 3 : int.parse(cursor);
+              return MForumPage(
+                posts: number == 2 ? [] : [MForumPost(id: '$number')],
+                page: number,
+                totalPages: 3,
+                cursor: '${number - 1}',
+                hasNextPage: number > 1,
+              );
+            },
+      );
+      const first = (page: 1, cursor: null);
+      final newest = (await load(first))!;
+      final more = forumContinuation(newest, first)!;
+      expect(more, (page: 2, cursor: '2'));
+      final empty = (await load(more))!;
+      expect(empty.posts, isEmpty);
+      expect(forumContinuation(empty, more), forumJump(1));
+      final oldest = (await load(forumJump(1)))!;
+      expect(oldest.posts.single.id, '1');
+      expect(forumContinuation(oldest, forumJump(1)), isNull);
+      expect((await load(first))!.page, 3);
+      expect((await load(forumJump(3)))!.page, 3);
+      expect(calls, 3);
+    },
+  );
+
+  test(
+    '139: mantiene i cursori opachi senza richiamare in ciclo la stessa pagina',
+    () {
+      final page = MForumPage(
+        posts: [],
+        page: 4,
+        hasNextPage: true,
+        cursor: 'abc',
+      );
+      expect(forumContinuation(page, (page: 4, cursor: 'xyz')), (
+        page: 5,
+        cursor: 'abc',
+      ));
+      expect(forumContinuation(page, (page: 4, cursor: 'abc')), isNull);
+      expect(
+        forumCursorForPage(
+          page: 1,
+          previous: const ForumPageCursor(page: 2, cursor: '1', hasNext: true),
+        ),
+        '1',
+      );
+    },
+  );
+
   setUp(() {
     forumPageCache.clearSource(7);
     forumPageCursors.clear();

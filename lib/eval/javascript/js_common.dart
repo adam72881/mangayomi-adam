@@ -73,6 +73,8 @@ String.prototype.substringBetween = function(left, right) {
     if (rightIndex === -1) return "";
     startIndex = rightIndex + right.length;
     return this.substring(leftIndex, rightIndex);
-}
+};
+// Evita di restituire al bridge l'ultima funzione registrata.
+void 0;
 ''');
 }

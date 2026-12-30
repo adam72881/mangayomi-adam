@@ -11,7 +11,7 @@ SourceErrorMessage describeSourceError(Object error, {String? sourceName}) {
   final detail = error.toString().trim();
   final lower = detail.toLowerCase();
   final subject = (sourceName ?? '').trim().isEmpty
-      ? 'This source'
+      ? 'Questa fonte'
       : sourceName!.trim();
 
   if (_isProgrammingError(lower)) {
@@ -42,15 +42,16 @@ SourceErrorMessage describeSourceError(Object error, {String? sourceName}) {
   }
   if (lower.contains('cloudflare')) {
     return SourceErrorMessage(
-      reason: '$subject is blocked by a Cloudflare browser check.',
+      reason: '$subject: il sito richiede una verifica Cloudflare.',
       detail: detail,
     );
   }
-  if (lower.contains('timeout') ||
+  if (lower.contains('tempo di attesa scaduto') ||
+      lower.contains('timeout') ||
       lower.contains('timed out') ||
       lower.contains('isolate response timeout')) {
     return SourceErrorMessage(
-      reason: '$subject took too long to answer.',
+      reason: '$subject: tempo di attesa scaduto. Riprova.',
       detail: detail,
     );
   }
@@ -60,7 +61,7 @@ SourceErrorMessage describeSourceError(Object error, {String? sourceName}) {
       lower.contains('network is unreachable') ||
       lower.contains('connection reset')) {
     return SourceErrorMessage(
-      reason: '$subject could not be reached.',
+      reason: '$subject: connessione non riuscita. Controlla la rete.',
       detail: detail,
     );
   }
@@ -68,7 +69,10 @@ SourceErrorMessage describeSourceError(Object error, {String? sourceName}) {
   if (readable.isNotEmpty) {
     return SourceErrorMessage(reason: readable, detail: detail);
   }
-  return SourceErrorMessage(reason: '$subject failed.', detail: detail);
+  return SourceErrorMessage(
+    reason: '$subject: richiesta non riuscita.',
+    detail: detail,
+  );
 }
 
 /// The text an extension threw, without the Dart `Exception:` prefix.

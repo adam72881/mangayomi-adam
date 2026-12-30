@@ -190,7 +190,7 @@ void main() {
         sourceName: 'Stripchat',
       );
       expect(described.reason, contains('errore interno'));
-      expect(described.reason, isNot(contains('could not be reached')));
+      expect(described.reason, isNot(contains('connessione non riuscita')));
       expect(described.reason, isNot(contains('connessione')));
     },
   );

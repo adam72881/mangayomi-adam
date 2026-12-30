@@ -210,51 +210,74 @@ class CookieJar {
   final Map<String, StoredCookie> memory = {};
   bool _loaded = false;
 
-  /// User-Agent that solved the last Cloudflare challenge. Clearance is bound
-  /// to this value, and each isolate worker must see the solve done on the
-  /// main isolate.
+  // Il campo storico si legge per compatibilità, mai per le richieste:
+  // non contiene il nome del sito che lo ha impostato.
   String? cloudflareUserAgent;
+  final _agents = <String, String>{};
+  (String, DateTime, int)? _snapshot;
+  Future<void>? _reading;
+  Future<void>? _writing;
+  bool get hasSnapshot => _snapshot != null;
+  int revision = 0;
+
+  String? browserAgent(Uri url) => _agents[url.host];
+
+  void rememberBrowser(Uri url, String agent) {
+    final value = agent.trim();
+    if (url.host.isEmpty || value.isEmpty || _agents[url.host] == value) return;
+    _agents[url.host] = value;
+    revision++;
+  }
 
   Future<void> load() async {
-    if (_loaded) return;
-    _loaded = true;
-    await _readFile(replace: true);
+    if (!_loaded) await reloadFromDisk();
   }
 
-  /// Re-reads cookies another isolate saved after this jar was first loaded.
-  /// A Cloudflare solve runs on the main isolate; the worker that retries the
-  /// source request must pick up `cf_clearance` before that retry.
-  Future<void> reloadFromDisk() async {
-    if (!_loaded) {
-      await load();
-      return;
-    }
-    await _readFile(replace: false);
-  }
+  // Una sola lettura fra richieste concorrenti. Gli altri worker rilevano
+  // anche le eliminazioni: non unire al nuovo file i vecchi valori in RAM.
+  Future<void> reloadFromDisk() => _reading ??= _readFile().whenComplete(() {
+    _reading = null;
+  });
 
-  Future<void> _readFile({required bool replace}) async {
+  Future<void> _readFile() async {
     try {
+      await _writing;
       final target =
           file ?? await _defaultFile().timeout(const Duration(seconds: 2));
       file = target;
-      if (!await target.exists()) return;
+      final stat = await target.stat();
+      _loaded = true;
+      if (stat.type != FileSystemEntityType.file) return;
+      final stamp = (target.path, stat.modified, stat.size);
+      if (_snapshot == stamp) return;
       final decoded = jsonDecode(await target.readAsString());
-      if (decoded is! Map) return;
-      final ua = decoded['cloudflareUserAgent'];
-      if (ua is String && ua.trim().isNotEmpty) {
-        cloudflareUserAgent = ua.trim();
-      }
-      final list = decoded['cookies'];
-      if (list is! List) return;
-      if (replace) memory.clear();
-      for (final item in list) {
+      if (decoded is! Map || decoded['cookies'] is! List) return;
+      final incoming = <String, StoredCookie>{};
+      for (final item in decoded['cookies'] as List) {
         if (item is! Map) continue;
-        final cookie = StoredCookie.fromJson(Map<String, dynamic>.from(item));
-        if (cookie.name.isEmpty || cookie.domain.isEmpty) continue;
-        memory[cookie.key] = cookie;
+        final value = StoredCookie.fromJson(Map<String, dynamic>.from(item));
+        if (value.name.isEmpty || value.domain.isEmpty || value.isExpired()) {
+          continue;
+        }
+        incoming[value.key] = value;
       }
+      final agents = decoded['browserAgents'];
+      _agents.clear();
+      if (agents is Map) {
+        for (final entry in agents.entries) {
+          if (entry.value is String) {
+            _agents['${entry.key}'] = entry.value as String;
+          }
+        }
+      }
+      final oldAgent = decoded['cloudflareUserAgent'];
+      cloudflareUserAgent = oldAgent is String ? oldAgent : null;
+      memory
+        ..clear()
+        ..addAll(incoming);
+      _snapshot = stamp;
     } catch (_) {
-      // Tests and early startup may not have a documents directory yet.
+      // Archivio non disponibile all’avvio: mantieni l’ultima copia letta.
     }
   }
 
@@ -319,10 +342,20 @@ class CookieJar {
     );
     final clock = now ?? DateTime.now();
     if (parsed.deletesAt(clock) || cookie.isExpired(clock)) {
-      memory.remove(cookie.key);
+      if (memory.remove(cookie.key) != null) revision++;
+      return;
+    }
+    final old = memory[cookie.key];
+    if (old != null &&
+        old.value == cookie.value &&
+        old.secure == cookie.secure &&
+        old.hostOnly == cookie.hostOnly &&
+        old.httpOnly == cookie.httpOnly &&
+        old.expiresMs == cookie.expiresMs) {
       return;
     }
     memory[cookie.key] = cookie;
+    revision++;
   }
 
   String cookieHeader(Uri uri, {DateTime? now}) {
@@ -367,6 +400,9 @@ class CookieJar {
 
   void clearHost(String host) {
     final needle = host.toLowerCase();
+    _agents.removeWhere(
+      (domain, _) => domain == needle || domain.endsWith('.$needle'),
+    );
     memory.removeWhere(
       (_, cookie) =>
           cookie.domain == needle ||
@@ -389,20 +425,47 @@ class CookieJar {
     };
   }
 
-  Future<void> save() async {
+  Future<void> save() {
+    final before = _writing;
+    final write = _saveAfter(before);
+    _writing = write;
+    return write.whenComplete(() {
+      if (identical(_writing, write)) _writing = null;
+    });
+  }
+
+  Future<void> _saveAfter(Future<void>? before) async {
+    Directory? temporary;
     try {
+      await before;
       final target =
           file ?? await _defaultFile().timeout(const Duration(seconds: 2));
       file = target;
       await target.parent.create(recursive: true);
-      await target.writeAsString(
+      // Sostituzione atomica: un altro worker non legge mai mezzo JSON.
+      temporary = await target.parent.createTemp('cookie-write-');
+      final next = File('${temporary.path}/jar');
+      await next.writeAsString(
         jsonEncode({
           'cookies': [for (final cookie in memory.values) cookie.toJson()],
-          if (cloudflareUserAgent != null && cloudflareUserAgent!.isNotEmpty)
+          if (_agents.isNotEmpty) 'browserAgents': _agents,
+          if (cloudflareUserAgent != null)
             'cloudflareUserAgent': cloudflareUserAgent,
         }),
       );
-    } catch (_) {}
+      final stat = await next.stat();
+      await next.rename(target.path);
+      _snapshot = (target.path, stat.modified, stat.size);
+      _loaded = true;
+    } on FileSystemException {
+      // L’archivio temporaneamente non scrivibile non invalida i dati in RAM.
+    } finally {
+      try {
+        await temporary?.delete(recursive: true);
+      } on FileSystemException {
+        // Un’eventuale pulizia fallita non annulla la scrittura.
+      }
+    }
   }
 
   Future<File> _defaultFile() async {

@@ -31,68 +31,104 @@ class ForumPostCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final unavailable = (post.error ?? '').trim().isNotEmpty;
-    return InkWell(
-      onLongPress: () => _showActions(context),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: ShioriSpace.s16,
-          vertical: ShioriSpace.s12,
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
+    final author = (post.author ?? '').trim();
+    final day = forumDateLabel(post.date ?? post.dateUpload);
+    final avatar = CircleAvatar(
+      radius: ShioriSpace.s16,
+      backgroundColor: Theme.of(context).colorScheme.secondaryContainer,
+      foregroundColor: Theme.of(context).colorScheme.onSecondaryContainer,
+      child: Text(author.isEmpty ? '?' : author.characters.first.toUpperCase()),
+    );
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        ShioriSpace.s12,
+        ShioriSpace.s4,
+        ShioriSpace.s12,
+        ShioriSpace.s4,
+      ),
+      child: Material(
+        color: Theme.of(context).colorScheme.surfaceContainer
+            .withValues(alpha: 1),
+        clipBehavior: Clip.antiAlias,
+        borderRadius: BorderRadius.circular(ShioriShape.card),
+        child: InkWell(
+          onLongPress: () => _showActions(context),
+          child: Padding(
+            padding: const EdgeInsets.all(ShioriSpace.s12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                if ((post.avatar ?? '').isNotEmpty)
-                  ClipOval(
-                    child: cachedCompressedNetworkImage(
-                      imageUrl: post.avatar!,
-                      width: ShioriSpace.s32,
-                      height: ShioriSpace.s32,
-                      fit: BoxFit.cover,
+                Row(
+                  children: [
+                    if ((post.avatar ?? '').isNotEmpty)
+                      ClipOval(
+                        child: cachedCompressedNetworkImage(
+                          imageUrl: post.avatar!,
+                          width: ShioriSpace.s32,
+                          height: ShioriSpace.s32,
+                          fit: BoxFit.cover,
+                          errorWidget: avatar,
+                        ),
+                      )
+                    else
+                      avatar,
+                    const SizedBox(width: ShioriSpace.s8),
+                    Expanded(
+                      child: Text(
+                        author.isEmpty ? 'Utente' : author,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: context.shiori.text.row.copyWith(
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                    if (day.isNotEmpty)
+                      Flexible(
+                        fit: FlexFit.loose,
+                        child: Text(
+                          day,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: context.shiori.caption,
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: ShioriSpace.s8),
+                if (unavailable)
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Contenuto non disponibile',
+                        style: context.shiori.text.body,
+                      ),
+                      const SizedBox(height: ShioriSpace.s8),
+                      ShioriButton.secondary(
+                        label: 'Riprova',
+                        onPressed: onRetry,
+                      ),
+                    ],
+                  )
+                else
+                  ForumPostBlocks(
+                    post: post,
+                    translatedText: translatedText,
+                    onOpenVideo: onOpenVideo,
+                    onOpenLink: onOpenLink,
+                  ),
+                if (translatedText != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: ShioriSpace.s8),
+                    child: ShioriButton.quiet(
+                      label: 'Mostra originale',
+                      onPressed: onRestore,
                     ),
                   ),
-                if ((post.avatar ?? '').isNotEmpty)
-                  const SizedBox(width: ShioriSpace.s8),
-                Expanded(
-                  child: Text(
-                    post.author ?? '',
-                    style: context.shiori.text.row,
-                  ),
-                ),
-                if ((post.date ?? '').isNotEmpty)
-                  Text(post.date!, style: context.shiori.caption),
               ],
             ),
-            const SizedBox(height: ShioriSpace.s8),
-            if (unavailable)
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Contenuto non disponibile',
-                    style: context.shiori.text.body,
-                  ),
-                  const SizedBox(height: ShioriSpace.s8),
-                  ShioriButton.secondary(label: 'Riprova', onPressed: onRetry),
-                ],
-              )
-            else
-              ForumPostBlocks(
-                post: post,
-                translatedText: translatedText,
-                onOpenVideo: onOpenVideo,
-                onOpenLink: onOpenLink,
-              ),
-            if (translatedText != null)
-              Padding(
-                padding: const EdgeInsets.only(top: ShioriSpace.s8),
-                child: ShioriButton.quiet(
-                  label: 'Mostra originale',
-                  onPressed: onRestore,
-                ),
-              ),
-          ],
+          ),
         ),
       ),
     );

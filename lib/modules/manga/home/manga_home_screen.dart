@@ -20,7 +20,7 @@ import 'package:mangayomi/modules/manga/home/widget/filter_widget.dart';
 import 'package:mangayomi/modules/widgets/listview_widget.dart';
 import 'package:mangayomi/modules/widgets/progress_center.dart';
 import 'package:mangayomi/providers/l10n_providers.dart';
-import 'package:mangayomi/services/get_filter_list.dart';
+import 'package:mangayomi/services/diagnostics/diagnosis_log.dart';
 import 'package:mangayomi/services/get_latest_updates.dart';
 import 'package:mangayomi/eval/model/m_home_section.dart';
 import 'package:mangayomi/services/get_popular.dart';
@@ -34,7 +34,6 @@ import 'package:mangayomi/services/source_login.dart';
 import 'package:mangayomi/services/missing_cover_fetcher.dart';
 import 'package:mangayomi/services/search.dart';
 import 'package:mangayomi/services/source_error_message.dart';
-import 'package:mangayomi/services/supports_latest.dart';
 import 'package:mangayomi/utils/extensions/build_context_extensions.dart';
 import 'package:mangayomi/modules/library/widgets/search_text_form_field.dart';
 import 'package:mangayomi/modules/manga/home/widget/home_sections_view.dart';
@@ -48,6 +47,15 @@ import 'package:marquee/marquee.dart';
 import 'package:super_sliver_list/super_sliver_list.dart';
 import 'package:mangayomi/modules/widgets/tv_menu.dart';
 import 'package:mangayomi/utils/platform_utils.dart';
+
+final browseServiceProvider = Provider<GetIsolateService>(
+  (ref) => getIsolateService,
+);
+
+final saveBrowseFiltersProvider =
+    Provider<Future<void> Function(int, List<dynamic>)>(
+      (ref) => saveSourceFilters,
+    );
 
 class MangaHomeScreen extends ConsumerStatefulWidget {
   final Source source;
@@ -90,9 +98,9 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
       : 0;
   late Source source = widget.source;
   late bool isLocal = source.name == "local" && source.lang == "";
-  late List<dynamic> filters = isLocal
-      ? []
-      : restoreSourceFilters(source.id ?? 0, getFilterList(source: source));
+  List<dynamic> filters = [];
+  int _listingEpoch = 0;
+  ProviderSubscription<Future<MPages?>>? _moreSubscription;
   final List<MManga> _mangaList = [];
   late StreamSubscription<List<Manga>> _mangaStreamSub;
   Map<String, Manga> _libraryIndex = {};
@@ -105,125 +113,279 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
     ];
   }
 
-  Future<MPages?> _loadMore() async {
-    MPages? mangaRes;
-    if (_isLoading) {
-      try {
-        if (source.isFullData!) {
-          await Future.delayed(const Duration(milliseconds: 500));
-          _fullDataLength = _fullDataLength + 50;
-        } else if (_usesSearch) {
-          // Same list the sheet shows. Page 2 must not fall back to defaults.
-          mangaRes = await ref.read(
-            searchProvider(
-              source: source,
-              query: _query,
-              page: _listing.nextPage,
-              filterList: filters,
-            ).future,
-          );
-        } else if (_selectedIndex == 1 && !_isSearch && _query.isEmpty) {
-          mangaRes = await ref.read(
-            getLatestUpdatesProvider(
-              source: source,
-              page: _listing.nextPage,
-            ).future,
-          );
-        } else if (_selectedIndex == 0 && !_isSearch && _query.isEmpty) {
-          mangaRes = await ref.read(
-            getPopularProvider(source: source, page: _listing.nextPage).future,
-          );
-        }
-        if (mangaRes != null && mounted) {
-          setState(() {
-            _listing.finishLoadMore(hasNextPage: mangaRes!.hasNextPage);
-            _isLoading = false;
-          });
-        }
-      } catch (error) {
-        if (mounted) {
-          setState(() {
-            _isLoading = false;
-            _listing.failLoadMore(
-              describeSourceError(error, sourceName: source.name).reason,
-            );
-          });
-        }
-      }
-    }
-
-    return mangaRes;
-  }
-
-  void _beginListing() {
-    _listing.resetForNewQuery();
-    _isLoading = false;
-    _mangaList.clear();
-  }
-
-  void _retryLoadMore() {
-    if (_isLoading) return;
+  Future<void> _loadMore() async {
+    if (_isLoading || !_hasNextPage) return;
+    final generation = _listingEpoch;
     setState(() {
       _isLoading = true;
       _listing.beginLoadMore();
     });
-    _loadMore().then((value) {
-      if (mounted && value != null) {
-        setState(() {
-          _mangaList.addAll(value.list);
-          _requestMissingCovers(value.list);
-        });
+    ProviderSubscription<Future<MPages?>>? subscription;
+    try {
+      if (source.isFullData == true) {
+        _fullDataLength += 50;
+        _listing.finishLoadMore(
+          hasNextPage: _fullDataLength < _mangaList.length,
+        );
+        return;
       }
-    });
+      final page = _listing.nextPage;
+      // Una sottoscrizione esplicita permette di annullare anche le pagine
+      // successive. Una semplice read() terrebbe vivo il lavoro superato.
+      subscription = ref.listenManual<Future<MPages?>>(
+        _usesSearch
+            ? searchProvider(
+                source: source,
+                query: _query,
+                page: page,
+                filterList: filters,
+              ).future
+            : _selectedIndex == 1
+            ? getLatestUpdatesProvider(source: source, page: page).future
+            : getPopularProvider(source: source, page: page).future,
+        (_, _) {},
+      );
+      _moreSubscription = subscription;
+      final result = await subscription.read();
+      if (!mounted || generation != _listingEpoch) return;
+      if (result == null) {
+        throw StateError('Nessuna risposta dalla fonte. Riprova.');
+      }
+      final rows = visibleBrowseEntries(result.list);
+      _mangaList.addAll(rows);
+      _listing.finishLoadMore(hasNextPage: result.hasNextPage);
+      _requestMissingCovers(rows);
+    } catch (error) {
+      if (!mounted || generation != _listingEpoch) return;
+      _listing.failLoadMore(
+        describeSourceError(error, sourceName: source.name).reason,
+      );
+    } finally {
+      subscription?.close();
+      if (mounted && generation == _listingEpoch) {
+        _moreSubscription = null;
+        setState(() => _isLoading = false);
+      }
+    }
   }
+
+  void _beginListing() {
+    _listingEpoch++;
+    _moreSubscription?.close();
+    _moreSubscription = null;
+    _listing.resetForNewQuery();
+    _isLoading = false;
+    _fullDataLength = 50;
+    _mangaList.clear();
+    missingCoverFetcher.cancelPending();
+    if (_scrollController.hasClients) _scrollController.jumpTo(0);
+  }
+
+  void _retryLoadMore() => unawaited(_loadMore());
 
   List<MHomeSection> _homeSections = [];
 
   Timer? _filterReload;
-  StateSetter? _filterSheetSetState;
+  IsolateCancelToken? _filterRequest;
+  IsolateCancelToken? _sectionsRequest;
+  bool _filterChecked = false;
+  late bool supportsLatest =
+      isLocal || (source.supportLatest ?? widget.isLatest);
   bool _filtersReady = false;
   int _filterEpoch = 0;
   List<dynamic> _defaultFilters = const [];
+  List<dynamic>? _draft;
+  StateSetter? _updateSheet;
+  BuildContext? _sheetContext;
+  String? _filterError;
 
-  /// First paint uses the synchronous list. This then awaits an async
-  /// getFilterList so a Promise is not dropped.
-  Future<void> _reloadFilters({bool restore = true}) async {
-    if (isLocal) return;
+  void _stopFilterReload() {
+    _filterEpoch++;
+    _filterReload?.cancel();
+    _filterRequest?.cancel();
+    _filterRequest = null;
+  }
+
+  Future<void> _reloadFilters({bool initial = false}) async {
+    if (isLocal || !mounted) return;
+    _stopFilterReload();
+    final revision = _filterEpoch;
+    final token = _filterRequest = IsolateCancelToken();
+    final snapshot = copySourceFilters(_draft ?? filters);
     try {
-      final fresh = await getIsolateService.get<List<dynamic>>(
-        source: source,
-        serviceType: 'getFilterListContext',
-        filterList: filters,
-        proxyServer: ref.read(androidProxyServerStateProvider),
-      );
-      if (!mounted || fresh.isEmpty) return;
-      // A reload that started before Apply must not put the defaults back.
-      if (restore && _filterEpoch > 0) return;
-      final next = restore
-          ? restoreSourceFilters(source.id ?? 0, fresh)
-          : mergeSavedFilterList(fresh, filters);
-      _defaultFilters = fresh;
-      setState(() => filters = next);
-      _filterSheetSetState?.call(() {});
-    } catch (_) {}
+      final options = await ref
+          .read(browseServiceProvider)
+          .get<BrowseFilters>(
+            source: source,
+            serviceType: 'browseFilters',
+            filterList: snapshot,
+            proxyServer: ref.read(androidProxyServerStateProvider),
+            cancelToken: token,
+            priority: initial && _filtersReady
+                ? IsolateCallPriority.background
+                : IsolateCallPriority.user,
+          );
+      if (!mounted || revision != _filterEpoch) return;
+      _filterError = null;
+      _filterChecked = true;
+      supportsLatest = options.latest;
+      final fresh = options.filters;
+      if (fresh.isEmpty) return;
+      _defaultFilters = copySourceFilters(fresh);
+      if (initial) {
+        final restored = restoreSourceFilters(source.id ?? 0, fresh);
+        // Non cambiare la chiave di una ricerca già in corso.
+        if (!_usesSearch || !_filtersReady) filters = restored;
+      } else if (_draft != null) {
+        _draft = snapshot.isEmpty && filters.isEmpty
+            ? restoreSourceFilters(source.id ?? 0, fresh)
+            : mergeSavedFilterList(fresh, snapshot);
+      }
+    } catch (error) {
+      if (!mounted || revision != _filterEpoch || token.isCancelled) return;
+      _filterError = describeSourceError(error, sourceName: source.name).reason;
+    } finally {
+      if (mounted && revision == _filterEpoch) {
+        _filterRequest = null;
+        if (initial) {
+          _openOnGenre();
+          _filtersReady = true;
+        }
+        setState(() {});
+        if (_sheetContext?.mounted == true) _updateSheet?.call(() {});
+      }
+    }
   }
 
   void _reloadDependentFilters() {
-    _filterReload?.cancel();
+    _stopFilterReload();
     _filterReload = Timer(const Duration(milliseconds: 250), () {
-      _reloadFilters(restore: false);
+      if (mounted && _draft != null) unawaited(_reloadFilters());
     });
+  }
+
+  Future<void> _selectListing(int index) async {
+    if (index != 2) {
+      _beginListing();
+      activeListingFilters.remove(source.id);
+      setState(() {
+        _selectedIndex = index;
+        _isFiltering = false;
+        _isSearch = false;
+        _query = '';
+        _textEditingController.clear();
+      });
+      return;
+    }
+    if (_draft != null) return;
+    _draft = copySourceFilters(filters.isNotEmpty ? filters : _defaultFilters);
+    _filterError = null;
+    unawaited(_reloadFilters());
+    final result = await showShioriSheet<String>(
+      context,
+      title: context.l10n.filter,
+      builder: (context) => StatefulBuilder(
+        builder: (context, update) {
+          _sheetContext = context;
+          _updateSheet = update;
+          final values = _draft ?? const [];
+          if (values.isEmpty) {
+            if (_filterRequest != null) return const ShioriLoading();
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(_filterError ?? 'Nessun filtro disponibile.'),
+                if (_filterError != null)
+                  ShioriButton.secondary(
+                    label: 'Riprova',
+                    onPressed: () {
+                      unawaited(_reloadFilters());
+                      update(() {});
+                    },
+                  ),
+              ],
+            );
+          }
+          return FilterSheetBody(
+            filters: values,
+            errorText: _filterError,
+            onRetry: () {
+              _filterError = null;
+              unawaited(_reloadFilters());
+              update(() {});
+            },
+            onChanged: (next) {
+              update(() => _draft = next);
+              _reloadDependentFilters();
+            },
+            onReset: () {
+              _stopFilterReload();
+              update(() => _draft = copySourceFilters(_defaultFilters));
+            },
+            onApply: () {
+              _stopFilterReload();
+              Navigator.pop(context, 'filter');
+            },
+            resetLabel: context.l10n.reset,
+            applyLabel: 'Applica',
+          );
+        },
+      ),
+    );
+    _stopFilterReload();
+    _sheetContext = null;
+    _updateSheet = null;
+    final applied = _draft;
+    _draft = null;
+    if (!mounted || result != 'filter' || applied == null) return;
+    _beginListing();
+    final snapshot = copySourceFilters(applied);
+    setState(() {
+      filters = snapshot;
+      _selectedIndex = 2;
+      _isFiltering = true;
+    });
+    final id = source.id;
+    if (id == null) return;
+    if (listingFiltersActive(snapshot, _defaultFilters)) {
+      activeListingFilters[id] = snapshot;
+    } else {
+      activeListingFilters.remove(id);
+    }
+    // Un solo watch nel build: non fare anche refresh dopo la scrittura.
+    unawaited(
+      ref.read(saveBrowseFiltersProvider)(id, snapshot).catchError((
+        Object error,
+      ) {
+        recordDiagnosis(
+          kind: 'filtri',
+          sourceName: source.name,
+          message: 'Salvataggio della selezione non riuscito.',
+        );
+      }),
+    );
   }
 
   Future<void> _loadHomeSections() async {
     if (isLocal) return;
     try {
-      final sections = await getIsolateService.get<List<MHomeSection>?>(
-        source: source,
-        serviceType: 'getHomeSections',
-        proxyServer: ref.read(androidProxyServerStateProvider),
-      );
-      if (!mounted || sections == null || sections.isEmpty) return;
+      _sectionsRequest?.cancel();
+      final token = _sectionsRequest = IsolateCancelToken();
+      final sections = await ref
+          .read(browseServiceProvider)
+          .get<List<MHomeSection>?>(
+            source: source,
+            serviceType: 'getHomeSections',
+            cancelToken: token,
+            priority: IsolateCallPriority.background,
+            proxyServer: ref.read(androidProxyServerStateProvider),
+          );
+      if (!mounted ||
+          token.isCancelled ||
+          sections == null ||
+          sections.isEmpty) {
+        return;
+      }
       setState(() => _homeSections = sections);
     } catch (_) {}
   }
@@ -231,20 +393,12 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
   @override
   void initState() {
     super.initState();
-    _defaultFilters = filters;
-    _openOnGenre();
-    // The listing starts immediately unless a saved filter or a genre has to
-    // be applied first. Waiting on every source blocked the home screen for
-    // the isolate timeout.
-    final waitForFilters =
-        !isLocal &&
-        (widget.genre != null || sourceHasSavedFilters(source.id ?? 0));
-    _filtersReady = !waitForFilters;
+    // Non eseguire JavaScript sull'isolate della UI durante l'apertura.
+    _filtersReady = isLocal || (widget.genre == null && !_usesSearch);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _loadHomeSections();
-      _reloadFilters().whenComplete(() {
-        if (mounted && !_filtersReady) setState(() => _filtersReady = true);
-      });
+      if (!mounted || isLocal) return;
+      unawaited(_loadHomeSections());
+      unawaited(_reloadFilters(initial: true));
     });
     sourceSessionRevision.addListener(_onSourceSessionChanged);
     _scrollController.addListener(_onScroll);
@@ -280,7 +434,13 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
     _textEditingController.dispose();
     _searchFieldFocus.dispose();
     _postSearchFocus.dispose();
-    _filterReload?.cancel();
+    _stopFilterReload();
+    _sectionsRequest?.cancel();
+    if (identical(activeListingFilters[source.id], filters)) {
+      activeListingFilters.remove(source.id);
+    }
+    _listingEpoch++;
+    _moreSubscription?.close();
     super.dispose();
   }
 
@@ -313,24 +473,13 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
 
   void _onScroll() {
     final position = _scrollController.position;
-    if (position.pixels >= position.maxScrollExtent - _prefetchDistance) {
-      if (_mangaList.isNotEmpty &&
-          _hasNextPage &&
-          !_isLoading &&
-          !(_getManga?.isLoading ?? false)) {
-        setState(() {
-          _isLoading = true;
-          _listing.beginLoadMore();
-        });
-        _loadMore().then((value) {
-          if (mounted && value != null) {
-            setState(() {
-              _mangaList.addAll(value.list);
-              _requestMissingCovers(value.list);
-            });
-          }
-        });
-      }
+    if (position.extentAfter <= _prefetchDistance &&
+        _mangaList.isNotEmpty &&
+        _hasNextPage &&
+        !_isLoading &&
+        _listing.loadMoreError == null &&
+        !(_getManga?.isLoading ?? false)) {
+      _retryLoadMore();
     }
   }
 
@@ -375,9 +524,9 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
           filterList: filters,
         ),
       );
-    } else if (_selectedIndex == 1 && !_isSearch && _query.isEmpty) {
+    } else if (_selectedIndex == 1 && _query.isEmpty) {
       ref.invalidate(getLatestUpdatesProvider(source: source, page: 1));
-    } else if (_selectedIndex == 0 && !_isSearch && _query.isEmpty) {
+    } else if (_selectedIndex == 0 && _query.isEmpty) {
       ref.invalidate(getPopularProvider(source: source, page: 1));
     }
   }
@@ -418,14 +567,15 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
   bool _isFiltering = false;
 
   /// The Filtri / search listing. Page 1 and later pages send [filters].
-  bool get _usesSearch => _isFiltering || (_isSearch && _query.isNotEmpty);
-  late final supportsLatest = isLocal
-      ? true
-      : ref.watch(supportsLatestProvider(source: source));
-  late final filterList = isLocal ? [] : getFilterList(source: source);
+  bool get _usesSearch =>
+      _selectedIndex == 2 || _isFiltering || _query.isNotEmpty;
+
   Future<void> _onSourceOverflow(int value) async {
     final res = await context.push('/extension_detail', extra: source);
-    if (res != null && mounted) setState(() => source = res as Source);
+    if (res != null && mounted) {
+      setState(() => source = res as Source);
+      unawaited(_reloadFilters(initial: true));
+    }
   }
 
   @override
@@ -494,6 +644,8 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
 
                         _query = submit;
                       } else {
+                        _query = '';
+                        _isFiltering = false;
                         _selectedIndex = 0;
                       }
                     });
@@ -508,7 +660,9 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
                   onChanged: (value) {},
                   onSuffixPressed: () {
                     _textEditingController.clear();
-                    _mangaList.clear();
+                    _beginListing();
+                    _selectedIndex = 0;
+                    _isFiltering = false;
                     _query = "";
                     setState(() {});
                   },
@@ -655,7 +809,12 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
                   shrinkWrap: true,
                   itemCount: 3,
                   itemBuilder: (context, index) {
-                    if (filterList.isEmpty && index == 2) {
+                    if (index == 2 &&
+                        (isLocal ||
+                            (_filterChecked &&
+                                _defaultFilters.isEmpty &&
+                                _filterError == null &&
+                                _filterRequest == null))) {
                       return const SizedBox.shrink();
                     }
                     if (!supportsLatest && index == 1) {
@@ -665,120 +824,7 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
                       icon: _types(context)[index].icon,
                       selected: _selectedIndex == index,
                       text: _types(context)[index].title,
-                      onPressed: () async {
-                        // Switch immediately. Waiting on getFilterList behind a
-                        // slow source made Popular / Latest look frozen.
-                        if (index != 2) {
-                          // Switching Popolari / Recenti resets the listing
-                          // filters, as before.
-                          missingCoverFetcher.cancelPending();
-                          _beginListing();
-                          if (source.id != null) {
-                            activeListingFilters.remove(source.id!);
-                          }
-                          setState(() {
-                            _selectedIndex = index;
-                            _isFiltering = false;
-                            _isSearch = false;
-                            _query = "";
-                            _textEditingController.clear();
-                          });
-                        }
-                        // Inside the filter view, the sheet shows the same
-                        // list the catalog was loaded with. Reloading
-                        // getFilterList() would show a selection the request
-                        // did not send.
-                        final keepApplied = index == 2 && _isFiltering;
-                        if (!keepApplied) {
-                          filters = restoreSourceFilters(
-                            source.id ?? 0,
-                            getFilterList(source: source),
-                          );
-                          try {
-                            final fresh = await getIsolateService
-                                .get<List<dynamic>>(
-                                  source: source,
-                                  serviceType: 'getFilterListContext',
-                                  filterList: filters,
-                                  proxyServer: ref.read(
-                                    androidProxyServerStateProvider,
-                                  ),
-                                );
-                            if (fresh.isNotEmpty) {
-                              _defaultFilters = fresh;
-                              filters = restoreSourceFilters(
-                                source.id ?? 0,
-                                fresh,
-                              );
-                            }
-                          } catch (_) {}
-                        }
-                        if (!mounted || !context.mounted) return;
-                        if (index == 2) {
-                          final result = await showShioriSheet<String>(
-                            context,
-                            title: l10n.filter,
-                            builder: (context) => StatefulBuilder(
-                              builder: (context, setSheetState) {
-                                _filterSheetSetState = setSheetState;
-                                return FilterSheetBody(
-                                  filters: filters,
-                                  onChanged: (values) {
-                                    filters = values;
-                                    setSheetState(() {});
-                                    _reloadDependentFilters();
-                                  },
-                                  onReset: () => setSheetState(() {
-                                    filters = getFilterList(source: source);
-                                    _defaultFilters = filters;
-                                  }),
-                                  onApply: () =>
-                                      Navigator.pop(context, 'filter'),
-                                  resetLabel: l10n.reset,
-                                  applyLabel: l10n.filter,
-                                );
-                              },
-                            ),
-                          );
-                          _filterSheetSetState = null;
-                          if (result == 'filter') {
-                            missingCoverFetcher.cancelPending();
-                            _beginListing();
-                            final defaults = _defaultFilters.isEmpty
-                                ? getFilterList(source: source)
-                                : _defaultFilters;
-                            final active = listingFiltersActive(
-                              filters,
-                              defaults,
-                            );
-                            _filterEpoch++;
-                            if (mounted) {
-                              setState(() {
-                                // Apply opens the filter listing and search
-                                // receives these filters on every page.
-                                _selectedIndex = 2;
-                                _isFiltering = active;
-                              });
-                            }
-                            if (source.id != null) {
-                              if (active) {
-                                activeListingFilters[source.id!] = filters;
-                              } else {
-                                activeListingFilters.remove(source.id!);
-                              }
-                              await saveSourceFilters(source.id!, filters);
-                            }
-                            _getManga = ref.refresh(
-                              searchProvider(
-                                source: source,
-                                query: _query,
-                                page: 1,
-                                filterList: filters,
-                              ),
-                            );
-                          }
-                        }
-                      },
+                      onPressed: () => _selectListing(index),
                     );
                   },
                 ),
@@ -858,8 +904,7 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
                             ),
                           );
                         }
-                        return !(data!.list.isNotEmpty &&
-                                (data.hasNextPage || _hasNextPage))
+                        return !_hasNextPage
                             ? Container()
                             : _isLoading
                             ? const Center(
@@ -885,7 +930,7 @@ class _MangaHomeScreenState extends ConsumerState<MangaHomeScreen> {
                               );
                       }
 
-                      if (data!.list.isEmpty) {
+                      if (_mangaList.isEmpty && !_hasNextPage) {
                         return ShioriEmptyState(
                           icon: Symbols.search_off_rounded,
                           title: l10n.no_result,

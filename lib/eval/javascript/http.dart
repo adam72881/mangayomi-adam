@@ -7,9 +7,46 @@ import 'package:http_interceptor/http_interceptor.dart';
 import 'package:mangayomi/eval/http_response_extensions.dart';
 import 'package:mangayomi/eval/model/m_source.dart';
 import 'package:mangayomi/services/http/m_client.dart';
+import 'package:mangayomi/services/http/cloudflare_challenge.dart';
 import 'package:mangayomi/services/http_retry_policy.dart';
 import 'package:mangayomi/services/js_bridge_error.dart';
 import 'package:http/http.dart' as http;
+
+// Anche le chiamate senza requestId appartengono al runtime che le ha
+// avviate. La cancellazione interrompe pure le attese fra due tentativi.
+class ExtensionHttpLifetime {
+  final _stop = Completer<void>();
+  static final _key = Object();
+  static ExtensionHttpLifetime? get current =>
+      Zone.current[_key] as ExtensionHttpLifetime?;
+  bool get cancelled => _stop.isCompleted;
+  void cancel() {
+    if (!cancelled) _stop.complete();
+  }
+
+  void check() {
+    if (cancelled) throw http.ClientException('Richiesta annullata');
+  }
+
+  Future<T> run<T>(Future<T> Function() action) async {
+    check();
+    return runZoned(action, zoneValues: {_key: this});
+  }
+
+  static Future<void> pause(Duration delay) async {
+    final batch = current;
+    if (batch == null) return Future<void>.delayed(delay);
+    batch.check();
+    final done = Completer<void>();
+    final timer = Timer(delay, done.complete);
+    try {
+      await Future.any([done.future, batch._stop.future]);
+      batch.check();
+    } finally {
+      timer.cancel();
+    }
+  }
+}
 
 final _inflightHttp = <String, void Function()>{};
 final _cancelledHttp = <String>{};
@@ -31,9 +68,10 @@ void cancelExtensionHttp(String requestId) {
 
 /// True after [cancelExtensionHttp] for this id. A cancelled call is not retried.
 bool extensionHttpCancelled(String? requestId) {
-  return requestId != null &&
-      requestId.isNotEmpty &&
-      _cancelledHttp.contains(requestId);
+  return ExtensionHttpLifetime.current?.cancelled == true ||
+      (requestId != null &&
+          requestId.isNotEmpty &&
+          _cancelledHttp.contains(requestId));
 }
 
 /// Closes every in-flight extension HTTP client on this isolate.
@@ -61,6 +99,15 @@ class JsHttpClient {
   JsHttpClient(this.runtime, {this.source});
 
   void init() {
+    final lifetime = ExtensionHttpLifetime();
+    final browserCheck = SourceBrowserCheck.current;
+    registerExtensionHttpClient(lifetime.cancel);
+    Future<dynamic> bridge(Future<dynamic> Function() run) => _bridgeHttp(() {
+      if (browserCheck != null) {
+        return browserCheck.run(() => lifetime.run(run));
+      }
+      return lifetime.run(run);
+    });
     // MClient.init reads the settings row and builds a new interceptor stack;
     // doing that per request added measurable overhead to every source call.
     // Reuse one client per distinct request options for this runtime's life.
@@ -91,37 +138,37 @@ class JsHttpClient {
     }
 
     runtime.onMessage('http_head', (dynamic args) async {
-      return _bridgeHttp(() async {
+      return bridge(() async {
         final list = _argList(args);
         return await _toHttpResponse(client(list[1]), "HEAD", list, source);
       });
     });
     runtime.onMessage('http_get', (dynamic args) async {
-      return _bridgeHttp(() async {
+      return bridge(() async {
         final list = _argList(args);
         return await _toHttpResponse(client(list[1]), "GET", list, source);
       });
     });
     runtime.onMessage('http_post', (dynamic args) async {
-      return _bridgeHttp(() async {
+      return bridge(() async {
         final list = _argList(args);
         return await _toHttpResponse(client(list[1]), "POST", list, source);
       });
     });
     runtime.onMessage('http_put', (dynamic args) async {
-      return _bridgeHttp(() async {
+      return bridge(() async {
         final list = _argList(args);
         return await _toHttpResponse(client(list[1]), "PUT", list, source);
       });
     });
     runtime.onMessage('http_delete', (dynamic args) async {
-      return _bridgeHttp(() async {
+      return bridge(() async {
         final list = _argList(args);
         return await _toHttpResponse(client(list[1]), "DELETE", list, source);
       });
     });
     runtime.onMessage('http_patch', (dynamic args) async {
-      return _bridgeHttp(() async {
+      return bridge(() async {
         final list = _argList(args);
         return await _toHttpResponse(client(list[1]), "PATCH", list, source);
       });
@@ -132,7 +179,7 @@ class JsHttpClient {
       return null;
     });
     runtime.onMessage('http_get_bytes', (dynamic args) async {
-      return _bridgeHttp(() => _httpGetBytes(args, client, source));
+      return bridge(() => _httpGetBytes(args, client, source));
     });
     runtime.evaluate('''
 function __httpBridgeError(error) {
@@ -342,15 +389,24 @@ const defaultHostGap = Duration(milliseconds: 200);
 
 Future<void> _enterHost(String host) async {
   while ((_hostSlots[host] ?? 0) >= _hostLimit) {
-    await Future<void>.delayed(const Duration(milliseconds: 40));
+    await ExtensionHttpLifetime.pause(const Duration(milliseconds: 40));
   }
+  ExtensionHttpLifetime.current?.check();
   _hostSlots[host] = (_hostSlots[host] ?? 0) + 1;
-  final last = _hostLastRequest[host];
-  if (last != null) {
-    final wait = defaultHostGap - DateTime.now().difference(last);
-    if (wait > Duration.zero) await Future<void>.delayed(wait);
+  try {
+    final last = _hostLastRequest[host];
+    final now = DateTime.now();
+    final start = last == null || last.add(defaultHostGap).isBefore(now)
+        ? now
+        : last.add(defaultHostGap);
+    _hostLastRequest[host] = start;
+    if (start.isAfter(now)) {
+      await ExtensionHttpLifetime.pause(start.difference(now));
+    }
+  } catch (_) {
+    _leaveHost(host);
+    rethrow;
   }
-  _hostLastRequest[host] = DateTime.now();
 }
 
 void _leaveHost(String host) {
@@ -452,7 +508,7 @@ Object? _bodyOf(Object? slot) {
 
 Future<void> _waitRetryAfter(String? header) async {
   final wait = int.tryParse(header ?? '') ?? 1;
-  await Future<void>.delayed(Duration(seconds: wait.clamp(1, 30)));
+  await ExtensionHttpLifetime.pause(Duration(seconds: wait.clamp(1, 30)));
 }
 
 Future<String> _toHttpResponse(
@@ -482,6 +538,7 @@ Future<http.Response> _sendCancellable({
   required Client fallback,
   Map<String, dynamic>? reqcopyWith,
 }) async {
+  ExtensionHttpLifetime.current?.check();
   final prepared = prepareHttpBody(body, headers);
   final payload = prepared.body;
   final sentHeaders = prepared.headers;
@@ -519,6 +576,7 @@ Future<http.Response> _sendCancellable({
     return await sendWith(client);
   } finally {
     _inflightHttp.remove(requestId);
+    _extensionHttpClients.remove(client.close);
     client.close();
   }
 }
@@ -625,6 +683,7 @@ Future<http.Response> followRedirectsCapturingCookies({
   var currentBody = body;
   http.Response? response;
   for (var hop = 0; hop <= maxRedirects; hop++) {
+    ExtensionHttpLifetime.current?.check();
     final uri = Uri.parse(currentUrl);
     final request = http.Request(currentMethod, uri)
       ..followRedirects = false
@@ -644,7 +703,23 @@ Future<http.Response> followRedirectsCapturingCookies({
       client.send(request),
       timeout,
     );
-    response = await http.Response.fromStream(streamed);
+    response = await http.Response.fromStream(streamed).timeout(timeout);
+    if (isCloudflare(response)) {
+      final check = SourceBrowserCheck.current;
+      if (check != null) {
+        check.begin();
+        check.blocked = true;
+        check.blockedHost = uri.host;
+        check.note(
+          'Cloudflare: ricevuta una pagina di controllo invece dei dati.',
+        );
+      }
+      throw CloudflareChallengeException(
+        'Verifica Cloudflare richiesta (HTTP ${response.statusCode}).',
+        statusCode: response.statusCode,
+        url: uri.origin,
+      );
+    }
     if (!followRedirects || !_isRedirectStatus(response.statusCode)) {
       return response;
     }
@@ -711,13 +786,14 @@ Future<String> _sendHttp(
     // timeout, and the same URL must not be requested again.
     final retryable =
         allowRetry &&
+        lastError is! CloudflareChallengeException &&
         !extensionHttpCancelled(call.requestId) &&
         (lastError != null || status == 429 || status >= 500);
     if (!retryable || attempt == attempts) break;
     if (status == 429) {
       await _waitRetryAfter(response?.headers['retry-after']);
     } else {
-      await Future<void>.delayed(Duration(milliseconds: 200 * attempt));
+      await ExtensionHttpLifetime.pause(Duration(milliseconds: 200 * attempt));
     }
   }
   if (response == null) {

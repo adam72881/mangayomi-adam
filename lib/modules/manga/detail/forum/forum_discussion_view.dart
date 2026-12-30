@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:mangayomi/services/source_error_message.dart';
 import 'package:mangayomi/eval/model/m_bridge.dart';
 import 'package:mangayomi/eval/model/m_forum_post.dart';
 import 'package:mangayomi/models/manga.dart';
@@ -38,12 +41,20 @@ class ForumDiscussionView extends ConsumerStatefulWidget {
 class _ForumDiscussionViewState extends ConsumerState<ForumDiscussionView> {
   final _posts = <MForumPost>[];
   final _translated = <String, String>{};
+  final _pageByPost = <String, int>{};
+  final _visited = <ForumRequest>{};
+  static const ForumRequest _first = (page: 1, cursor: null);
+  ForumRequest? _next;
+  ForumRequest _retry = _first;
+  bool _retryReplace = true;
   bool _loading = true;
-  bool _loadingMore = false;
-  String? _error;
+  bool _translating = false;
+  bool _openingVideo = false;
+  int _request = 0;
   int _page = 1;
-  bool _hasNext = false;
   int? _totalPages;
+  String? _error;
+  Timer? _saveTimer;
 
   String get _threadKey {
     final sourceId = widget.manga.sourceId ?? 0;
@@ -63,32 +74,36 @@ class _ForumDiscussionViewState extends ConsumerState<ForumDiscussionView> {
 
   @override
   void dispose() {
+    _saveTimer?.cancel();
     widget.scrollController.removeListener(_onScroll);
+    widget.controller
+      ..refresh = null
+      ..jumpToPage = null
+      ..translatePage = null
+      ..toggleVideoOnly = null;
     super.dispose();
   }
 
   Future<void> _open() async {
     await forumHistoryStore.load();
+    if (!mounted || _request != 0) return;
     final saved = forumHistoryStore.get(_threadKey);
     widget.controller.markVideoOnly(saved.videoOnly);
-    _page = saved.lastReadPage < 1 ? 1 : saved.lastReadPage;
-    await _loadPage(_page, replace: true);
-    if (saved.discussionScroll > 0 && widget.scrollController.hasClients) {
-      widget.scrollController.jumpTo(saved.discussionScroll);
-    }
+    await _loadPage(_first, replace: true, history: saved);
   }
 
   void _onScroll() {
-    if (!widget.scrollController.hasClients) return;
+    if (!widget.scrollController.hasClients || _loading) return;
     final position = widget.scrollController.position;
-    if (position.pixels >= position.maxScrollExtent - 400) {
+    if (position.extentAfter < 320 && position.pixels > 0 && _error == null) {
       _loadMore();
     }
-    _saveScroll();
+    _saveTimer?.cancel();
+    _saveTimer = Timer(const Duration(milliseconds: 350), _saveScroll);
   }
 
   Future<void> _saveScroll() async {
-    if (!widget.scrollController.hasClients) return;
+    if (!mounted || !widget.scrollController.hasClients) return;
     final current = forumHistoryStore.get(_threadKey);
     await forumHistoryStore.put(
       _threadKey,
@@ -105,104 +120,147 @@ class _ForumDiscussionViewState extends ConsumerState<ForumDiscussionView> {
       sourceId: widget.manga.sourceId ?? 0,
       url: widget.manga.link ?? '',
     );
-    await _loadPage(1, replace: true, refresh: true);
+    await _loadPage(_first, replace: true, refresh: true);
   }
 
   Future<void> _loadPage(
-    int page, {
+    ForumRequest start, {
     required bool replace,
     bool refresh = false,
+    ForumThreadState? history,
   }) async {
     final manga = widget.manga;
-    final source = getSource(
-      manga.lang ?? '',
-      manga.source ?? '',
-      manga.sourceId,
-      installedOnly: true,
-    );
-    if (source == null || (manga.link ?? '').isEmpty) {
-      setState(() {
-        _loading = false;
-        _error = 'Fonte non disponibile';
-      });
-      return;
-    }
+    final epoch = ++_request;
+    var request = start;
+    _saveTimer?.cancel();
     setState(() {
-      if (replace) _loading = true;
+      _loading = true;
       _error = null;
     });
     try {
-      final loaded = await loadForumPage(
-        sourceId: source.id ?? 0,
-        url: manga.link!,
-        page: page,
-        cursor: forumCursorForPage(
-          page: page,
-          previous: forumPageCursors['${source.id}|${manga.link}'],
-        ),
-        source: source,
-        proxyServer: ref.read(androidProxyServerStateProvider),
-        refresh: refresh,
+      final source = getSource(
+        manga.lang ?? '',
+        manga.source ?? '',
+        manga.sourceId,
+        installedOnly: true,
       );
-      if (!mounted) return;
-      if (loaded == null) {
+      if (source == null || (manga.link ?? '').isEmpty) {
+        throw Exception('Fonte non disponibile');
+      }
+      final proxy = ref.read(androidProxyServerStateProvider);
+      final seen = replace ? <ForumRequest>{} : {..._visited};
+      final ids = replace ? <String>{} : _posts.map((post) => post.id).toSet();
+      // Scavalca le pagine senza messaggi; dopo tre letture lascia il comando manuale.
+      for (var attempt = 0; attempt < 3; attempt++) {
+        if (!seen.add(request)) {
+          throw Exception('La fonte ha ripetuto la stessa pagina.');
+        }
+        final loaded = await loadForumPage(
+          sourceId: source.id ?? 0,
+          url: manga.link!,
+          page: request.page,
+          cursor: request.cursor,
+          source: source,
+          proxyServer: proxy,
+          refresh: refresh,
+        );
+        if (!mounted || epoch != _request) return;
+        if (loaded == null) throw Exception('Discussione non disponibile');
+        final page = loaded.page ?? request.page;
+        final next = forumContinuation(loaded, request);
+        if (loaded.hasNextPage && (next == null || seen.contains(next))) {
+          throw Exception('Il sito non ha indicato una nuova pagina valida.');
+        }
+        final fresh = loaded.posts
+            .where((post) => post.id.isEmpty || ids.add(post.id))
+            .toList();
+        if (fresh.isEmpty && next != null && attempt < 2) {
+          request = next;
+          continue;
+        }
         setState(() {
+          if (replace) {
+            _posts.clear();
+            _pageByPost.clear();
+            _translated.clear();
+          }
+          _visited
+            ..clear()
+            ..addAll(seen);
+          _posts.addAll(fresh);
+          for (final post in fresh) {
+            _pageByPost[post.id] = page;
+          }
+          _page = page;
+          _next = next;
+          _totalPages = loaded.totalPages ?? (replace ? null : _totalPages);
           _loading = false;
-          _error = 'Discussione non disponibile';
         });
+        if (replace) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted || epoch != _request) return;
+            final controller = widget.scrollController;
+            if (!controller.hasClients) return;
+            final offset = history?.lastReadPage == page
+                ? history!.discussionScroll
+                : 0.0;
+            controller.jumpTo(
+              offset.clamp(0.0, controller.position.maxScrollExtent).toDouble(),
+            );
+          });
+        }
+        await _rememberSeen(fresh, opening: start == _first);
         return;
       }
-      setState(() {
-        if (replace) {
-          _posts
-            ..clear()
-            ..addAll(loaded.posts);
-        } else {
-          final seen = {for (final post in _posts) post.id};
-          for (final post in loaded.posts) {
-            if (seen.add(post.id)) _posts.add(post);
-          }
-        }
-        _page = loaded.page ?? page;
-        _hasNext = loaded.hasNextPage;
-        _totalPages = loaded.totalPages;
-        _loading = false;
-      });
-      await _rememberSeen(loaded.posts);
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted || epoch != _request) return;
       setState(() {
         _loading = false;
-        _error = error.toString();
+        _retry = request;
+        _retryReplace = replace;
+        _error = describeSourceError(error, sourceName: manga.source).reason;
       });
     }
   }
 
-  Future<void> _rememberSeen(List<MForumPost> posts) async {
+  Future<void> _rememberSeen(
+    List<MForumPost> posts, {
+    required bool opening,
+  }) async {
     if (posts.isEmpty) return;
-    final latest = posts.last.id;
     final current = forumHistoryStore.get(_threadKey);
-    widget.controller.markNewPosts(
-      forumHasNewPosts(
-        latestPostId: latest,
-        lastSeenPostId: current.lastSeenPostId,
-      ),
-    );
+    String? latest;
+    if (opening || _page == _totalPages) {
+      final descending = _next != null && _next!.page < _page;
+      latest = descending ? posts.first.id : posts.last.id;
+      widget.controller.markNewPosts(
+        forumHasNewPosts(
+          latestPostId: latest,
+          lastSeenPostId: current.lastSeenPostId,
+        ),
+      );
+    }
     await forumHistoryStore.put(
       _threadKey,
       current.copyWith(
         lastSeenPostId: latest,
-        lastReadPostId: current.lastReadPostId ?? posts.first.id,
+        lastReadPostId: posts.first.id,
         lastReadPage: _page,
+        videoOnly: widget.controller.videoOnly,
       ),
     );
   }
 
-  Future<void> _loadMore() async {
-    if (_loadingMore || !_hasNext || _loading) return;
-    _loadingMore = true;
-    await _loadPage(_page + 1, replace: false);
-    _loadingMore = false;
+  void _loadMore() {
+    final request = _next;
+    if (!_loading && request != null) _loadPage(request, replace: false);
+  }
+
+  void _goTo(int page) {
+    if (!mounted || page < 1 || (_totalPages != null && page > _totalPages!)) {
+      return;
+    }
+    _loadPage(forumJump(page), replace: true);
   }
 
   Future<void> _jumpToPage() async {
@@ -218,7 +276,7 @@ class _ForumDiscussionViewState extends ConsumerState<ForumDiscussionView> {
     );
     final page = parseForumPageNumber(raw ?? '', totalPages: _totalPages);
     if (page == null) return;
-    await _loadPage(page, replace: true);
+    _goTo(page);
   }
 
   void _toggleVideoOnly() {
@@ -227,102 +285,252 @@ class _ForumDiscussionViewState extends ConsumerState<ForumDiscussionView> {
     _saveScroll();
   }
 
-  Future<void> _translatePost(MForumPost post) async {
-    await translationPrefsStore.load();
-    final manager = translationPackManager();
-    var source = 'en';
+  Future<bool> _translatePost(MForumPost post) async {
+    if (post.plainText.isEmpty || _translated.containsKey(post.id)) return true;
     try {
-      source = await manager.engine.identifyLanguage(post.plainText);
-    } catch (_) {}
-    if (!mounted) return;
-    final ready = await ensureTranslationPacks(
-      context,
-      source: source,
-      target: translationPrefsStore.targetLanguage,
-    );
-    if (!ready) return;
-    try {
+      await translationPrefsStore.load();
+      final manager = translationPackManager();
+      var source = 'en';
+      try {
+        source = await manager.engine.identifyLanguage(post.plainText);
+      } catch (_) {}
+      if (!mounted || !_posts.contains(post)) return false;
+      final ready = await ensureTranslationPacks(
+        context,
+        source: source,
+        target: translationPrefsStore.targetLanguage,
+      );
+      if (!ready || !mounted) return false;
       final translated = await manager.translateText(post.plainText);
-      if (!mounted) return;
+      if (!mounted || !_posts.contains(post)) return false;
       setState(() => _translated[post.id] = translated);
-    } catch (error) {
-      botToast('Traduzione non riuscita');
+      return true;
+    } catch (_) {
+      if (mounted) botToast('Traduzione non riuscita');
+      return false;
     }
   }
 
   Future<void> _translatePage() async {
-    for (final post in _visiblePosts) {
-      await _translatePost(post);
+    if (_translating) return;
+    final current = _posts
+        .where((post) => _pageByPost[post.id] == _page)
+        .toList();
+    setState(() => _translating = true);
+    try {
+      for (final post in current) {
+        if (!mounted || !await _translatePost(post)) break;
+      }
+    } finally {
+      if (mounted) setState(() => _translating = false);
     }
   }
 
-  Future<void> _openVideo(String url) async {
+  Future<void> _openVideo(MForumPost post, String url) async {
+    if (_openingVideo) return;
+    _openingVideo = true;
     try {
+      final video = post.videoFor(url);
       final chapter = await chapterForForumVideo(
         manga: widget.manga,
         videoUrl: url,
-        title: widget.manga.name,
+        title: video?.title ?? widget.manga.name,
+        episodeId: video?.episodeId,
+        thumbnailUrl: video?.thumbnailUrl,
+        dateUpload: post.dateUpload,
       );
       if (!mounted || chapter.id == null) return;
       await pushMangaReaderView(context: context, chapter: chapter);
     } catch (_) {
-      botToast('Video non disponibile');
+      if (mounted) botToast('Video non disponibile');
+    } finally {
+      _openingVideo = false;
     }
   }
 
   Future<void> _openLink(String url) async {
     final uri = Uri.tryParse(url);
-    if (uri == null) return;
-    await launchUrl(uri, mode: LaunchMode.externalApplication);
+    try {
+      if (uri != null &&
+          (uri.scheme == 'http' || uri.scheme == 'https') &&
+          uri.host.isNotEmpty &&
+          uri.userInfo.isEmpty &&
+          await launchUrl(uri, mode: LaunchMode.externalApplication)) {
+        return;
+      }
+    } catch (_) {}
+    if (mounted) botToast('Impossibile aprire il collegamento');
   }
 
-  List<MForumPost> get _visiblePosts =>
-      widget.controller.videoOnly ? forumPostsWithVideo(_posts) : _posts;
+  Widget _controls() {
+    final pageText = _totalPages == null
+        ? 'Pagina $_page'
+        : 'Pagina $_page di $_totalPages';
+    final only = widget.controller.videoOnly;
+    final canAdvance = _totalPages != null
+        ? _page < _totalPages!
+        : _next != null;
+    return Material(
+      color: Theme.of(context).colorScheme.surface.withValues(alpha: 1),
+      child: Row(
+        children: [
+          IconButton(
+            tooltip: 'Pagina precedente',
+            icon: const Icon(Symbols.chevron_left_rounded),
+            onPressed: _loading || _page <= 1 ? null : () => _goTo(_page - 1),
+          ),
+          Expanded(
+            child: InkWell(
+              onTap: _loading ? null : _jumpToPage,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: ShioriSpace.s12),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(pageText, style: context.shiori.text.row),
+                ),
+              ),
+            ),
+          ),
+          IconButton(
+            tooltip: 'Pagina successiva',
+            icon: const Icon(Symbols.chevron_right_rounded),
+            onPressed: _loading || !canAdvance ? null : () => _goTo(_page + 1),
+          ),
+          IconButton(
+            tooltip: 'Traduci pagina',
+            icon: _translating
+                ? const ShioriLoading.inline()
+                : const Icon(Symbols.translate_rounded),
+            onPressed: _translating || _loading || _posts.isEmpty
+                ? null
+                : _translatePage,
+          ),
+          Expanded(
+            child: Semantics(
+              button: true,
+              toggled: only,
+              child: InkWell(
+                onTap: _toggleVideoOnly,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    vertical: ShioriSpace.s12,
+                  ),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          only
+                              ? Symbols.check_box_rounded
+                              : Symbols.check_box_outline_blank_rounded,
+                          color: only
+                              ? Theme.of(context).colorScheme.primary
+                              : null,
+                        ),
+                        const SizedBox(width: ShioriSpace.s4),
+                        Text('Solo con video', style: context.shiori.text.meta),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: ShioriSpace.s8),
+        ],
+      ),
+    );
+  }
+
+  void _retryPage() => _loadPage(_retry, replace: _retryReplace, refresh: true);
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) {
-      return const Center(child: ShioriLoading());
-    }
+    final posts = widget.controller.videoOnly
+        ? forumPostsWithVideo(_posts)
+        : _posts;
+    return Column(
+      children: [
+        _controls(),
+        if (_error != null && _posts.isNotEmpty)
+          Material(
+            color: Theme.of(context).colorScheme.errorContainer,
+            child: Row(
+              children: [
+                const SizedBox(width: ShioriSpace.s12),
+                Expanded(child: Text(_error!, style: context.shiori.caption)),
+                ShioriButton.quiet(label: 'Riprova', onPressed: _retryPage),
+              ],
+            ),
+          ),
+        Expanded(child: _body(posts)),
+      ],
+    );
+  }
+
+  Widget _body(List<MForumPost> posts) {
+    if (_loading && _posts.isEmpty) return const Center(child: ShioriLoading());
     if (_error != null && _posts.isEmpty) {
       return ShioriEmptyState(
         icon: Symbols.forum_rounded,
         title: 'Discussione non disponibile',
         message: _error,
         actionLabel: 'Riprova',
-        onAction: () => _loadPage(_page, replace: true, refresh: true),
+        onAction: _retryPage,
       );
     }
-    final posts = _visiblePosts;
     if (posts.isEmpty) {
-      return const ShioriEmptyState(
+      if (_loading) return const Center(child: ShioriLoading());
+      return ShioriEmptyState(
         icon: Symbols.forum_rounded,
-        title: 'Nessun messaggio',
+        title: widget.controller.videoOnly
+            ? 'Nessun messaggio con video'
+            : 'Nessun messaggio',
+        actionLabel: _next == null || _error != null ? null : 'Continua',
+        onAction: _next == null || _error != null ? null : _loadMore,
       );
     }
     return ListView.builder(
       controller: widget.scrollController,
-      itemCount: posts.length + (_hasNext ? 1 : 0),
+      itemCount:
+          posts.length +
+          (_loading || (_next != null && _error == null) ? 1 : 0),
       itemBuilder: (context, index) {
         if (index >= posts.length) {
-          return const Padding(
-            padding: EdgeInsets.all(ShioriSpace.s16),
-            child: Center(child: ShioriLoading.inline()),
+          return Padding(
+            padding: const EdgeInsets.all(ShioriSpace.s12),
+            child: Center(
+              child: _loading
+                  ? const ShioriLoading.inline()
+                  : ShioriButton.quiet(
+                      label: 'Carica altri messaggi',
+                      onPressed: _loadMore,
+                    ),
+            ),
           );
         }
         final post = posts[index];
         return ForumPostCard(
+          key: ValueKey(post.id),
           post: post,
           translatedText: _translated[post.id],
-          onRetry: () => _loadPage(_page, replace: true, refresh: true),
-          onOpenVideo: _openVideo,
+          onRetry: () => _loadPage(
+            forumJump(_pageByPost[post.id] ?? _page),
+            replace: true,
+            refresh: true,
+          ),
+          onOpenVideo: (url) => _openVideo(post, url),
           onOpenLink: _openLink,
           onJump: () {
             forumHistoryStore.put(
               _threadKey,
               forumHistoryStore
                   .get(_threadKey)
-                  .copyWith(lastReadPostId: post.id, lastReadPage: _page),
+                  .copyWith(
+                    lastReadPostId: post.id,
+                    lastReadPage: _pageByPost[post.id] ?? _page,
+                  ),
             );
           },
           onTranslate: () => _translatePost(post),

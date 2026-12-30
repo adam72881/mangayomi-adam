@@ -143,27 +143,13 @@ Future<String?> _loadCoverFromDetail(
 ) async {
   if (token.isCancelled) return null;
   try {
-    final generated = await getIsolateService.get<String?>(
+    return await getIsolateService.get<String?>(
       url: link,
       source: source,
-      serviceType: 'getCover',
+      serviceType: 'browseCover',
       priority: IsolateCallPriority.background,
       cancelToken: token,
     );
-    if (generated != null && generated.trim().isNotEmpty) return generated;
-  } on IsolateCallCancelled {
-    return null;
-  } catch (_) {}
-  if (token.isCancelled) return null;
-  try {
-    final detail = await getIsolateService.get<MManga>(
-      url: link,
-      source: source,
-      serviceType: 'getDetail',
-      priority: IsolateCallPriority.background,
-      cancelToken: token,
-    );
-    return detail.imageUrl;
   } on IsolateCallCancelled {
     return null;
   }

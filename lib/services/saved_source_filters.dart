@@ -30,7 +30,11 @@ bool sourceHasSavedFilters(int sourceId) {
 
 List<dynamic> restoreSourceFilters(int sourceId, List<dynamic> fresh) {
   try {
-    final raw = getSourcePreferenceStringValue(sourceId, _filterKey, '');
+    final raw =
+        sourcePreferenceRepository
+            .findStringValueByKey(sourceId, _filterKey)
+            ?.value ??
+        '';
     if (raw.isEmpty) return fresh;
     final saved = fromJsonFilterValuesToList(jsonDecode(raw) as List);
     return mergeSavedFilterList(fresh, saved);
@@ -39,7 +43,11 @@ List<dynamic> restoreSourceFilters(int sourceId, List<dynamic> fresh) {
   }
 }
 
-/// Applies saved selections onto a fresh filter list.
+// Il foglio modifica le selezioni sul posto. La ricerca osservata e i
+// valori usati da Ripristina devono avere oggetti distinti, anche nei gruppi.
+List<dynamic> copySourceFilters(List<dynamic> filters) =>
+    fromJsonFilterValuesToList(filterValuesListToJson(filters));
+
 List<dynamic> mergeSavedFilterList(List<dynamic> fresh, List<dynamic> saved) {
   final byName = <String, dynamic>{
     for (final filter in saved)
@@ -61,6 +69,10 @@ String? _filterName(dynamic filter) {
 
 dynamic _mergeFilter(dynamic fresh, dynamic saved) {
   if (saved == null) return fresh;
+  if (fresh is GroupFilter && saved is GroupFilter) {
+    fresh.state = mergeSavedFilterList(fresh.state, saved.state);
+    return fresh;
+  }
   try {
     if (fresh is SelectFilter && saved is SelectFilter) {
       fresh.state = _selectIndex(fresh, saved);
