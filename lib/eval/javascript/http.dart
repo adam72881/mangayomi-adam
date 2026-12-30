@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -12,6 +13,13 @@ import 'package:http/http.dart' as http;
 
 final _inflightHttp = <String, void Function()>{};
 final _cancelledHttp = <String>{};
+final _extensionHttpClients = <void Function()>{};
+
+/// Remembers a client owned by the current extension call so cancel can close
+/// it even when the extension did not pass a request id.
+void registerExtensionHttpClient(void Function() close) {
+  _extensionHttpClients.add(close);
+}
 
 /// Closes the underlying client for one extension request.
 void cancelExtensionHttp(String requestId) {
@@ -38,6 +46,13 @@ void cancelAllExtensionHttp() {
       entry.value();
     } catch (_) {}
   }
+  final clients = List<void Function()>.of(_extensionHttpClients);
+  _extensionHttpClients.clear();
+  for (final close in clients) {
+    try {
+      close();
+    } catch (_) {}
+  }
 }
 
 class JsHttpClient {
@@ -56,15 +71,22 @@ class JsHttpClient {
         jsonEncode(map ?? const <String, dynamic>{}),
         // Linux source catalogue requests otherwise carry no browser identity.
         // Keep other platforms unchanged and preserve any explicit source UA.
-        () => MClient.init(
-          source: source,
-          reqcopyWith: map,
-          // Source requests must send the same User-Agent the hidden
-          // Cloudflare engine used, on every platform. iOS used to omit it
-          // unless a cookie was already stored, so clearance retries did not
-          // match the solve.
-          useDefaultUserAgent: true,
-        ),
+        () {
+          final created = MClient.init(
+            source: source,
+            reqcopyWith: map,
+            // Source requests must send the same User-Agent the hidden
+            // Cloudflare engine used, on every platform. iOS used to omit it
+            // unless a cookie was already stored, so clearance retries did not
+            // match the solve.
+            useDefaultUserAgent: true,
+            // A cancelled call closes its own client. The shared pool must
+            // stay open for the next source call.
+            dedicated: true,
+          );
+          registerExtensionHttpClient(created.close);
+          return created;
+        },
       );
     }
 
@@ -491,6 +513,7 @@ Future<http.Response> _sendCancellable({
     useDefaultUserAgent: true,
     dedicated: true,
   );
+  registerExtensionHttpClient(client.close);
   _inflightHttp[requestId] = client.close;
   try {
     return await sendWith(client);
@@ -573,6 +596,20 @@ bool _isRedirectStatus(int status) =>
 
 /// Follows redirects one hop at a time so Set-Cookie on a 302 is stored
 /// before the next request. The cookie interceptor records each hop.
+/// Waits for [send], but if a Cloudflare solve is in progress the caller's
+/// short timeout is extended until that solve and the retry can finish.
+Future<http.StreamedResponse> sendAllowingCloudflareSolve(
+  Future<http.StreamedResponse> send,
+  Duration timeout,
+) async {
+  try {
+    return await send.timeout(timeout);
+  } on TimeoutException {
+    if (cloudflareSolvesInFlight <= 0) rethrow;
+    return await send.timeout(const Duration(seconds: 20));
+  }
+}
+
 Future<http.Response> followRedirectsCapturingCookies({
   required Client client,
   required String method,
@@ -603,7 +640,10 @@ Future<http.Response> followRedirectsCapturingCookies({
         request.body = currentBody.toString();
       }
     }
-    final streamed = await client.send(request).timeout(timeout);
+    final streamed = await sendAllowingCloudflareSolve(
+      client.send(request),
+      timeout,
+    );
     response = await http.Response.fromStream(streamed);
     if (!followRedirects || !_isRedirectStatus(response.statusCode)) {
       return response;

@@ -148,6 +148,7 @@ class QuickJsRuntime2 extends JavascriptRuntime {
     if (promiseHelper is JSRef) promiseHelper.free();
     final rt = _rt;
     final ctx = _ctx;
+    if (rt != null) markJsRuntimeDead(rt);
     _rt = null;
     _ctx = null;
     if (ctx != null) jsFreeContext(ctx);
@@ -265,9 +266,36 @@ class QuickJsRuntime2 extends JavascriptRuntime {
   }
 
   @override
+  void markDead() {
+    final rt = _rt;
+    if (rt != null) markJsRuntimeDead(rt);
+  }
+
+  @override
+  Future<void> waitForPendingHostFutures() => waitForJsHostFutures(_rt);
+
+  @override
   void dispose() {
+    markDead();
     try {
       port.close(); // stop dispatch loop
+    } catch (_) {}
+    final rt = _rt;
+    if (rt != null && pendingJsHostFutures(rt) > 0) {
+      // Freeing the context while a host future is still outstanding lets the
+      // later completion invoke JS on freed memory. Close after they settle.
+      unawaited(
+        waitForJsHostFutures(rt).whenComplete(() {
+          try {
+            close();
+          } on JSError catch (e) {
+            print(e);
+          }
+        }),
+      );
+      return;
+    }
+    try {
       close(); // close engine
     } on JSError catch (e) {
       print(e); // catch reference leak exception
@@ -331,4 +359,51 @@ class QuickJsRuntime2 extends JavascriptRuntime {
 
     return true;
   }
+}
+
+final _pendingJsHostFutures = <int, int>{};
+final _jsHostFutureWaiters = <int, List<Completer<void>>>{};
+
+void markJsRuntimeDead(Pointer<JSRuntime> rt) {
+  deadJsRuntimeAddresses.add(rt.address);
+}
+
+bool jsRuntimeAlive(Pointer<JSRuntime> rt) {
+  return !deadJsRuntimeAddresses.contains(rt.address) &&
+      runtimeOpaques.containsKey(rt);
+}
+
+int pendingJsHostFutures(Pointer<JSRuntime> rt) =>
+    _pendingJsHostFutures[rt.address] ?? 0;
+
+void trackHostFuture(Pointer<JSRuntime> rt) {
+  final key = rt.address;
+  _pendingJsHostFutures[key] = (_pendingJsHostFutures[key] ?? 0) + 1;
+}
+
+void releaseHostFuture(Pointer<JSRuntime> rt) {
+  final key = rt.address;
+  final next = (_pendingJsHostFutures[key] ?? 1) - 1;
+  if (next <= 0) {
+    _pendingJsHostFutures.remove(key);
+    final waiters = _jsHostFutureWaiters.remove(key);
+    if (waiters != null) {
+      for (final waiter in waiters) {
+        if (!waiter.isCompleted) waiter.complete();
+      }
+    }
+  } else {
+    _pendingJsHostFutures[key] = next;
+  }
+}
+
+Future<void> waitForJsHostFutures(Pointer<JSRuntime>? rt) {
+  if (rt == null) return Future.value();
+  if (pendingJsHostFutures(rt) <= 0) return Future.value();
+  final waiter = Completer<void>();
+  _jsHostFutureWaiters.putIfAbsent(rt.address, () => []).add(waiter);
+  return waiter.future.timeout(
+    const Duration(seconds: 5),
+    onTimeout: () {},
+  );
 }

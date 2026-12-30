@@ -35,16 +35,23 @@ Future<MPages?> getPopular(
     if (cached != null) return cached;
   }
   bypassListingCache = false;
+  // Page 2 and global search read this provider once. keepAlive stops that
+  // read from disposing the provider and cancelling the listing call.
+  final keepAlive = ref.keepAlive();
   final cancelToken = IsolateCancelToken();
   ref.onDispose(cancelToken.cancel);
-  final pages = await getIsolateService.get<MPages?>(
-    page: page,
-    source: source,
-    filterList: filters,
-    serviceType: 'getPopular',
-    proxyServer: ref.read(androidProxyServerStateProvider),
-    cancelToken: cancelToken,
-  );
-  if (pages != null) listingPageCache.set(cacheKey, pages);
-  return pages;
+  try {
+    final pages = await getIsolateService.get<MPages?>(
+      page: page,
+      source: source,
+      filterList: filters,
+      serviceType: 'getPopular',
+      proxyServer: ref.read(androidProxyServerStateProvider),
+      cancelToken: cancelToken,
+    );
+    if (pages != null) listingPageCache.set(cacheKey, pages);
+    return pages;
+  } finally {
+    keepAlive.close();
+  }
 }

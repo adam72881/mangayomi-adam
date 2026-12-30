@@ -78,6 +78,13 @@ abstract class JavascriptRuntime {
 
   void dispose();
 
+  /// Marks the runtime dead so host futures must not call back into JS.
+  /// The default runtime has nothing to mark.
+  void markDead() {}
+
+  /// Completes when Dart futures handed to JavaScript have settled.
+  Future<void> waitForPendingHostFutures() async {}
+
   static Map<String, Map<String, Function(dynamic arg)>>
   _channelFunctionsRegistered = {};
 

@@ -33,6 +33,10 @@ Future<dynamic> updateMangaDetail(
   required bool isInit,
   bool showToast = true,
 }) async {
+  // Detail opens with ref.read(...future). keepAlive holds this autoDispose
+  // provider until the refresh finishes, so onDispose cannot cancel the
+  // source call a few milliseconds after it starts.
+  final keepAlive = ref.keepAlive();
   try {
     final initialManga = mangaRepository.findById(mangaId!);
     if (initialManga == null) return;
@@ -454,5 +458,7 @@ Future<dynamic> updateMangaDetail(
     } else {
       rethrow;
     }
+  } finally {
+    keepAlive.close();
   }
 }

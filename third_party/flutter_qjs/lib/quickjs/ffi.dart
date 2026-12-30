@@ -349,6 +349,9 @@ late final _evaluateBytecode = _qjsLib
 
 final Map<Pointer<JSRuntime>, _RuntimeOpaque> runtimeOpaques = Map();
 
+/// Runtimes whose Dart callbacks must ignore further channel traffic.
+final Set<int> deadJsRuntimeAddresses = <int>{};
+
 Pointer<JSValue> channelDispacher(
   Pointer<JSContext> ctx,
   int type,
@@ -359,13 +362,13 @@ Pointer<JSValue> channelDispacher(
       : jsGetRuntime(ctx);
 
   final runtimeOpaque = runtimeOpaques[rt];
+  if (runtimeOpaque == null || deadJsRuntimeAddresses.contains(rt.address)) {
+    // A pending job can reach the channel after dispose. Do not call into
+    // Dart objects that belonged to the freed runtime.
+    return jsUNDEFINED();
+  }
 
-  assert(
-    runtimeOpaque != null,
-    'The requested runtime opaque does not exist: $rt',
-  );
-
-  return runtimeOpaque!._channel(ctx, type, argv);
+  return runtimeOpaque._channel(ctx, type, argv);
 }
 
 Pointer<JSRuntime> jsNewRuntime(
@@ -374,6 +377,9 @@ Pointer<JSRuntime> jsNewRuntime(
   ReceivePort port,
 ) {
   final rt = _jsNewRuntime(Pointer.fromFunction(channelDispacher), timeout);
+  // Addresses are reused after a runtime is freed. A new engine at the same
+  // address must accept channel calls again.
+  deadJsRuntimeAddresses.remove(rt.address);
   runtimeOpaques[rt] = _RuntimeOpaque(callback, port);
   return rt;
 }

@@ -81,9 +81,8 @@ Future<T> withExtensionService<T>(
   try {
     return await future.timeout(sourceCallTimeout);
   } on TimeoutException {
-    // `.timeout` does not cancel the source call. Dispose the runtime so the
-    // JS engine, timers, and HTTP clients cannot keep running after the
-    // reader has already been told the source timed out.
+    // `.timeout` does not cancel the source call. Mark the runtime dead and
+    // cancel HTTP so late completions cannot invoke a freed context.
     cancelAllExtensionHttp();
     service.dispose();
     unawaited(future.then((_) {}, onError: (_) {}));

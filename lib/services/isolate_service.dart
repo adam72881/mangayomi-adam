@@ -80,6 +80,10 @@ class _IsolateWorker {
     try {
       sendPort?.send('dispose');
     } catch (_) {}
+    // Give the worker a moment to cancel HTTP and close Isar. Killing it
+    // immediately while a write transaction is open leaves the database lock
+    // held, and the next detail open then waits until its 8 second timeout.
+    await Future<void>.delayed(const Duration(milliseconds: 250));
     isolate?.kill(priority: Isolate.immediate);
     await receiveSub?.cancel();
     receivePort?.close();
@@ -285,6 +289,9 @@ class GetIsolateService {
               }
             } else if (message == 'dispose') {
               cancelAllExtensionHttp();
+              try {
+                isar.close();
+              } catch (_) {}
               receivePort.close();
             }
           });

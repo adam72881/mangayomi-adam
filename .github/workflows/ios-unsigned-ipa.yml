@@ -11,6 +11,7 @@ on:
     branches:
       - main
       - cursor/forum-translation-136-bb24
+      - cursor/source-cancel-runtime-137-bb24
     tags:
       - 'v*'
     paths-ignore:

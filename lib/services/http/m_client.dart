@@ -154,6 +154,7 @@ class MClient {
   static Future<void> ensureCookieJar() async {
     try {
       await cookieJar.load();
+      await cookieJar.reloadFromDisk();
       if (cookieJar.memory.isNotEmpty) {
         cookieJar.dropExpired();
         return;
@@ -267,6 +268,8 @@ class MClient {
     }
     ua = normalizeUserAgent(ua);
     if (ua.isNotEmpty) {
+      cookieJar.cloudflareUserAgent = ua;
+      await persistCookieJar();
       await settingsRepository.update((s) => s.userAgent = ua);
     }
   }
@@ -315,10 +318,15 @@ class MCookieManager extends InterceptorContract {
     await MClient.ensureCookieJar();
     final settings = settingsRepository.currentOrNull;
     final cookie = MClient.getCookiesPref(request.url.toString());
+    // Prefer the User-Agent saved with the clearance. Settings written on the
+    // main isolate are not always visible to a worker before the retry.
+    final solvedUa = cookieJar.cloudflareUserAgent;
     applyStoredRequestHeaders(
       request,
       cookieHeaders: cookie,
-      userAgent: settings?.userAgent ?? defaultUserAgent,
+      userAgent: (solvedUa != null && solvedUa.isNotEmpty)
+          ? solvedUa
+          : (settings?.userAgent ?? defaultUserAgent),
       useDefaultUserAgent: useDefaultUserAgent,
     );
     final id = sourceId;
@@ -739,23 +747,34 @@ class ResolveCloudFlareChallenge extends RetryPolicy {
     // API hosts cannot complete a browser challenge. Solve on the site origin
     // and reuse the registrable-domain clearance on the retried API request.
     final url = cloudflareSolveUrl(challenged, sourceBaseUrl: sourceBaseUrl);
+    final requestUa = _requestUserAgent(response.request);
 
     // Prefer an external Cloudflare-bypass proxy (FlareSolverr / Byparr) when
     // one is configured. It also works on Linux, where the in-app webview
     // resolver below is disabled.
     final proxyUrl = CfProxyStore.url.trim();
     if (proxyUrl.isNotEmpty) {
-      return solveWithCfProxy(proxyUrl, url);
+      cloudflareSolvesInFlight++;
+      try {
+        return await solveWithCfProxy(proxyUrl, url);
+      } finally {
+        cloudflareSolvesInFlight--;
+      }
     }
 
     // Fall back to the bundled webview resolver (not available on Linux).
     if (Platform.isLinux) return false;
+    if (cfPort <= 0) return false;
+    cloudflareSolvesInFlight++;
     try {
       return await http
           .post(
-            Uri.parse('http://localhost:$cfPort/resolve_cf'),
+            Uri.parse('http://127.0.0.1:$cfPort/resolve_cf'),
             headers: {HttpHeaders.contentTypeHeader: 'application/json'},
-            body: jsonEncode({'url': url}),
+            body: jsonEncode({
+              'url': url,
+              if (requestUa.isNotEmpty) 'userAgent': requestUa,
+            }),
           )
           .then((res) {
             if (res.statusCode == 200) {
@@ -767,9 +786,27 @@ class ResolveCloudFlareChallenge extends RetryPolicy {
     } catch (e, stackTrace) {
       recordError(e, stack: stackTrace, source: 'm_client');
       return false;
+    } finally {
+      cloudflareSolvesInFlight--;
     }
   }
 }
+
+/// User-Agent the challenged request actually sent, so the hidden solver can
+/// bind `cf_clearance` to the same identity the extension will retry with.
+String _requestUserAgent(BaseRequest? request) {
+  if (request == null) return '';
+  for (final entry in request.headers.entries) {
+    if (entry.key.toLowerCase() == HttpHeaders.userAgentHeader) {
+      return normalizeUserAgent(entry.value);
+    }
+  }
+  return '';
+}
+
+/// How many Cloudflare solves are running on this isolate. A short extension
+/// timeout must not abort the request while the hidden solver is working.
+int cloudflareSolvesInFlight = 0;
 
 /// Solves a Cloudflare challenge for [targetUrl] through a FlareSolverr- /
 /// Byparr-compatible proxy at [proxyUrl] (e.g. `http://localhost:8191/v1`).
@@ -897,6 +934,9 @@ Future<void> _handleResolveCf(HttpRequest request) async {
     final body = await utf8.decoder.bind(request).join();
     final data = jsonDecode(body) as Map<String, dynamic>;
     final url = data['url'] as String?;
+    final requestedUa = normalizeUserAgent(
+      (data['userAgent'] as String?) ?? '',
+    );
 
     if (url == null) {
       request.response
@@ -932,6 +972,9 @@ Future<void> _handleResolveCf(HttpRequest request) async {
     flutter_inappwebview.HeadlessInAppWebView? headlessWebView;
     headlessWebView = flutter_inappwebview.HeadlessInAppWebView(
       webViewEnvironment: webViewEnvironment,
+      initialSettings: requestedUa.isEmpty
+          ? null
+          : flutter_inappwebview.InAppWebViewSettings(userAgent: requestedUa),
       initialUrlRequest: flutter_inappwebview.URLRequest(url: webUri),
       onLoadStop: (controller, url) async {
         solved = await hasClearanceCookie(controller);

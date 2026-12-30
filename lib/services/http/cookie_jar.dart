@@ -210,9 +210,29 @@ class CookieJar {
   final Map<String, StoredCookie> memory = {};
   bool _loaded = false;
 
+  /// User-Agent that solved the last Cloudflare challenge. Clearance is bound
+  /// to this value, and each isolate worker must see the solve done on the
+  /// main isolate.
+  String? cloudflareUserAgent;
+
   Future<void> load() async {
     if (_loaded) return;
     _loaded = true;
+    await _readFile(replace: true);
+  }
+
+  /// Re-reads cookies another isolate saved after this jar was first loaded.
+  /// A Cloudflare solve runs on the main isolate; the worker that retries the
+  /// source request must pick up `cf_clearance` before that retry.
+  Future<void> reloadFromDisk() async {
+    if (!_loaded) {
+      await load();
+      return;
+    }
+    await _readFile(replace: false);
+  }
+
+  Future<void> _readFile({required bool replace}) async {
     try {
       final target =
           file ?? await _defaultFile().timeout(const Duration(seconds: 2));
@@ -220,8 +240,13 @@ class CookieJar {
       if (!await target.exists()) return;
       final decoded = jsonDecode(await target.readAsString());
       if (decoded is! Map) return;
+      final ua = decoded['cloudflareUserAgent'];
+      if (ua is String && ua.trim().isNotEmpty) {
+        cloudflareUserAgent = ua.trim();
+      }
       final list = decoded['cookies'];
       if (list is! List) return;
+      if (replace) memory.clear();
       for (final item in list) {
         if (item is! Map) continue;
         final cookie = StoredCookie.fromJson(Map<String, dynamic>.from(item));
@@ -373,6 +398,8 @@ class CookieJar {
       await target.writeAsString(
         jsonEncode({
           'cookies': [for (final cookie in memory.values) cookie.toJson()],
+          if (cloudflareUserAgent != null && cloudflareUserAgent!.isNotEmpty)
+            'cloudflareUserAgent': cloudflareUserAgent,
         }),
       );
     } catch (_) {}

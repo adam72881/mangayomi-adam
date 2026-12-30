@@ -77,18 +77,32 @@ Pointer<JSValue> _dartToJs(
     final refRej = _DartObject(ctx, rej);
     res.free();
     rej.free();
+    final runtime = jsGetRuntime(ctx);
+    trackHostFuture(runtime);
     val
         .then(
           (value) {
+            // A cancelled HTTP call can finish after the runtime was freed.
+            // Invoking then enters QuickJS on a dead context (SIGSEGV at 0x7).
+            if (!jsRuntimeAlive(runtime)) return;
             res.invoke([value]);
           },
           onError: (e) {
+            if (!jsRuntimeAlive(runtime)) return;
             rej.invoke([e]);
           },
         )
         .whenComplete(() {
-          refRes.free();
-          refRej.free();
+          // Free the Dart refs while the context is still open. After
+          // markDead the promise must not be resolved, but the refs still
+          // have to be released or QuickJS reports a leak on close.
+          if (runtimeOpaques.containsKey(runtime)) {
+            try {
+              refRes.free();
+              refRej.free();
+            } catch (_) {}
+          }
+          releaseHostFuture(runtime);
         });
     return ret;
   }

@@ -163,11 +163,14 @@ var extention = new DefaultExtension();
   @override
   void dispose() {
     if (!_isInitialized) return;
+    _isInitialized = false;
+    // Mark dead before cancelling HTTP. Cancelled requests complete as
+    // microtasks and must not invoke resolve/reject on a freed context.
+    runtime.markDead();
     cancelAllExtensionHttp();
     _jsDomSelector.dispose();
     disposeJsPolyfills(runtime);
     runtime.dispose();
-    _isInitialized = false;
   }
 
   @override
