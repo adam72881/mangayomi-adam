@@ -36,23 +36,44 @@ class JsExtensionService implements ExtensionService {
   String? detailCursor;
   late JsDomSelector _jsDomSelector;
 
-  JsExtensionService(this.source);
+  final void Function(JavascriptRuntime)? _diagnosticBridge;
+
+  JsExtensionService(this.source) : _diagnosticBridge = null;
+
+  /// Istanza separata: nessun accesso al portachiavi, al browser, alle
+  /// preferenze o alla libreria, anche durante il costruttore della fonte.
+  JsExtensionService.forDiagnosis(
+    this.source,
+    void Function(JavascriptRuntime) bridge,
+  ) : _diagnosticBridge = bridge;
 
   void _init() {
     if (_isInitialized) return;
     runtime = getJavascriptRuntime();
-    JsHttpClient(runtime, source: source.toMSource()).init();
+    final bridge = _diagnosticBridge;
+    if (bridge == null) {
+      JsHttpClient(runtime, source: source.toMSource()).init();
+    } else {
+      JsHttpClient.installClientApi(runtime);
+      bridge(runtime);
+    }
     _jsDomSelector = JsDomSelector(runtime)..init();
-    JsUtils(runtime).init();
-    registerJsCommon(runtime, sourceName: source.name);
-    JsVideosExtractors(runtime).init();
-    JsPreferences(runtime, source).init();
+    if (bridge == null) JsUtils(runtime).init();
+    registerJsCommon(
+      runtime,
+      sourceName: source.name,
+      logEnabled: bridge == null,
+    );
+    if (bridge == null) {
+      JsVideosExtractors(runtime).init();
+      JsPreferences(runtime, source).init();
+    }
     // After Client and Document exist: fetch uses Client, DOMParser uses Document.
     installJsPolyfills(runtime);
     installJsAdvancedApi(
       runtime,
       source,
-      currentEntry: () => _currentEntry,
+      currentEntry: bridge == null ? () => _currentEntry : null,
       resumeCursor: () => detailCursor,
     );
     final sourceJson = jsonEncode(source.toMSource().toJson());
@@ -161,24 +182,34 @@ async function jsonStringify(fn) {
     // later call answered its default. That is what "Video list is empty"
     // was: not an empty list from the source, but a source that never loaded.
     // See #873.
-    _throwIfError(
-      runtime.evaluate('''${source.sourceCode}
+    try {
+      _throwIfError(
+        runtime.evaluate('''${source.sourceCode}
 var extention = new DefaultExtension();
 void 0;
 '''),
-      'loading the source',
-    );
-    _isInitialized = true;
+        'loading the source',
+      );
+      _isInitialized = true;
+    } catch (_) {
+      // Un errore in una diagnosi non deve chiudere le richieste di altre istanze.
+      if (bridge != null) _releaseRuntime();
+      rethrow;
+    }
   }
 
   @override
   void dispose() {
     if (!_isInitialized) return;
     _isInitialized = false;
+    _releaseRuntime();
+  }
+
+  void _releaseRuntime() {
     // Mark dead before cancelling HTTP. Cancelled requests complete as
     // microtasks and must not invoke resolve/reject on a freed context.
     runtime.markDead();
-    cancelAllExtensionHttp();
+    if (_diagnosticBridge == null) cancelAllExtensionHttp();
     _jsDomSelector.dispose();
     disposeJsPolyfills(runtime);
     runtime.dispose();
@@ -652,13 +683,15 @@ void 0;
   void _throwIfError(JsEvalResult result, String what) {
     if (!result.isError) return;
     final location = parseJsErrorLocation(result.stringResult);
-    recordDiagnosis(
-      kind: 'js-error',
-      sourceName: source.name,
-      functionName: location.functionName ?? what,
-      line: location.line,
-      message: result.stringResult,
-    );
+    if (_diagnosticBridge == null) {
+      recordDiagnosis(
+        kind: 'js-error',
+        sourceName: source.name,
+        functionName: location.functionName ?? what,
+        line: location.line,
+        message: result.stringResult,
+      );
+    }
     throw Exception(
       jsExtensionErrorMessage(
         sourceName: source.name ?? 'unknown',

@@ -3,12 +3,14 @@ import 'dart:developer';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:mangayomi/app_build.dart' show iosSourceUrl;
 import 'package:mangayomi/repositories/settings_repository.dart';
 import 'package:mangayomi/services/fetch_sources_list.dart';
 import 'package:mangayomi/services/http/m_client.dart';
 import 'package:mangayomi/utils/platform_utils.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
+export 'package:mangayomi/app_build.dart' show iosSourceUrl;
 part 'check_for_update.g.dart';
 
 @riverpod
@@ -23,9 +25,6 @@ class CheckForAppUpdates extends _$CheckForAppUpdates {
     settingsRepository.update((s) => s.checkForAppUpdates = value);
   }
 }
-
-const iosSourceUrl =
-    'https://raw.githubusercontent.com/adam72881/mangayomi-adam/releases/apps.json';
 
 Uri sideInstallerLink(String ipa) => Uri.parse(
   'https://sideinstaller.net/open.html?url=${Uri.encodeComponent(ipa)}',

@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:mangayomi/modules/main_view/providers/tv_mode_provider.dart';
 import 'package:mangayomi/providers/reader_state_provider.dart';
+import 'package:mangayomi/modules/more/settings/browse/full_diagnosis_screen.dart';
 import 'package:mangayomi/modules/more/settings/settings_search.dart';
 import 'package:mangayomi/modules/more/widgets/list_tile_widget.dart';
 import 'package:mangayomi/providers/l10n_providers.dart';
@@ -140,6 +141,16 @@ class SettingsScreen extends StatelessWidget {
             ),
             ShioriSettingsGroup(
               children: [
+                ListTileWidget(
+                  title: 'Diagnosi completa',
+                  subtitle: 'Avvia i controlli e invia il rapporto cifrato al repository pubblico dell’app',
+                  icon: Symbols.bug_report_rounded,
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const FullDiagnosisScreen(),
+                    ),
+                  ),
+                ),
                 ListTileWidget(
                   title: l10n.about,
                   subtitle: l10n.settings_about_summary,

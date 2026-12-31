@@ -183,6 +183,11 @@ class JsHttpClient {
     runtime.onMessage('http_get_bytes', (dynamic args) async {
       return bridge(() => _httpGetBytes(args, client, source));
     });
+    installClientApi(runtime);
+  }
+
+  // La diagnosi usa lo stesso contratto JS, con un trasporto di sola lettura.
+  static void installClientApi(JavascriptRuntime runtime) {
     runtime.evaluate('''
 function __httpBridgeError(error) {
     var message = "HTTP request failed";

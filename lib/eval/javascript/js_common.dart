@@ -5,8 +5,13 @@ import 'package:mangayomi/utils/log/log.dart';
 
 /// What every extension runtime gets, Mangayomi and LNReader alike: console
 /// output routed to the app log, and the Kotlin-style substring helpers.
-void registerJsCommon(JavascriptRuntime runtime, {String? sourceName}) {
+void registerJsCommon(
+  JavascriptRuntime runtime, {
+  String? sourceName,
+  bool logEnabled = true,
+}) {
   runtime.onMessage('log', (dynamic args) {
+    if (!logEnabled) return null;
     recordDiagnosis(
       kind: 'console',
       sourceName: sourceName,

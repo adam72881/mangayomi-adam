@@ -1214,16 +1214,56 @@ async getVideoList(url) {
   parent row. The app filters the returned list in memory and does not
   walk subfolders to decide what to hide.
 
-## 14. Diagnosis upload
+## 14. Diagnosi e invio a GitHub
 
-The app can send a redacted report to a private GitHub repository. The user
-enters the repository name and a token in Diagnosi. The default repository
-name is `adam72881/mangayomi-diagnostics`. The app does not create the
-repository. The token needs permission to write contents of that private
-repo and is stored in the keychain.
+### Diagnosi completa (dalla build 142)
 
-The report starts with app version, build number, API version, OS version,
-and the name, id, and version of extensions that appear in the events.
+**Impostazioni → Diagnosi completa** avvia i controlli e invia il rapporto
+cifrato al [ramo diagnosi](https://github.com/adam72881/mangayomi-adam/tree/diagnosi)
+del repository dell’app. Non serve un secondo repository, né la modalità
+sviluppatore. Tenere l’app aperta: annullare o interrompere le prove prima
+della fine non produce un invio parziale.
+
+Il controllo verifica il motore JavaScript, la sorgente degli aggiornamenti
+per iPhone e l’indice. Prova il codice già installato delle fonti riconosciute,
+senza eseguire script scaricati dall’indice. Per ogni fonte attiva usa una
+copia temporanea con le opzioni predefinite: **Popolari**, una scheda,
+**Recenti** e i filtri quando applicabili. Non apre lettori, non esegue
+ricerche private e non usa le credenziali o i cookie salvati. Dopo una
+richiesta di verifica o un limite di frequenza interrompe quella fonte.
+Un HTTP 403 da solo non prova che ci sia una verifica. Per LiveCamRips,
+Iwara e XChina distingue pagina iniziale, elenco e risposte API. Non usa
+né osserva la sessione di Chrome. Le fasi saltate non sono indicate come
+riuscite. Il controllo non certifica il login o la riproduzione di un video.
+
+Il rapporto contiene versione del sistema, app e API, data, estensioni note
+con versioni, fasi, esiti, domini, tempi, conteggi, tipi di risposta, stati
+HTTP ed eventuale riga JavaScript. Non contiene URL completi, contenuti,
+messaggi liberi, credenziali o il registro personale.
+
+**Destinazione pubblica, contenuto cifrato.** La prima volta inserire solo
+nell’app un token GitHub con accesso al solo repository `adam72881/mangayomi-adam`,
+lettura dei metadati e lettura/scrittura dei contenuti. Il token è salvato
+nel portachiavi: non va inserito nel codice, in una segnalazione o in chat.
+Il permesso GitHub sui contenuti riguarda il repository, non solo il ramo.
+L’app verifica nome e identificativo e scrive solo sul ramo `diagnosi`,
+separato da codice e release. Non apre segnalazioni e non avvia compilazioni.
+
+Il nome, i metadati del commit e la dimensione del file sono visibili a tutti.
+Il contenuto è protetto prima dell’invio (JWE, RSA-OAEP-256 e A256GCM).
+La chiave di lettura resta sul PC del destinatario, protetta dal profilo
+Windows. Se la cifratura fallisce, non viene mai spedito il testo originale.
+Per un problema temporaneo di rete o del server si riprova una sola volta
+con lo stesso file, senza sovrascrivere altri rapporti. Dalla stessa schermata
+si può riprovare senza ripetere le prove. **Copia rapporto** copia il testo
+locale leggibile: non pubblicarlo sul ramo pubblico.
+
+### Registro manuale
+
+**Impostazioni → Esplora → Diagnosi**, in modalità sviluppatore, conserva
+le azioni manuali per il registro recente con i valori sensibili oscurati.
+L’invio manuale è separato, richiede un repository privato e non usa mai
+il token della diagnosi automatica.
 
 ## 15. API status
 
