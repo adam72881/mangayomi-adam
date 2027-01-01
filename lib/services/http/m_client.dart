@@ -32,6 +32,7 @@ import 'package:mangayomi/services/diagnostics/diagnosis_log.dart';
 import 'package:mangayomi/services/login_domains.dart';
 import 'package:mangayomi/services/source_login_store.dart';
 import 'package:mangayomi/services/http/cookie_jar.dart';
+import 'package:mangayomi/src/rust/frb_generated.dart' show RustLib;
 
 flutter_inappwebview.WebViewEnvironment? webViewEnvironment;
 String? customDns;
@@ -149,6 +150,30 @@ class SourceBrowserCheck {
 
 class MClient {
   MClient();
+
+  // La 0.9.97 usava il client sullo stesso isolate che avviava Rust.
+  // Il ponte Dart ha stato locale a ogni isolate: il solo avvio in main
+  // non prepara né i worker delle fonti né quelli della diagnosi.
+  static Future<void>? _sourceNetwork;
+
+  static Future<void> prepareSourceNetwork() =>
+      _sourceNetwork ??= _prepareSourceNetwork();
+
+  static Future<void> _prepareSourceNetwork() async {
+    if (RustLib.instance.initialized) return;
+    try {
+      await RustLib.init();
+    } catch (error) {
+      // Alcune piattaforme di test non includono la libreria. Mantenere
+      // esplicito il client usato, senza ripetere richieste HTTP rifiutate.
+      recordDiagnosis(
+        kind: 'http',
+        message:
+            'Client nativo non disponibile (${error.runtimeType}). Uso il client Dart.',
+      );
+    }
+  }
+
   static final defaultClient = IOClient(HttpClient());
   static final Map<rhttp.ClientSettings, Client> rhttpPool = {};
   static Client httpClient({
@@ -156,7 +181,8 @@ class MClient {
     rhttp.ClientSettings? settings,
     bool dedicated = false,
   }) {
-    if (!(reqcopyWith?["useDartHttpClient"] ?? false)) {
+    if (!(reqcopyWith?["useDartHttpClient"] ?? false) &&
+        RustLib.instance.initialized) {
       try {
         settings ??= rhttp.ClientSettings(
           throwOnStatusCode: false,
@@ -190,7 +216,15 @@ class MClient {
         return rhttpPool.putIfAbsent(settings, () {
           return rhttp.RhttpCompatibleClient.createSync(settings: settings);
         });
-      } catch (_) {}
+      } catch (error) {
+        if (dedicated) {
+          recordDiagnosis(
+            kind: 'http',
+            message:
+                'Creazione del client nativo non riuscita (${error.runtimeType}). Uso il client Dart.',
+          );
+        }
+      }
     }
     if (dedicated) return IOClient(HttpClient());
     return defaultClient;

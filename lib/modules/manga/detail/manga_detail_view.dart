@@ -372,7 +372,13 @@ class _MangaDetailViewState extends ConsumerState<MangaDetailView>
           final paging = episodePageStore.get(widget.manga!.id!);
           List<Chapter> chapters = widget.manga!
               .getSortedFilteredChapters(
-                progressive: paging?.autoContinue == true ? stored : null,
+                // Le pagine lette nel forum possono aggiungere episodi anche
+                // con il caricamento automatico disattivato (accesso ospite).
+                progressive:
+                    paging?.autoContinue == true ||
+                        widget.manga?.sourceId == socialMediaGirlsSourceId
+                    ? stored
+                    : null,
                 oldestFirst: paging?.oldestFirst ?? false,
               )
               .where((chapter) {

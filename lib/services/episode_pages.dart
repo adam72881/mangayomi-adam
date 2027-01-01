@@ -296,6 +296,95 @@ Future<void> restoreEpisodePage(int mangaId, {Manga? manga}) async {
   );
 }
 
+/// Inserisce un gruppo in una sola transazione, senza cambiare il cursore.
+/// Una pagina letta da Discussione e la stessa pagina ricevuta da Video
+/// devono condividere identificativi, associazioni Isar e stato di visione.
+Future<Manga?> appendEpisodeRows({
+  required int mangaId,
+  required String link,
+  required int? sourceId,
+  required List<MChapter> episodes,
+  required bool Function() stopped,
+}) {
+  return mangaRepository.writeTransactionAsync<Manga?>(() async {
+    final current = await mangaRepository.findByIdAsync(mangaId);
+    if (current == null ||
+        current.link != link ||
+        current.sourceId != sourceId ||
+        stopped()) {
+      return null;
+    }
+    final rows = visibleFolderEntries(episodes);
+    if (rows.isEmpty) return current;
+    final existing = await chapterRepository.getAllByMangaIds([mangaId]);
+    final byId = {
+      for (final row in existing)
+        if ((row.extensionId ?? '').trim().isNotEmpty)
+          row.extensionId!.trim(): row,
+    };
+    final byUrl = {
+      for (final row in existing)
+        if ((row.url ?? '').isNotEmpty) row.url!.trim(): row,
+    };
+    final seen = {
+      for (final row in existing)
+        if ((row.url ?? '').isNotEmpty) row.url!.trim().getUrlWithoutDomain,
+    };
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final added = <Chapter>[];
+    final migrated = <Chapter>[];
+    for (final MChapter episode in rows) {
+      final url = episode.url?.trim();
+      if (url == null || url.isEmpty) continue;
+      final id = episode.id?.trim() ?? '';
+      if (id.isNotEmpty && byId.containsKey(id)) continue;
+      if (id.isEmpty && !seen.add(url.getUrlWithoutDomain)) continue;
+      final stored = byUrl[url];
+      if (stored != null && (stored.extensionId ?? '').isEmpty) {
+        if (id.isNotEmpty) {
+          stored.extensionId = id;
+          byId[id] = stored;
+          migrated.add(stored);
+        }
+        continue;
+      }
+      final chapter = Chapter(
+        name: episode.name ?? url,
+        url: url,
+        dateUpload: episode.dateUpload ?? now.toString(),
+        scanlator: episode.scanlator ?? '',
+        mangaId: mangaId,
+        updatedAt: now,
+        isFiller: episode.isFiller,
+        thumbnailUrl: episode.thumbnailUrl,
+        description: episode.description,
+        downloadSize: episode.downloadSize,
+        duration: episode.duration,
+        kind: episode.kind,
+        mediaType: episode.mediaType,
+        extensionId: episode.id,
+        resolution: episode.resolution,
+        format: episode.format,
+        author: episode.author,
+        itemError: episode.error,
+      )..manga.value = current;
+      if (id.isNotEmpty) byId[id] = chapter;
+      byUrl[url] = chapter;
+      seen.add(url.getUrlWithoutDomain);
+      added.add(chapter);
+    }
+    if (stopped()) return null;
+    if (migrated.isNotEmpty) await chapterRepository.putAllAsync(migrated);
+    if (added.isNotEmpty) {
+      await chapterRepository.putAllAsync(added);
+      for (final item in added) {
+        await item.manga.save();
+      }
+    }
+    return current;
+  });
+}
+
 /// Appends the next episode page. Existing chapters, read state, and history
 /// stay in place; a URL already stored is not inserted again.
 Future<bool> loadNextEpisodePage({
@@ -358,83 +447,13 @@ Future<bool> loadNextEpisodePage({
       ));
       return false;
     }
-    final owner = await mangaRepository.writeTransactionAsync<Manga?>(() async {
-      final current = await mangaRepository.findByIdAsync(mangaId);
-      if (current == null ||
-          current.link != link ||
-          current.sourceId != manga.sourceId ||
-          stopped()) {
-        return null;
-      }
-      final rows = visibleFolderEntries(next.episodes);
-      if (rows.isEmpty) return current;
-      final existing = await chapterRepository.getAllByMangaIds([mangaId]);
-      final byId = {
-        for (final row in existing)
-          if ((row.extensionId ?? '').trim().isNotEmpty)
-            row.extensionId!.trim(): row,
-      };
-      final byUrl = {
-        for (final row in existing)
-          if ((row.url ?? '').isNotEmpty) row.url!.trim(): row,
-      };
-      final seen = {
-        for (final row in existing)
-          if ((row.url ?? '').isNotEmpty) row.url!.trim().getUrlWithoutDomain,
-      };
-      final now = DateTime.now().millisecondsSinceEpoch;
-      final added = <Chapter>[];
-      final migrated = <Chapter>[];
-      for (final MChapter episode in rows) {
-        final url = episode.url?.trim();
-        if (url == null || url.isEmpty) continue;
-        final id = episode.id?.trim() ?? '';
-        if (id.isNotEmpty && byId.containsKey(id)) continue;
-        if (id.isEmpty && !seen.add(url.getUrlWithoutDomain)) continue;
-        final stored = byUrl[url];
-        if (stored != null && (stored.extensionId ?? '').isEmpty) {
-          if (id.isNotEmpty) {
-            stored.extensionId = id;
-            byId[id] = stored;
-            migrated.add(stored);
-          }
-          continue;
-        }
-        final chapter = Chapter(
-          name: episode.name ?? url,
-          url: url,
-          dateUpload: episode.dateUpload ?? now.toString(),
-          scanlator: episode.scanlator ?? '',
-          mangaId: mangaId,
-          updatedAt: now,
-          isFiller: episode.isFiller,
-          thumbnailUrl: episode.thumbnailUrl,
-          description: episode.description,
-          downloadSize: episode.downloadSize,
-          duration: episode.duration,
-          kind: episode.kind,
-          mediaType: episode.mediaType,
-          extensionId: episode.id,
-          resolution: episode.resolution,
-          format: episode.format,
-          author: episode.author,
-          itemError: episode.error,
-        )..manga.value = current;
-        if (id.isNotEmpty) byId[id] = chapter;
-        byUrl[url] = chapter;
-        seen.add(url.getUrlWithoutDomain);
-        added.add(chapter);
-      }
-      if (stopped()) return null;
-      if (migrated.isNotEmpty) await chapterRepository.putAllAsync(migrated);
-      if (added.isNotEmpty) {
-        await chapterRepository.putAllAsync(added);
-        for (final item in added) {
-          await item.manga.save();
-        }
-      }
-      return current;
-    });
+    final owner = await appendEpisodeRows(
+      mangaId: mangaId,
+      link: link,
+      sourceId: manga.sourceId,
+      episodes: next.episodes,
+      stopped: stopped,
+    );
     if (owner == null || stopped()) return false;
     if ((next.pageError ?? '').isNotEmpty) throw Exception(next.pageError);
     await rememberEpisodePage(

@@ -173,8 +173,13 @@ void main() {
       expect(task.packet, isNotNull);
       expect(task.sentTo, isNull);
       for (final result in task.results) {
+        final clients = result.parts
+            .expand((p) => p.requests)
+            .map((r) => r.rust ? 'rhttp' : 'Dart')
+            .toSet()
+            .join(', ');
         stdout.writeln(
-          'ESITO ${result.name} ${result.parts.map((p) => p.brief).join(' | ')}',
+          'ESITO ${result.name} [$clients] ${result.parts.map((p) => p.brief).join(' | ')}',
         );
       }
       expect(task.results[1].principal.state, CheckState.ok);
@@ -674,6 +679,61 @@ void main() {
       }
     },
   );
+
+  test(
+    '143: la diagnosi conserva il marcatore AJAX ma non i valori personali',
+    () async {
+      for (final marker in ['XMLHttpRequest', 'valore-riservato']) {
+        final code = _script.replaceFirst(
+          "'Cookie':'sessione-privata'",
+          "'X-Requested-With':'$marker','Cookie':'sessione-privata'",
+        );
+        final sent = <http.Request>[];
+        await _probe(_source(code), (r) async {
+          sent.add(r);
+          return _catalog(r);
+        });
+        expect(
+          sent.first.headers['x-requested-with'],
+          marker == 'XMLHttpRequest' ? marker : null,
+        );
+        expect(
+          sent.any(
+            (r) =>
+                r.headers.containsKey('cookie') ||
+                r.headers.containsKey('authorization'),
+          ),
+          isFalse,
+        );
+      }
+    },
+  );
+
+  test('143: la diagnosi conta la pagina già inclusa e distingue zero da solo titolo', () async {
+    const old = "return {name:'Titolo-riservato',link:url,episodes:[]};";
+    for (final count in [null, 0, 2]) {
+      final payload = {
+        'name': 'Scheda',
+        'episodes': [
+          if (count != null) {'url': '/vecchio'},
+        ],
+        if (count != null)
+          'episodePage': {
+            'episodes': [
+              for (var i = 0; i < count; i++) {'url': '/nuovo/$i'},
+              {'url': ' '},
+            ],
+            'hasNextPage': false,
+          },
+      };
+      final code = _script.replaceFirst(old, 'return ${jsonEncode(payload)};');
+      final parts = await _probe(_source(code), (r) async => _catalog(r));
+      final detail = parts.singleWhere((p) => p.step == CheckStep.detail);
+      expect(detail.state, count == 0 ? CheckState.empty : CheckState.ok);
+      expect(detail.count, count);
+      expect(detail.requests, hasLength(1));
+    }
+  });
 
   test('Un forum che segue il rinvio da JavaScript riceve solo la destinazione locale ammessa', () async {
     final script = _script.replaceFirst('const browser = new Client();', '''const first = await new Client({followRedirects:false}).get('https://livecamrips.to/nuovi');

@@ -22,7 +22,15 @@ import 'package:mangayomi/utils/share.dart';
 class MangaWebView extends ConsumerStatefulWidget {
   final String url;
   final String title;
-  const MangaWebView({super.key, required this.url, required this.title});
+  // Solo per una pagina di conferma aperta dal lettore. Le altre
+  // schermate, compreso il login, non restituiscono mai un indirizzo.
+  final String? Function(String)? selectionLabel;
+  const MangaWebView({
+    super.key,
+    required this.url,
+    required this.title,
+    this.selectionLabel,
+  });
 
   @override
   ConsumerState<MangaWebView> createState() => _MangaWebViewState();
@@ -217,11 +225,16 @@ class _MangaWebViewState extends ConsumerState<MangaWebView> {
   InAppWebViewController? _webViewController;
   late String _url = widget.url;
   late String _title = widget.title;
+  String? _loadedSelection;
   bool _canGoback = false;
   bool _canGoForward = false;
   @override
   Widget build(BuildContext context) {
     final l10n = l10nLocalizations(context);
+    final loaded = _loadedSelection;
+    final selection = loaded != null && loaded == _url
+        ? widget.selectionLabel?.call(loaded)
+        : null;
     return Material(
       child: SafeArea(
         child: PopScope(
@@ -277,6 +290,15 @@ class _MangaWebViewState extends ConsumerState<MangaWebView> {
                         ),
                       ),
                     ),
+                    if (selection != null && loaded != null)
+                      TextButton(
+                        onPressed: () {
+                          if (_loadedSelection == loaded && _url == loaded) {
+                            Navigator.of(context).pop(loaded);
+                          }
+                        },
+                        child: Text(selection),
+                      ),
                     IconButton(
                       tooltip: MaterialLocalizations.of(context)
                           .backButtonTooltip,
@@ -400,7 +422,9 @@ class _MangaWebViewState extends ConsumerState<MangaWebView> {
                         _webViewController = controller;
                       },
                       onLoadStart: (controller, url) async {
+                        if (!mounted) return;
                         setState(() {
+                          _loadedSelection = null;
                           _url = url.toString();
                         });
                       },
@@ -427,6 +451,12 @@ class _MangaWebViewState extends ConsumerState<MangaWebView> {
                         if (mounted) {
                           setState(() {
                             _url = url.toString();
+                            if (widget.selectionLabel != null) {
+                              _loadedSelection =
+                                  widget.selectionLabel!(_url) != null
+                                  ? _url
+                                  : null;
+                            }
                           });
                         }
                       },

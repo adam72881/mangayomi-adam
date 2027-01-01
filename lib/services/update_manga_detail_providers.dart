@@ -101,10 +101,11 @@ Future<dynamic> updateMangaDetail(
         ? await ref.refresh(detail.future)
         : await ref.read(detail.future);
     if (cancelToken.isCancelled) return;
-    // Refresh of a saved list asks once with no cursor so new rows can merge.
-    // The saved continuation cursor stays unless the page returns resumeCursor.
-    // A first open may use the page already included in getDetail.
-    final refreshWithoutCursor = !isInit && stored != null;
+    // Se la scheda ha già riletto le novità e restituito un punto di
+    // ripresa esplicito, un'altra chiamata da un worker diverso scaricherebbe
+    // di nuovo la prima pagina e potrebbe perdere il cursore appena aggiornato.
+    final refreshWithoutCursor =
+        !isInit && stored != null && getManga.episodePage?.resumeCursor == null;
     final MEpisodePage? firstEpisodePage = refreshWithoutCursor
         ? await episodePageRequest(
             url: manga.link!,

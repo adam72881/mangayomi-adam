@@ -183,6 +183,8 @@ class GetIsolateService {
           ),
         )
         .run(() async {
+          // Anche i worker sostituiti dopo un annullamento passano da qui.
+          await MClient.prepareSourceNetwork();
           isolateData.sendPort.send(receivePort.sendPort);
           SendPort? activeCall;
           receivePort.listen((message) async {

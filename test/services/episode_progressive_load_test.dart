@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:isar_community/isar.dart';
 import 'package:mangayomi/eval/model/m_chapter.dart';
 import 'package:mangayomi/eval/model/m_episode_page.dart';
+import 'package:mangayomi/eval/model/m_forum_post.dart';
 import 'package:mangayomi/eval/javascript/service.dart';
 import 'package:mangayomi/eval/model/m_manga.dart';
 import 'package:mangayomi/main.dart' as app;
@@ -409,6 +410,250 @@ class DefaultExtension extends MProvider {
     final next = await js.getEpisodes('/album', 2, info.episodePage?.cursor);
     expect(next?.cursor, 'partenza/1/2');
   });
+
+  test(
+    '143: Aggiorna non richiede due volte le novità con un cursore esplicito',
+    () async {
+      await rememberFirstEpisodePage(
+        manga,
+        MEpisodePage(
+          episodes: [],
+          hasNextPage: true,
+          cursor: 'vecchio',
+          pagesDone: 1,
+          pagesTotal: 5,
+          autoContinue: true,
+        ),
+        isInit: true,
+      );
+      var extra = 0;
+      episodePageRequest =
+          ({
+            required url,
+            required page,
+            cursor,
+            required source,
+            required proxyServer,
+            cancelToken,
+          }) async {
+            extra++;
+            return null;
+          };
+      final container = ProviderContainer(
+        overrides: [
+          getDetailProvider.overrideWith(
+            (ref, args) async => MManga(
+              name: 'Album',
+              link: '/album',
+              hasDiscussion: true,
+              episodePage: MEpisodePage(
+                episodes: [_video('9')],
+                autoContinue: true,
+                hasNextPage: true,
+                cursor: 'per-la-prima',
+                resumeCursor: 'aggiornato',
+                pagesDone: 2,
+                pagesTotal: 5,
+              ),
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      await container.read(
+        updateMangaDetailProvider(
+          mangaId: 1,
+          isInit: false,
+          showToast: false,
+        ).future,
+      );
+      expect(extra, 0);
+      expect(episodePageCursors[1]?.cursor, 'aggiornato');
+      expect(episodePageCursors[1]?.pagesDone, 2);
+      expect(
+        (await chapterRepository.getAllByMangaIds([1])).single.url,
+        '/v/9',
+      );
+    },
+  );
+
+  test('143: i post aggiungono episodi anche in pausa, senza doppioni né cambio di cursore', () async {
+    const video = 'https://turbo.cr/embed/Prova';
+    const folder = 'https://gofile.io/d/Raccolta';
+    final post = socialForumPost(
+      MForumPost.fromJson({
+        'id': '7',
+        'dateUpload': '1710000000000',
+        'blocks': [
+          {'type': 'link', 'url': video},
+          {'type': 'video', 'url': video, 'episodeId': video},
+          {
+            'type': 'folder',
+            'episodeId': 'folder:Gofile:d:Raccolta',
+            'url': folder,
+          },
+          {
+            'type': 'link',
+            'title': 'file.mp4',
+            'url': 'https://example.org/pagina',
+          },
+          {'type': 'photo', 'url': 'https://example.org/immagine.jpg'},
+          {
+            'type': 'quote',
+            'blocks': [
+              {
+                'type': 'video',
+                'url': 'https://example.org/non-inserire.mp4',
+                'episodeId': 'altro',
+              },
+            ],
+          },
+          {
+            'type': 'link',
+            'url': 'https://forums.socialmediagirls.com/goto/link-confirmation',
+          },
+        ],
+      }),
+    );
+    Future<void> add({bool stopped = false}) => syncSocialForumEpisodes(
+      manga: manga,
+      posts: [post],
+      stopped: () => stopped,
+    );
+    await add();
+    expect(db.chapters.countSync(), 0);
+    manga.sourceId = socialMediaGirlsSourceId;
+    await add(); // La discussione memorizzata non coincide ancora.
+    expect(db.chapters.countSync(), 0);
+    db.writeTxnSync(() => db.mangas.putSync(manga));
+    await rememberFirstEpisodePage(
+      manga,
+      MEpisodePage(
+        episodes: [],
+        cursor: 'ancora',
+        hasNextPage: true,
+        autoContinue: false,
+      ),
+      isInit: true,
+    );
+    await add(stopped: true);
+    expect(db.chapters.countSync(), 0);
+    await add();
+    final items = await chapterRepository.getAllByMangaIds([1]);
+    expect(items, hasLength(2));
+    final movie = items.singleWhere(isPlayableChapter);
+    expect(movie.url, video);
+    expect(movie.dateUpload, '1710000000000');
+    expect(items.singleWhere(isFolderChapter).url, folder);
+    db.writeTxnSync(
+      () => db.chapters.putSync(
+        movie
+          ..isRead = true
+          ..lastPageRead = '42',
+      ),
+    );
+    await Future.wait([add(), add()]);
+    expect(episodePageCursors[1]?.cursor, 'ancora');
+    expect(episodePageCursors[1]?.hasNext, isTrue);
+    expect(
+      (await chapterForForumVideo(manga: manga, videoUrl: video)).id,
+      movie.id,
+    );
+    episodePageRequest =
+        ({
+          required url,
+          required page,
+          cursor,
+          required source,
+          required proxyServer,
+          cancelToken,
+        }) async => MEpisodePage(
+          episodes: [MChapter(id: video, url: video, name: 'Stesso video')],
+        );
+    await loadNextEpisodePage(manga: manga, source: source, proxyServer: '');
+    final saved = await chapterRepository.getAllByMangaIds([1]);
+    expect(saved, hasLength(2));
+    expect(saved.singleWhere(isPlayableChapter).lastPageRead, '42');
+    expect(manga.getSortedFilteredChapters(progressive: saved), hasLength(2));
+  });
+
+  // Prova di integrazione facoltativa: usa il vero JavaScript della copia
+  // locale e il DOM dell'app. Solo l'HTML di prova è simulato. Nessuna rete.
+  const sourceDir = String.fromEnvironment('SOURCES_DIR');
+  if (sourceDir.isNotEmpty) {
+    test(
+      '143: SocialMediaGirls dal DOM a Discussione, Video e lettore interno',
+      () async {
+        const path = '/threads/322448/';
+        final forum = Source(
+          id: socialMediaGirlsSourceId,
+          name: 'SocialMediaGirls',
+          baseUrl: 'https://forums.socialmediagirls.com',
+          lang: 'en',
+          isAdded: true,
+          sourceCode: File('$sourceDir/src/socialmediagirls.js')
+              .readAsStringSync(),
+        );
+        final service = JsExtensionService.forDiagnosis(forum, (_) {});
+        addTearDown(service.dispose);
+        expect(service.supportsForumPosts(), isTrue);
+        final response = service.runtime.evaluate(r'''
+        let richiestePagina = 0;
+        extention.client.get = async (url) => {
+          if (!url.endsWith('/threads/322448/')) throw new Error('Richiesta non prevista');
+          richiestePagina++;
+          return {statusCode:200, body:`
+            <html data-template="thread_view" data-logged-in="false" data-content-key="thread-322448">
+              <body><h1 class="p-title-value">Discussione di prova</h1>
+                <article class="message message--post" data-content="post-111" id="js-post-111">
+                  <article class="message-body"><div class="bbWrapper">
+                    <img class="smilie smilie--emoji" src="https://media.example.org/emoji.png" alt=":)">
+                    <a href="https://media.example.org/archivio/film.mp4">Film</a>
+                    <a href="https://gofile.io/d/Raccolta">Cartella</a>
+                    <span class="hlfg-hidden-content hlfg-hidden-link">
+                      <a class="hlfg-login-link" href="/login/">Accedi</a>
+                    </span>
+                  </div></article>
+                </article>
+                <article class="message message--post" id="js-post-112">
+                  <article class="message-body"><div class="bbWrapper">
+                    <a href="/goto/link-confirmation">film.mp4</a>
+                  </div></article>
+                </article>
+              </body>
+            </html>`};
+        };
+        void 0;
+      ''');
+        expect(response.isError, isFalse);
+        final detail = await service.getDetail(path);
+        final episodes = detail.episodePage!.episodes;
+        expect(
+          episodes.map((e) => e.kind),
+          unorderedEquals(['video', 'folder']),
+        );
+        expect(detail.description, contains('Accedi'));
+        expect(detail.imageUrl, isEmpty);
+        final discussion = (await service.getForumPosts(path, 1, null))!;
+        expect(discussion.posts, hasLength(2));
+        final blocks = discussion.posts.expand((post) => post.blocks);
+        expect(blocks.where((b) => b.isVideo), hasLength(1));
+        expect(blocks.where((b) => b.type == 'photo'), isEmpty);
+        expect(
+          blocks.where((b) => b.type == 'link').single.title,
+          contains('conferma'),
+        );
+        final video = blocks.singleWhere((b) => b.isVideo);
+        expect(
+          episodes.singleWhere((e) => e.kind == 'video').id,
+          video.episodeId,
+        );
+        final streams = await service.getVideoList(video.url!);
+        expect(streams.single.url, video.url);
+        expect(service.runtime.evaluate('richiestePagina').stringResult, '1');
+      },
+    );
+  }
 
   test('139: video dalla Discussione prima degli episodi, poi stessa cronologia e URL', () async {
     final chapter = await chapterForForumVideo(

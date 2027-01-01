@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:mangayomi/services/source_error_message.dart';
 import 'package:mangayomi/eval/model/m_bridge.dart';
@@ -7,6 +8,7 @@ import 'package:mangayomi/models/manga.dart';
 import 'package:mangayomi/modules/manga/detail/forum/forum_discussion_controller.dart';
 import 'package:mangayomi/modules/manga/detail/forum/forum_post_card.dart';
 import 'package:mangayomi/modules/manga/detail/forum/translation_download.dart';
+import 'package:mangayomi/modules/webview/webview.dart';
 import 'package:mangayomi/providers/browse_state_provider.dart';
 import 'package:mangayomi/router/push_router.dart';
 import 'package:mangayomi/services/folder_navigation.dart';
@@ -17,6 +19,7 @@ import 'package:mangayomi/services/forum/forum_video.dart';
 import 'package:mangayomi/services/source_login.dart';
 import 'package:mangayomi/services/translation/mlkit_translation_engine.dart';
 import 'package:mangayomi/services/translation/translation_prefs_store.dart';
+import 'package:mangayomi/utils/chapter_entry.dart';
 import 'package:mangayomi/utils/utils.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -190,13 +193,36 @@ class _ForumDiscussionViewState extends ConsumerState<ForumDiscussionView> {
         if (loaded.hasNextPage && (next == null || seen.contains(next))) {
           throw Exception('Il sito non ha indicato una nuova pagina valida.');
         }
-        final fresh = loaded.posts
+        final posts = manga.sourceId == socialMediaGirlsSourceId
+            ? loaded.posts.map(socialForumPost)
+            : loaded.posts;
+        final fresh = posts
             .where((post) => post.id.isEmpty || ids.add(post.id))
             .toList();
         if (fresh.isEmpty && next != null && attempt < 2) {
           request = next;
           continue;
         }
+        // La scheda Video può essere in pausa e usare un altro motore JS.
+        // Sincronizza soltanto i riferimenti della pagina già ricevuta.
+        bool obsolete() =>
+            !mounted ||
+            epoch != _request ||
+            _session != forumPageCache.sessionRevision(manga.sourceId ?? 0);
+        try {
+          await syncSocialForumEpisodes(
+            manga: manga,
+            posts: fresh,
+            stopped: obsolete,
+          );
+        } catch (_) {
+          if (!obsolete()) {
+            botToast(
+              'Episodi non salvati. Aggiorna la discussione per riprovare.',
+            );
+          }
+        }
+        if (obsolete()) return;
         setState(() {
           if (replace) {
             _posts.clear();
@@ -376,16 +402,72 @@ class _ForumDiscussionViewState extends ConsumerState<ForumDiscussionView> {
     }
   }
 
-  Future<void> _openLink(String url) async {
+  Future<void> _openForumConfirmation(MForumPost post, String url) async {
+    final manga = widget.manga;
+    final session = _session;
+    bool obsolete() =>
+        !mounted ||
+        _session != session ||
+        manga.id != widget.manga.id ||
+        manga.link != widget.manga.link;
+    // La conferma rimane un'azione dell'utente sul sito. Non risolvere
+    // reindirizzamenti in background né leggere cookie o parametri privati.
+    final selected = await Navigator.of(context).push<String>(
+      MaterialPageRoute<String>(
+        builder: (_) => MangaWebView(
+          url: url,
+          title: 'Conferma sul forum',
+          selectionLabel: (value) {
+            final item = socialForumMedia(value);
+            if (item == null) return null;
+            return item.isVideo ? 'Apri video' : 'Apri cartella';
+          },
+        ),
+      ),
+    );
+    if (obsolete() || selected == null) return;
+    final media = socialForumMedia(selected);
+    if (media == null) return;
+    final confirmed = MForumPost(
+      id: post.id,
+      dateUpload: post.dateUpload,
+      blocks: [media],
+    );
+    await syncSocialForumEpisodes(
+      manga: manga,
+      posts: [confirmed],
+      stopped: obsolete,
+    );
+    if (!mounted || obsolete()) return;
+    if (media.isVideo) {
+      await _openVideo(confirmed, media.url!);
+    } else {
+      await openForumFolder(context, manga, media.url!);
+    }
+  }
+
+  Future<void> _openLink(MForumPost post, String url) async {
     final uri = Uri.tryParse(url);
     try {
       if (await openForumFolder(context, widget.manga, url)) return;
       if (!mounted) return;
+      final inside =
+          widget.manga.sourceId == socialMediaGirlsSourceId &&
+          (Platform.isIOS || Platform.isAndroid);
+      if (inside && uri != null && socialForumConfirmation(uri)) {
+        await _openForumConfirmation(post, url);
+        return;
+      }
       if (uri != null &&
           (uri.scheme == 'http' || uri.scheme == 'https') &&
           uri.host.isNotEmpty &&
           uri.userInfo.isEmpty &&
-          await launchUrl(uri, mode: LaunchMode.externalApplication)) {
+          await launchUrl(
+            uri,
+            mode: inside
+                ? LaunchMode.inAppBrowserView
+                : LaunchMode.externalApplication,
+          )) {
         return;
       }
     } catch (_) {}
@@ -551,7 +633,7 @@ class _ForumDiscussionViewState extends ConsumerState<ForumDiscussionView> {
               refresh: true,
             ),
             onOpenVideo: (url) => _openVideo(post, url),
-            onOpenLink: _openLink,
+            onOpenLink: (url) => _openLink(post, url),
             onTranslate: () => _translatePost(post),
             onRestore: () => setState(() => _translated.remove(post.id)),
           );

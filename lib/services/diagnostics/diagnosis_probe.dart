@@ -12,6 +12,7 @@ import 'package:mangayomi/models/source.dart';
 import 'package:mangayomi/services/diagnostics/diagnosis_checks.dart';
 import 'package:mangayomi/services/diagnostics/diagnosis_log.dart'
     show parseJsErrorLocation;
+import 'package:mangayomi/services/http/m_client.dart';
 import 'package:mangayomi/services/user_verification.dart';
 
 /// Prova il motore e il DOM con le stesse API che usa la diagnosi. Nessun
@@ -224,6 +225,10 @@ class SourceProbe {
         'content-type',
       }.contains(key)) {
         headers[key] = value;
+      } else if (key == 'x-requested-with' && value == 'XMLHttpRequest') {
+        // Senza questo indicatore pubblico il catalogo BongaCams restituisce
+        // JSON null con HTTP 200. Non accettare altri valori o dati di sessione.
+        headers[key] = value;
       } else if (key == 'referer' || key == 'origin') {
         final origin = Uri.tryParse(value);
         if (origin != null &&
@@ -434,8 +439,11 @@ class SourceProbe {
             final detail = await runtime.getDetail(firstLink!);
             // Il titolo può essere ereditato dall'elenco, e le fonti a
             // pagine non sono tenute a restituire qui tutti gli episodi.
+            // Come nella scheda: la pagina inclusa sostituisce l'elenco
+            // classico. Non contare due volte le righe né chiamare il player.
+            final page = detail.episodePage;
             final rows =
-                detail.chapters
+                (page?.episodes ?? detail.chapters)
                     ?.where((item) => (item.url ?? '').trim().isNotEmpty)
                     .length ??
                 0;
@@ -445,10 +453,12 @@ class SourceProbe {
               detail.imageUrl,
               detail.author,
             ].any((s) => (s ?? '').trim().isNotEmpty);
-            if (rows == 0 && !metadata && detail.episodePage == null) {
+            if (rows == 0 && !metadata && page == null) {
               throw const FormatException();
             }
-            return rows > 0 ? rows : null;
+            // Una scheda di soli metadati non dichiara il numero di episodi.
+            // Una pagina esplicita e vuota, invece, va segnalata come tale.
+            return page != null || rows > 0 ? rows : null;
           });
         } else {
           _parts.add(const CheckPart(CheckStep.detail, CheckState.skipped));
@@ -468,7 +478,9 @@ class SourceProbe {
           _parts.add(const CheckPart(CheckStep.latest, CheckState.skipped));
         }
       }
-      if (_stop == null && _calls < maxCalls) {
+      // I filtri locali funzionano anche dopo l'ultima lettura consentita.
+      // Il limite HTTP resta applicato a ogni eventuale richiesta del filtro.
+      if (_stop == null) {
         await _part(
           CheckStep.filters,
           () async => (await runtime.getFilterListAsync()).filters.length,
@@ -493,6 +505,8 @@ Future<void> _probeWorker((SendPort, Source) input) async {
   control.listen((_) => probe.cancel());
   out.send(control.sendPort);
   try {
+    // Stessa inizializzazione delle estensioni, senza login o cookie.
+    await MClient.prepareSourceNetwork();
     out.send(await probe.check(source, compareHome: true));
   } catch (_) {
     out.send(const [CheckPart(CheckStep.source, CheckState.runtime)]);

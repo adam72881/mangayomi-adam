@@ -93,6 +93,15 @@ void cancelAllExtensionHttp() {
   }
 }
 
+// Un singolo salto per richiesta nativa. Il bridge applica le opzioni
+// originali dell'estensione, compresi il limite di salti e l'annullamento.
+// Rhttp non legge Request.followRedirects: va configurato già alla creazione.
+Map<String, dynamic> sourceTransportOptions(Map<String, dynamic>? options) => {
+  ...?options,
+  'followRedirects': false,
+  'verifyCertificates': true,
+};
+
 class JsHttpClient {
   late JavascriptRuntime runtime;
   final MSource? source;
@@ -121,7 +130,7 @@ class JsHttpClient {
         () {
           final created = MClient.init(
             source: source,
-            reqcopyWith: map,
+            reqcopyWith: sourceTransportOptions(map),
             // Source requests must send the same User-Agent the hidden
             // Cloudflare engine used, on every platform. iOS used to omit it
             // unless a cookie was already stored, so clearance retries did not
@@ -580,7 +589,7 @@ Future<http.Response> _sendCancellable({
   // closing it cancels only this request.
   final client = MClient.init(
     source: source,
-    reqcopyWith: reqcopyWith,
+    reqcopyWith: sourceTransportOptions(reqcopyWith),
     useDefaultUserAgent: true,
     showCloudFlareError: false,
     dedicated: true,
@@ -700,6 +709,7 @@ Future<http.Response> followRedirectsCapturingCookies({
   var currentMethod = method;
   var currentUrl = url;
   var currentBody = body;
+  var hopHeaders = headers;
   http.Response? response;
   for (var hop = 0; hop <= maxRedirects; hop++) {
     ExtensionHttpLifetime.current?.check();
@@ -711,7 +721,7 @@ Future<http.Response> followRedirectsCapturingCookies({
       ExtensionHttpLifetime.current?.check();
       final request = http.Request(currentMethod, uri)
         ..followRedirects = false
-        ..headers.addAll(headers ?? const {});
+        ..headers.addAll(hopHeaders ?? const {});
       final payload = currentBody;
       if (payload != null &&
           currentMethod != 'GET' &&
@@ -774,7 +784,12 @@ Future<http.Response> followRedirectsCapturingCookies({
     }
     final location = response.headers['location'];
     if (location == null || location.trim().isEmpty) return response;
-    currentUrl = uri.resolve(location).toString();
+    final target = uri.resolve(location);
+    if (!const {'http', 'https'}.contains(target.scheme) ||
+        target.userInfo.isNotEmpty ||
+        (uri.scheme == 'https' && target.scheme != 'https')) {
+      return response;
+    }
     if (response.statusCode == 303 ||
         ((response.statusCode == 301 || response.statusCode == 302) &&
             currentMethod != 'GET' &&
@@ -782,6 +797,22 @@ Future<http.Response> followRedirectsCapturingCookies({
       currentMethod = 'GET';
       currentBody = null;
     }
+    if (target.origin != uri.origin) {
+      // Non inoltrare moduli o credenziali ad altre origini. L'intercettore
+      // applicherà soltanto la sessione valida per la nuova destinazione.
+      if (currentMethod != 'GET' && currentMethod != 'HEAD') return response;
+      hopHeaders = {
+        for (final entry in (hopHeaders ?? const <String, String>{}).entries)
+          if (const {
+            'accept',
+            'accept-language',
+            'range',
+            'user-agent',
+          }.contains(entry.key.toLowerCase()))
+            entry.key: entry.value,
+      };
+    }
+    currentUrl = target.toString();
   }
   return response!;
 }

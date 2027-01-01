@@ -7,6 +7,14 @@ import 'package:mangayomi/providers/storage_provider.dart';
 import 'package:mangayomi/services/http/custom_extended_image_provider.dart';
 
 import 'dart:io';
+import 'dart:isolate';
+
+import 'package:http/http.dart' as http;
+import 'package:http/io_client.dart' as io;
+import 'package:http/testing.dart';
+import 'package:mangayomi/services/http/rhttp/rhttp.dart' as native;
+import 'package:mangayomi/src/rust/api/rhttp/client.dart' as bridge;
+import 'package:mangayomi/src/rust/frb_generated.dart' show RustLib, RustLibApi;
 
 import 'package:flutter_qjs/flutter_qjs.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -30,7 +38,123 @@ class _Paths extends PathProviderPlatform {
   Future<String?> getApplicationCachePath() async => path;
 }
 
+// Solo la registrazione FFI è simulata; vengono usati il selettore del
+// client e la conversione delle opzioni vere, senza rete né sessioni.
+class _Handle implements bridge.RequestClient {
+  @override
+  bool isDisposed = false;
+
+  @override
+  void dispose() {
+    isDisposed = true;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _Bridge implements RustLibApi {
+  bridge.ClientSettings? last;
+
+  @override
+  bridge.RequestClient crateApiRhttpHttpRegisterClientSync({
+    required bridge.ClientSettings settings,
+  }) {
+    last = settings;
+    return _Handle();
+  }
+
+  @override
+  Future<void> crateApiRhttpHttpCancelRunningRequests({
+    required bridge.RequestClient client,
+  }) async {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+Future<List<bool>> _transportInWorker() async {
+  final before = MClient.httpClient(dedicated: true);
+  final uninitialized = before is io.IOClient;
+  before.close();
+  final api = _Bridge();
+  RustLib.initMock(api: api);
+  final one = MClient.prepareSourceNetwork();
+  final two = MClient.prepareSourceNetwork();
+  await Future.wait([one, two]);
+  final options = {'followRedirects': true, 'maxRedirects': 4};
+  final active = MClient.httpClient(
+    dedicated: true,
+    reqcopyWith: sourceTransportOptions(options),
+  );
+  final explicitDart = MClient.httpClient(
+    dedicated: true,
+    reqcopyWith: sourceTransportOptions({'useDartHttpClient': true}),
+  );
+  final result = [
+    uninitialized,
+    identical(one, two),
+    active is native.RhttpCompatibleClient,
+    api.last?.tlsSettings?.verifyCertificates == true,
+    api.last?.redirectSettings == const bridge.RedirectSettings.noRedirect(),
+    options['followRedirects'] == true,
+    explicitDart is io.IOClient,
+  ];
+  explicitDart.close();
+  active.close();
+  return result;
+}
+
 void main() {
+  test('143: ogni worker sceglie il client nativo solo se il ponte locale è pronto', () async {
+    final before = RustLib.instance.initialized;
+    for (var i = 0; i < 2; i++) {
+      final flags = await Isolate.run(_transportInWorker);
+      expect(flags, everyElement(isTrue), reason: flags.toString());
+    }
+    expect(RustLib.instance.initialized, before);
+  });
+
+  test('143: una sola richiesta per salto e nessuna credenziale tra origini diverse', () async {
+    final requests = <http.Request>[];
+    final client = MockClient((request) async {
+      requests.add(request);
+      if (requests.length == 1) {
+        return http.Response('', 302, headers: {'location': '/seconda'});
+      }
+      if (requests.length == 2) {
+        return http.Response(
+          '',
+          302,
+          headers: {'location': 'https://esempio.test/ultima'},
+        );
+      }
+      return http.Response('Negato', 403);
+    });
+    addTearDown(client.close);
+    final result = await followRedirectsCapturingCookies(
+      client: client,
+      method: 'GET',
+      url: 'https://origine.test/prima',
+      headers: const {
+        'Cookie': 'prova=non-inviare',
+        'Authorization': 'esempio',
+        'Accept': 'text/html',
+      },
+      body: null,
+      timeout: const Duration(seconds: 3),
+      followRedirects: true,
+      maxRedirects: 4,
+    );
+    expect(result.statusCode, 403);
+    expect(requests.map((r) => r.url.path), ['/prima', '/seconda', '/ultima']);
+    expect(requests.every((r) => !r.followRedirects), isTrue);
+    expect(requests[1].headers['Cookie'], 'prova=non-inviare');
+    expect(requests.last.headers['Cookie'], isNull);
+    expect(requests.last.headers['Authorization'], isNull);
+    expect(requests.last.headers['Accept'], 'text/html');
+  });
+
   Future<void> preparaArchivio() async {
     final directory = await Directory.systemTemp.createTemp('js-cancel-');
     addTearDown(() => directory.delete(recursive: true));

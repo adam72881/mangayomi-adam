@@ -1,4 +1,5 @@
 import 'package:mangayomi/services/episode_pages.dart';
+import 'package:mangayomi/services/forum/forum_video.dart';
 import 'package:mangayomi/services/photo_filter.dart';
 import 'package:mangayomi/services/get_chapter_pages.dart';
 import 'package:mangayomi/utils/extensions/others.dart' show albumImageRequest;
@@ -298,6 +299,78 @@ void main() {
       expect(requests, 2);
     },
   );
+
+  testWidgets('143: un vecchio link video apre il lettore, una conferma no', (
+    tester,
+  ) async {
+    const film = 'https://turbo.cr/embed/Film';
+    const confirm =
+        'https://forums.socialmediagirls.com/goto/link-confirmation';
+    final videos = <String>[];
+    final links = <String>[];
+    final post = socialForumPost(
+      MForumPost.fromJson({
+        'id': '133',
+        'blocks': [
+          {
+            'type': 'link',
+            'title': 'Anteprima',
+            'url': 'https://turbo.cr/v/Film',
+          },
+          {'type': 'link', 'title': 'Conferma sul forum', 'url': confirm},
+        ],
+      }),
+    );
+    expect(forumPostsWithVideo([post]), hasLength(1));
+    expect(post.videoFor(film)?.episodeId, film);
+    await tester.pumpWidget(
+      _host(
+        SingleChildScrollView(
+          child: ForumPostBlocks(
+            manga: _manga()
+              ..sourceId = socialMediaGirlsSourceId
+              ..source = null,
+            post: post,
+            translatedText: null,
+            onOpenLink: links.add,
+            onOpenVideo: videos.add,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Symbols.play_arrow_rounded));
+    expect(videos, [film]);
+    expect(links, isEmpty);
+    await tester.ensureVisible(find.text('Conferma sul forum'));
+    await tester.tap(find.text('Conferma sul forum'));
+    expect(links, [confirm]);
+    expect(socialForumConfirmation(Uri.parse(confirm)), isTrue);
+    expect(
+      socialForumConfirmation(
+        Uri.parse('https://altri.example.org/goto/link-confirmation'),
+      ),
+      isFalse,
+    );
+    expect(socialForumMedia('https://bunkr.pk/a/Demo')?.type, 'folder');
+    expect(
+      socialForumMedia('https://gofile.io/d/Demo')?.episodeId,
+      'folder:Gofile:d:Demo',
+    );
+    expect(socialForumMedia('https://bunkr.pk/f/Demo')?.isVideo, isTrue);
+    for (final other in [
+      confirm,
+      '$film?token=prova',
+      'https://fake.turbo.cr/embed/Film',
+      'https://filester.me/f/Album',
+      'https://filester.me/d/archivio.zip',
+      'https://gofile.io/d/Demo#segreto',
+      'http://turbo.cr/embed/Film',
+    ]) {
+      expect(socialForumMedia(other), isNull);
+    }
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('141: album Bunkr e cartella Gofile non avviano un lettore', (
     tester,

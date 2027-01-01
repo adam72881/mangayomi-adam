@@ -12,9 +12,17 @@ bool isMediaForum(int? sourceId) =>
 final _gofileFolder = RegExp(
   r'^https://gofile\.io/d/([A-Za-z0-9][A-Za-z0-9_-]{0,127})/?$',
 );
-final _bunkrAlbum = RegExp(
-  r'^https://bunkr\.(?:by|si|fi|cr|pk|ws|site|sx|black|ac|ci|ps|ph|ru)/a/([A-Za-z0-9_-]{1,128})/?$',
+const _bunkrDomain =
+    r'bunkr\.(?:by|si|fi|cr|pk|ws|site|sx|black|ac|ci|ps|ph|ru)';
+final _bunkrHost = RegExp(
+  '^$_bunkrDomain'
+  r'$',
 );
+final _bunkrAlbum = RegExp(
+  '^https://$_bunkrDomain'
+  r'/a/([A-Za-z0-9_-]{1,128})/?$',
+);
+bool isForumBunkrHost(String host) => _bunkrHost.hasMatch(host);
 final _pixeldrainContent = RegExp(
   r'^https://pixeldrain\.com/([ul])/([A-Za-z0-9]{1,128})/?$',
 );
