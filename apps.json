@@ -12,11 +12,20 @@
       "localizedDescription": "Mangayomi personale di Adam.",
       "iconURL": "https://raw.githubusercontent.com/adam72881/mangayomi-adam/releases/icon.png",
       "version": "0.9.98",
-      "buildVersion": "143",
+      "buildVersion": "145",
       "versionDate": "2027-01-01",
-      "downloadURL": "https://github.com/adam72881/mangayomi-adam/releases/download/ios-0.9.98-143/Mangayomi-0.9.98-143.ipa",
-      "size": 133448032,
+      "downloadURL": "https://github.com/adam72881/mangayomi-adam/releases/download/ios-0.9.98-145/Mangayomi-0.9.98-145.ipa",
+      "size": 133576653,
       "versions": [
+        {
+          "version": "0.9.98",
+          "buildVersion": "145",
+          "date": "2027-01-01",
+          "localizedDescription": "Versione 0.9.98, build 145. Un errore HTTP 403 o 503 da solo non apre più la verifica Cloudflare. Le risposte 429 e 5xx non vengono ripetute automaticamente, salvo richiesta esplicita dell’estensione. Incluse le correzioni per LiveCamRips, Iwara, Stripchat, XChina e SocialMediaGirls. Richiede iOS 15.5 o successivo.",
+          "downloadURL": "https://github.com/adam72881/mangayomi-adam/releases/download/ios-0.9.98-145/Mangayomi-0.9.98-145.ipa",
+          "size": 133576653,
+          "minOSVersion": "15.5"
+        },
         {
           "version": "0.9.98",
           "buildVersion": "143",
