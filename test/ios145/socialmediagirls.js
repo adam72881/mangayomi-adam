@@ -161,10 +161,19 @@ function thumbnail(node) {
     return "";
 }
 
+// Usa esclusivamente gli indirizzi pubblici di Bunkr già supportati.
+// Il prefisso www e la porta HTTPS di default non cambiano l'id del file.
+// Mai leggere una destinazione dal testo, da un redirect o da una query.
+function canonicalBunkr(value) {
+    const match = /^https:\/\/(?:www\.)?(bunkr\.(?:by|si|fi|cr|pk|ws|site|sx|black|ac|ci|ps|ph|ru))(?::443)?(\/(?:[afv]\/[\w.%-]{1,512}\/?)?)?$/i.exec(value);
+    if (!match || /%(?![\da-f]{2})|%(?:00|0a|0d|2f|5c)/i.test(value)) return "";
+    return "https://" + match[1].toLowerCase() + (match[2] || "");
+}
+
 function publicLink(value) {
     const raw = String(value || "").trim().replace(/^\/\//, "https://");
     const path = localPath(raw);
-    const url = path ? FORUM + path : raw;
+    const url = path ? FORUM + path : canonicalBunkr(raw) || raw;
     if (!/^https:\/\/[a-z0-9.-]+(?:\/[^\s\\]*)?$/i.test(url)) return "";
     if (/[?&](?:_xfToken|tfa|access_token|auth_token)=/i.test(url)) return "";
     if (/^\/(?:login|register|logout|account)(?:[/?]|$)/i.test(path)) return "";
@@ -807,7 +816,7 @@ class DefaultExtension extends MProvider {
             if (!value) return;
             // Alcuni messaggi mostrano direttamente dominio e percorso,
             // senza tag o schema. Accetta solo lettori che già conosciamo.
-            const links = /(^|[\s(\[：]|:(?!\/))(((?:https:)?\/\/)?[a-z0-9.-]+\.[a-z]{2,}\/[^\s<>"']+)/gi;
+            const links = /(^|[\s(\[：]|:(?!\/))(((?:https:)?\/\/)?[a-z0-9.-]+\.[a-z]{2,}(?::443)?\/[^\s<>"']+)/gi;
             let found, start = 0;
             while ((found = links.exec(value))) {
                 const shown = found[2].replace(/[.,;:!)\]]+$/, "");
@@ -1303,11 +1312,11 @@ class DefaultExtension extends MProvider {
     }
 
     attachmentLabel(player, value) {
-        if (!player || player.name !== "Filester" || player.album) return "";
-        var name = String(value || "").trim().replace(/\s*\|\s*filester(?:\.[a-z]+)?\s*$/i, "");
+        if (!player || player.album || (player.name !== "Filester" && player.name !== "Bunkr")) return "";
+        var name = String(value || "").trim().replace(/\s*\|\s*(?:filester|bunkr)(?:\.[a-z]+)?\s*$/i, "");
         var ext = name.match(/\.(zip|rar|7z|tar|gz|bz2|xz|pdf|png|jpe?g|webp|gif|avif|mp3|flac|wav|txt|exe|apk|iso)(?:[?#].*)?$/i);
         if (!ext) return "";
-        return (/^(?:zip|rar|7z|tar|gz|bz2|xz)$/i.test(ext[1]) ? "Archivio " : "File ") + ext[1].toUpperCase() + " · Filester";
+        return (/^(?:zip|rar|7z|tar|gz|bz2|xz)$/i.test(ext[1]) ? "Archivio " : "File ") + ext[1].toUpperCase() + " · " + player.name;
     }
 
     // Un file visibile nel messaggio non è un iframe da interrogare. Non
@@ -1373,14 +1382,17 @@ class DefaultExtension extends MProvider {
         var url = String(value || "").trim().replace(/&amp;/g, "&");
         if (url.indexOf(FORUM + "https://") === 0) url = url.slice(FORUM.length);
         if (url.indexOf(FORUM + "/https://") === 0) url = url.slice(FORUM.length + 1);
+        const bunkr = canonicalBunkr(url);
+        if (bunkr) url = bunkr;
         var link = url.split("#")[0].split("?")[0].replace(/\/+$/, "");
         var path = link.match(/^https:\/\/([a-z0-9.]+)\/([a-z]+)\/([\w.%-]+)$/i);
         if (!path || /^(?:\.|%2e){1,2}$/i.test(path[3]) || /%2f|%5c/i.test(path[3])) return this.directClip(url);
         var host = path[1].toLowerCase(), kind = path[2], id = path[3];
         var name, album = false;
-        if (/^bunkr\.(?:by|si|fi|cr|pk|ws|site|sx|black|ac|ci|ps|ph|ru)$/.test(host) && /^[afv]$/.test(kind)) {
+        if (bunkr && /^[afv]$/.test(kind)) {
             name = "Bunkr";
             album = kind === "a";
+            if (this.attachmentLabel({ name, album }, id)) return null;
             if (album && !/^[\w-]{1,128}$/.test(id)) return null;
             // Come in GoFile, l'identificativo resta identico tra i domini di Bunkr.
             // Conserva anche il nome completo nei vecchi collegamenti /v/nome-codice.mp4.

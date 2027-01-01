@@ -1,4 +1,4 @@
-name: iPhone 145 • test isolati
+name: iPhone 146 v2 • confronto con la 145
 on:
   push:
     branches: [collaudo/iphone-145]
@@ -8,11 +8,11 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: iphone-145-simulator-${{ github.ref }}
+  group: iphone-146-v2-verifica-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   app-ios:
-    name: Flutter 145 e lettore iOS su Apple Silicon
+    name: 146 v2 • SocialMediaGirls e Bunkr, HLS e lettore iOS
     runs-on: macos-15
     timeout-minutes: 72
     env:
@@ -43,7 +43,7 @@ jobs:
         with:
           toolchain: ${{ env.CARGOKIT_TOOLCHAIN }}
           targets: aarch64-apple-ios-sim,aarch64-apple-ios
-      - name: Controlla le sorgenti della 145
+      - name: Confronta 145 e 146 v2 con dati fittizi
         shell: bash
         run: |
           set -euo pipefail
@@ -51,11 +51,33 @@ jobs:
           python3 test/ios145/prepare.py
           flutter pub get
           dart analyze test/ios145/cases.dart test/ios145/full.dart
-      - name: Compila la 145 per il simulatore con i plugin originali
+      - name: Compila la 146 v2 per il solo simulatore arm64
         shell: bash
         run: |
           set -euo pipefail
-          flutter build ios --simulator --debug --no-pub --target test/ios145/full.dart
+          # Destinazione esclusiva: simulatore Apple Silicon. Non alterare i target
+          # di distribuzione e non riutilizzare binari prodotti per iPhone fisico.
+          export XCODE_XCCONFIG_FILE="$RUNNER_TEMP/simulator-arm64.xcconfig"
+          cat > "$XCODE_XCCONFIG_FILE" <<'CONFIG'
+          ARCHS[sdk=iphonesimulator*] = arm64
+          EXCLUDED_ARCHS[sdk=iphonesimulator*] = i386 x86_64
+          ONLY_ACTIVE_ARCH[sdk=iphonesimulator*] = YES
+          CONFIG
+          if ! flutter build ios --simulator --debug --no-pub --target test/ios145/full.dart; then
+            echo 'Impostazioni effettive di Runner e CocoaPods per il simulatore:'
+            for part in Runner Pods-Runner; do
+              if [ "$part" = 'Runner' ]; then
+                project=ios/Runner.xcodeproj
+              else
+                project=ios/Pods/Pods.xcodeproj
+              fi
+              xcodebuild -project "$project" -target "$part" -configuration Debug \
+                -sdk iphonesimulator -showBuildSettings 2>/dev/null | \
+                grep -E '^    (ARCHS|EXCLUDED_ARCHS|ONLY_ACTIVE_ARCH|SUPPORTED_PLATFORMS|CONFIGURATION_BUILD_DIR|PODS_CONFIGURATION_BUILD_DIR|TARGET_BUILD_DIR|FULL_PRODUCT_NAME) = ' || true
+            done
+            find build/ios -name 'Pods_Runner.framework' -print || true
+            exit 1
+          fi
       - name: Avvia iPhone in Xcode
         shell: bash
         run: |
@@ -100,13 +122,17 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          APP=$(find build/ios/iphonesimulator -maxdepth 1 -name '*.app' | head -n 1)
+          set -- build/ios/iphonesimulator/*.app
+          APP="$1"
           test -d "$APP"
           BUNDLE=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist")
           VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Info.plist")
           echo "IOS145: pacchetto di collaudo $BUNDLE, build $VERSION"
           test "$BUNDLE" = 'com.kodjodevf.mangayomi'
-          test "$VERSION" = '145'
+          test "$VERSION" = '146'
+          LABEL=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$APP/Info.plist")
+          test "$LABEL" = 'Mangayomi 146 v2'
+          echo "IOS145: $LABEL"
           xcrun simctl install "$IPHONE" "$APP"
           DATA=$(xcrun simctl get_app_container "$IPHONE" "$BUNDLE" data)
           mkdir -p "$DATA/tmp"

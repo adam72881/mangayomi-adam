@@ -16,6 +16,17 @@ Client.prototype.get = async function (url) {
 };
 Client.prototype.post = async function () { throw new Error("Invio escluso dalla prova"); };
 ''';
+const bunkrPath = '/threads/prova.7801/';
+const bunkrFixture = r'''
+let fixtureCalls = 0;
+SharedPreferences.prototype.get = function () { return "newest"; };
+Client.prototype.get = async function (url) {
+    if (url !== FORUM + "/threads/prova.7801/") throw new Error("Risorsa non prevista nella prova");
+    fixtureCalls++;
+    return { statusCode: 200, headers: {}, body: "<html data-template=\"thread_view\" data-logged-in=\"false\" data-content-key=\"thread-7801\">\n<body><h1 class=\"p-title-value\">Prova locale</h1>\n<article class=\"message--post\" id=\"js-post-901\"><article class=\"message-body\"><div class=\"bbWrapper\">\n<div class=\"bbCodeBlock--unfurl\">\n<a href=\"https://bunkr.cr/\">Bunkr</a>\n<a href=\"https://www.bunkr.cr/v/ProvaVideo\">Collegamento</a>\n</div>\n<a href=\"https://www.bunkr.cr/f/ProvaVideo/\">Replica</a>\n<a href=\"https://www.bunkr.cr:443/a/ProvaAlbum\">Raccolta</a>\n<a href=\"https://www.bunkr.cr/f/Archivio.zip\">Archivio</a>\n<a href=\"https://www.bunkr.cr/i/Immagine\">Foto</a>\n<a href=\"https://www.bunkr.cr/f/Foto\">Esempio.jpg</a>\n<a href=\"https://www.bunkr.cr.example.org/f/NonValido\">Bunkr</a>\n<a href=\"https://www.bunkr.cr:8443/v/NonValido\">Porta diversa</a>\n<a href=\"https://www.bunkr.cr/f/NonValido?session=demo\">Pagina</a>\n<a href=\"/goto/link-confirmation/\">https://bunkr.cr/f/DaConfermare</a>\n<div hidden><a href=\"https://bunkr.cr/f/NonVisibile\">Non visibile</a></div>\n</div></article></article></body></html>" };
+};
+Client.prototype.post = async function () { throw new Error("Invio escluso dalla prova"); };
+''';
 const stripFixture = r'''
 let fixtureCalls = 0;
 const room = { username: "Prova", id: 12345, status: "public", isLive: true, isOnline: true };
@@ -81,10 +92,11 @@ Future<void> runChecks(
   runApp(
     const Directionality(
       textDirection: TextDirection.ltr,
-      child: Center(child: Text('Mangayomi · Collaudo locale iOS 145')),
+      child: Center(child: Text('Mangayomi 146 v2 · Collaudo locale iOS')),
     ),
   );
   final summary = <String, Object>{
+    'collaudo': '146 v2',
     'ios': Platform.isIOS,
     'sistema': Platform.operatingSystemVersion,
   };

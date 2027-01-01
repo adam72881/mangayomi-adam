@@ -5,6 +5,7 @@ import 'package:mangayomi/models/source.dart';
 import 'package:mangayomi/services/extension_cache.dart';
 import 'package:mangayomi/services/forum/forum_video.dart';
 import 'package:mangayomi/services/http/m_client.dart' show isCloudflare;
+import 'package:mangayomi/utils/chapter_entry.dart';
 import 'package:media_kit/media_kit.dart';
 
 import 'cases.dart';
@@ -84,6 +85,72 @@ Future<void> readForum(Map<String, Object> result, bool update) async {
   }
 }
 
+Future<void> readBunkr(Map<String, Object> result, bool update) async {
+  final script = update ? candidate : social145;
+  final tag = update ? 'nuova' : 'originale';
+  final service = makeSource(
+    9284011658,
+    'SocialMediaGirls',
+    'https://forums.socialmediagirls.com',
+    '$script\n$bunkrFixture',
+  );
+  try {
+    final detail = await service.getDetail(bunkrPath);
+    final entries = detail.episodePage!.episodes;
+    final discussion = (await service.getForumPosts(bunkrPath, 1, null))!;
+    final blocks = discussion.posts
+        .map(socialForumPost)
+        .expand((post) => post.blocks)
+        .toList();
+    final clips = blocks.where((block) => block.isVideo).toList();
+    final albums = blocks.where((block) => block.type == 'folder').toList();
+    result['${tag}BunkrRighe'] = entries.length;
+    result['${tag}BunkrFile'] = clips.length;
+    result['${tag}BunkrAlbum'] = albums.length;
+    verify(
+      blocks.any(
+        (block) =>
+            block.type == 'link' &&
+            (block.url ?? '').contains('/goto/link-confirmation/'),
+      ),
+      'Non sostituire conferme del forum',
+    );
+    verify(
+      service.runtime.evaluate('fixtureCalls').stringResult == '1',
+      'Unica richiesta al forum di prova',
+    );
+    if (!update) {
+      verify(
+        entries.isEmpty && clips.isEmpty && albums.isEmpty,
+        'Caso Bunkr www nella 1.0.4',
+      );
+      return;
+    }
+    verify(
+      entries.length == 2 && clips.length == 1 && albums.length == 1,
+      'Una riga per ciascun elemento Bunkr distinto',
+    );
+    final clip = clips.single;
+    final album = albums.single;
+    verify(clip.url == 'https://bunkr.cr/f/ProvaVideo', 'File senza duplicati');
+    verify(album.url == 'https://bunkr.cr/a/ProvaAlbum', 'Album separato');
+    verify(
+      gofileForumPath(socialMediaGirlsSourceId, album.url!) ==
+          '/bk/bk~a~ProvaAlbum',
+      'Navigazione interna album',
+    );
+    for (final item in [clip, album]) {
+      final entry = entries.singleWhere((row) => row.url == item.url);
+      verify(
+        entry.id == item.episodeId && entry.kind == item.type,
+        'Id e tipo condivisi fra Discussione e Video',
+      );
+    }
+  } finally {
+    service.dispose();
+  }
+}
+
 Future<void> checkShows(Map<String, Object> result) async {
   final service = makeSource(
     7720431957,
@@ -144,6 +211,8 @@ Future<void> main() => runChecks((report) async {
   report.addAll(compareHttp(isCloudflare));
   await readForum(report, false);
   await readForum(report, true);
+  await readBunkr(report, false);
+  await readBunkr(report, true);
   await checkShows(report);
   await localPlayback(report);
 });
