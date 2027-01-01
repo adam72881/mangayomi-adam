@@ -6,6 +6,7 @@ import 'dart:isolate';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:mangayomi/app_build.dart';
+import 'package:mangayomi/eval/javascript/iphone_145.dart';
 import 'package:mangayomi/models/manga.dart';
 import 'package:mangayomi/models/source.dart';
 import 'package:mangayomi/repositories/source_repository.dart';
@@ -124,12 +125,18 @@ class FullDiagnosis extends ChangeNotifier {
         final source = sources[entry.key];
         if (source == null) continue;
         _begin(entry.value.name);
-        final parts = await _source(source, entry.value, engine.state);
+        final preview = iphone145Preview(source);
+        final parts = await _source(
+          source,
+          entry.value,
+          engine.state,
+          preview?.code,
+        );
         _append(
           CheckResult(
             parts,
             id: entry.key,
-            version: publicVersion(source.version),
+            version: publicVersion(preview?.version ?? source.version),
             listed: _versions[entry.key],
           ),
         );
@@ -257,6 +264,7 @@ class FullDiagnosis extends ChangeNotifier {
     Source installed,
     ProbeSource site,
     CheckState engine,
+    String? previewCode,
   ) async {
     List<CheckPart> failed(CheckState state) => [
       CheckPart(CheckStep.source, state),
@@ -281,7 +289,7 @@ class FullDiagnosis extends ChangeNotifier {
       name: site.name,
       baseUrl: installed.baseUrl,
       apiUrl: installed.apiUrl,
-      sourceCode: installed.sourceCode,
+      sourceCode: previewCode ?? installed.sourceCode,
       hasCloudflare: installed.hasCloudflare,
       lang: installed.lang,
       isFullData: installed.isFullData,

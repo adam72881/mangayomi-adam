@@ -53,3 +53,44 @@ Future<T> afterUserVerification<T>({
     return retry();
   }
 }
+
+/// Vivo soltanto durante il controllo aperto dalla persona. Su iPhone la
+/// cronologia può non cambiare quando termina il caricamento della pagina.
+class VerificationBrowser {
+  VerificationBrowser(Uri source) : _origin = source.origin;
+
+  final String _origin;
+  String _agent = '';
+  Future<void>? _pending;
+
+  void pageLoaded(Uri? page, Future<Object?> Function() read) {
+    if (page == null ||
+        page.scheme != 'https' ||
+        page.host.isEmpty ||
+        page.userInfo.isNotEmpty ||
+        page.origin != _origin ||
+        _agent.isNotEmpty ||
+        _pending != null) {
+      return;
+    }
+    _pending = _capture(read).whenComplete(() => _pending = null);
+  }
+
+  Future<void> _capture(Future<Object?> Function() read) async {
+    try {
+      final value = await read().timeout(const Duration(seconds: 1));
+      if (value is String &&
+          value.length <= 1024 &&
+          !RegExp(r'[\x00-\x1f\x7f]').hasMatch(value)) {
+        _agent = value.trim();
+      }
+    } catch (_) {
+      // La pagina può essere stata chiusa. Non inventare un'identità.
+    }
+  }
+
+  Future<String> finish() async {
+    await _pending;
+    return _agent;
+  }
+}

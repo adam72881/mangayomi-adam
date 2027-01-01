@@ -300,6 +300,66 @@ void main() {
     },
   );
 
+  testWidgets(
+    '144: dopo la scelta esplicita il video prende il posto della conferma',
+    (tester) async {
+      const pagina =
+          'https://forums.socialmediagirls.com/goto/link-confirmation/';
+      const film = 'https://turbo.cr/embed/Prova';
+      final post = MForumPost.fromJson({
+        'id': '110',
+        'author': 'Prova',
+        'dateUpload': '1710000000000',
+        'blocks': [
+          {'type': 'text', 'text': 'Messaggio'},
+          {'type': 'link', 'title': 'Conferma sul forum', 'url': pagina},
+          {'type': 'link', 'title': 'Sito', 'url': 'https://example.org/'},
+        ],
+      });
+      final media = socialForumMedia(film)!;
+      final aggiornato = confirmedSocialForumPost(post, pagina, media);
+      expect(post.hasVideo, isFalse);
+      expect(aggiornato.videoFor(film)?.episodeId, film);
+      expect(aggiornato.blocks.length, post.blocks.length);
+      expect(aggiornato.author, post.author);
+      expect(aggiornato.dateUpload, post.dateUpload);
+      expect(aggiornato.blocks.first.text, 'Messaggio');
+      expect(aggiornato.blocks.last.title, 'Sito');
+      expect(
+        confirmedSocialForumPost(post, 'https://example.org/', media),
+        same(post),
+      );
+      final ambiguo = MForumPost(
+        id: '111',
+        blocks: [...post.blocks, post.blocks[1]],
+      );
+      expect(confirmedSocialForumPost(ambiguo, pagina, media), same(ambiguo));
+      final aperti = <String>[];
+      final link = <String>[];
+      await tester.pumpWidget(
+        _host(
+          SingleChildScrollView(
+            child: ForumPostBlocks(
+              manga: _manga()
+                ..sourceId = socialMediaGirlsSourceId
+                ..source = null,
+              post: aggiornato,
+              translatedText: null,
+              onOpenLink: link.add,
+              onOpenVideo: aperti.add,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Conferma sul forum'), findsNothing);
+      await tester.tap(find.byIcon(Symbols.play_arrow_rounded));
+      expect(aperti, [film]);
+      expect(link, isEmpty);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('143: un vecchio link video apre il lettore, una conferma no', (
     tester,
   ) async {

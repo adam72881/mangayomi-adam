@@ -98,6 +98,33 @@ MForumPost socialForumPost(MForumPost post) {
   });
 }
 
+// Aggiorna solo il messaggio visibile dopo la scelta manuale nel browser.
+// Non memorizzare la pagina di conferma o associarla ad altri messaggi.
+MForumPost confirmedSocialForumPost(
+  MForumPost post,
+  String confirmation,
+  MForumBlock media,
+) {
+  final page = Uri.tryParse(confirmation);
+  if (post.error != null || page == null || !socialForumConfirmation(page)) {
+    return post;
+  }
+  final matches = post.blocks.where(
+    (block) => block.type == 'link' && block.url == confirmation,
+  );
+  // Alcuni post mostrano più pulsanti con lo stesso URL generico: in quel
+  // caso il lettore si apre, ma non si può attribuire il file a un pulsante.
+  if (matches.length != 1) return post;
+  final chosen = matches.single;
+  return MForumPost.fromJson({
+    ...post.toJson(),
+    'blocks': [
+      for (final block in post.blocks)
+        (block == chosen ? media : block).toJson(),
+    ],
+  });
+}
+
 // SocialMediaGirls dichiara gli stessi id in Discussione e in Video.
 // Non avviare il lettore, non aprire album né considerare come episodi i
 // normali collegamenti, le conferme del forum o il testo delle citazioni.

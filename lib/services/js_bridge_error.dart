@@ -18,7 +18,14 @@ Map<String, Object?> jsBridgeErrorMap(Object error) {
     'statusCode': ?statusCode,
     'status': ?statusCode,
     if (statusCode != null)
-      'response': {'statusCode': statusCode, 'status': statusCode},
+      'response': {
+        'statusCode': statusCode,
+        'status': statusCode,
+        // Comunica il segnale reale alla fonte senza esporre cookie, URL,
+        // corpo della pagina o intestazioni private. Un 403 da solo non basta.
+        if (error is CloudflareChallengeException && error.indicatedByServer)
+          'headers': const {'cf-mitigated': 'challenge'},
+      },
   };
 }
 

@@ -7,10 +7,12 @@ class CloudflareChallengeException implements Exception {
     this.message, {
     required this.statusCode,
     this.url,
+    this.indicatedByServer = false,
   });
 
   final String message;
   final int statusCode;
+  final bool indicatedByServer;
   final String? url;
 
   @override

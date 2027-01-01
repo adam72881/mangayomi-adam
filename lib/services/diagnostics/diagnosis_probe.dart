@@ -149,6 +149,7 @@ class SourceProbe {
   int _excluded = 0;
   int? _lastStart;
   static const maxCalls = 6;
+  int _requestLimit = maxCalls;
 
   void cancel() {
     _stop = CheckState.skipped;
@@ -240,7 +241,7 @@ class SourceProbe {
       }
     }
     for (int redirects = 0; ; redirects++) {
-      if (_calls >= maxCalls) {
+      if (_calls >= _requestLimit) {
         _stop = CheckState.budget;
         return _exclude();
       }
@@ -308,6 +309,11 @@ class SourceProbe {
     final start = _watch.elapsedMilliseconds;
     final first = network.facts.length;
     final before = _excluded;
+    // Stripchat usa due letture per Popolari e fino a sei per i consigli.
+    // Il margine vale solo per Recenti: nessun altro sito, fase o tentativo.
+    _requestLimit = site.slug == 'stripchat' && step == CheckStep.latest
+        ? maxCalls + 2
+        : maxCalls;
     var state = CheckState.ok;
     int? count;
     int? line;

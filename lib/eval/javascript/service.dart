@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter_qjs/flutter_qjs.dart';
 import 'package:mangayomi/eval/javascript/dom_selector.dart';
+import 'package:mangayomi/eval/javascript/iphone_145.dart';
 import 'package:mangayomi/eval/javascript/js_errors.dart';
 import 'package:mangayomi/eval/javascript/js_advanced_api.dart';
 import 'package:mangayomi/eval/javascript/js_common.dart';
@@ -184,7 +185,7 @@ async function jsonStringify(fn) {
     // See #873.
     try {
       _throwIfError(
-        runtime.evaluate('''${source.sourceCode}
+        runtime.evaluate('''${iphone145Preview(source)?.code ?? source.sourceCode}
 var extention = new DefaultExtension();
 void 0;
 '''),

@@ -1,9 +1,57 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:mangayomi/services/http/m_client.dart';
 import 'package:mangayomi/services/user_verification.dart';
 
 void main() {
+  test(
+    '144: al rientro dalla verifica attende il browser della stessa origine',
+    () async {
+      final pagina = Uri.https('fonte.test', '/catalogo');
+      final browser = VerificationBrowser(pagina);
+      var letture = 0;
+      final risposta = Completer<String>();
+      Future<String> leggi() {
+        letture++;
+        return risposta.future;
+      }
+
+      for (final destinazione in [
+        'https://altro.test/',
+        'https://fonte.test:444/',
+        'http://fonte.test/',
+        'https://utente@fonte.test/',
+        'about:blank',
+      ]) {
+        browser.pageLoaded(Uri.parse(destinazione), leggi);
+      }
+      expect(letture, 0);
+      browser.pageLoaded(pagina, leggi);
+      browser.pageLoaded(pagina, leggi);
+      final rientro = browser.finish();
+      risposta.complete('Browser locale');
+      expect(await rientro, 'Browser locale');
+      expect(letture, 1);
+      expect(await VerificationBrowser(pagina).finish(), isEmpty);
+    },
+  );
+
+  test(
+    '144: nessuna identità inventata quando la pagina è già chiusa',
+    () async {
+      final pagina = Uri.https('fonte.test');
+      final browser = VerificationBrowser(pagina);
+      browser.pageLoaded(pagina, () async => throw StateError('Pagina chiusa'));
+      expect(await browser.finish(), isEmpty);
+      browser.pageLoaded(pagina, () async => 'errato\r\nCampo: no');
+      expect(await browser.finish(), isEmpty);
+      browser.pageLoaded(pagina, () async => 'Browser');
+      expect(await browser.finish(), 'Browser');
+    },
+  );
+
   test('141: una risposta JSON su iPhone può non avere il titolo', () {
     bool check(
       String mime, {
@@ -72,12 +120,12 @@ void main() {
         isFalse,
       );
     }
-    expect(
-      isCloudflare(
-        http.Response('<head>$title</head><body>_cf_chl_opt</body>', 200),
-      ),
-      isTrue,
+    final document = http.Response(
+      '<head>$title</head><body>_cf_chl_opt</body>',
+      200,
     );
+    expect(isCloudflare(document), isFalse);
+    expect(looksLikeInterstitial(document), isTrue);
   });
 
   test(
@@ -296,9 +344,9 @@ void main() {
           headers: {'cf-mitigated': 'challenge'},
           request: request,
         );
-        await expectLater(
-          LoggerInterceptor(true).interceptResponse(response: response),
-          throwsException,
+        expect(
+          await LoggerInterceptor(true).interceptResponse(response: response),
+          same(response),
         );
       });
       expect(
@@ -386,7 +434,7 @@ void main() {
       expect(isCloudflare(response), isTrue);
     });
 
-    test('recognizes the interstitial by its body when the header is gone', () {
+    test('145: gli indizi HTML restano riservati alla diagnosi', () {
       final response = http.Response(
         '<html><head><title>Just a moment...</title></head>'
         '<script>window._cf_chl_opt = {};</script></html>',
@@ -394,7 +442,8 @@ void main() {
         headers: {'server': 'cloudflare'},
       );
 
-      expect(isCloudflare(response), isTrue);
+      expect(isCloudflare(response), isFalse);
+      expect(looksLikeInterstitial(response), isTrue);
     });
 
     test('does not treat an ordinary block page as a challenge', () {

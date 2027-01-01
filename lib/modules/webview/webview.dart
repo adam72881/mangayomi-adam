@@ -12,6 +12,7 @@ import 'package:mangayomi/modules/more/settings/general/providers/general_state_
 import 'package:mangayomi/providers/l10n_providers.dart';
 import 'package:mangayomi/services/external_browser.dart';
 import 'package:mangayomi/services/http/m_client.dart';
+import 'package:mangayomi/services/user_verification.dart';
 import 'package:mangayomi/utils/constant.dart';
 import 'package:mangayomi/utils/error_toast.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -25,11 +26,13 @@ class MangaWebView extends ConsumerStatefulWidget {
   // Solo per una pagina di conferma aperta dal lettore. Le altre
   // schermate, compreso il login, non restituiscono mai un indirizzo.
   final String? Function(String)? selectionLabel;
+  final VerificationBrowser? verificationBrowser;
   const MangaWebView({
     super.key,
     required this.url,
     required this.title,
     this.selectionLabel,
+    this.verificationBrowser,
   });
 
   @override
@@ -449,6 +452,12 @@ class _MangaWebViewState extends ConsumerState<MangaWebView> {
                           },
                       onLoadStop: (controller, url) async {
                         if (mounted) {
+                          widget.verificationBrowser?.pageLoaded(
+                            url,
+                            () => controller.evaluateJavascript(
+                              source: 'navigator.userAgent',
+                            ),
+                          );
                           setState(() {
                             _url = url.toString();
                             if (widget.selectionLabel != null) {
@@ -486,7 +495,7 @@ class _MangaWebViewState extends ConsumerState<MangaWebView> {
                             if (mounted) {
                               setState(() {
                                 _url = url.toString();
-                                _title = title!;
+                                _title = title ?? widget.title;
                                 _canGoback = canGoback;
                                 _canGoForward = canGoForward;
                               });
