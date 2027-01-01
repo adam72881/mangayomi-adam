@@ -1,0 +1,65 @@
+name: iPhone 145 • test isolati
+on:
+  push:
+    branches: [collaudo/iphone-145]
+    paths:
+      - '.github/workflows/iphone-145-regressions.yml'
+      - 'test/ios145/**'
+permissions:
+  contents: read
+concurrency:
+  group: iphone-145-simulator-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  iphone:
+    name: 'Disponibilità iPhone • ${{ matrix.runner }}'
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - name: Avvia il simulatore iPhone di Xcode
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          uname -m
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import subprocess
+
+
+          def devices():
+              data = subprocess.check_output(['xcrun', 'simctl', 'list', '-j', 'devices', 'available'])
+              for runtime, phones in json.loads(data)['devices'].items():
+                  if '.iOS-' not in runtime:
+                      continue
+                  version = tuple(int(n) for n in runtime.split('.iOS-')[-1].split('-') if n.isdigit())
+                  for phone in phones:
+                      if not phone['name'].startswith('iPhone') or not phone.get('isAvailable', True):
+                          continue
+                      model = re.search(r'iPhone (\d+)', phone['name'])
+                      score = int(model[1]) if model else 0
+                      yield (version, score, phone['name'], phone['udid'])
+
+
+          available = sorted(devices(), reverse=True)
+          if not available:
+              raise SystemExit('Nessun runtime iPhone presente')
+          version, _, model, udid = available[0]
+          ios = '.'.join(map(str, version))
+          print(f'SIMULATORE: {model}, iOS {ios}', flush=True)
+          with open(os.environ['GITHUB_ENV'], 'a') as env:
+              print(f'IPHONE={udid}', file=env)
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as report:
+              print(f'{model} / iOS {ios}', file=report)
+          subprocess.run(['xcrun', 'simctl', 'bootstatus', udid, '-b'], timeout=260, check=True)
+          print('AVVIO IPHONE OK', flush=True)
+          PY
+      - name: Chiudi il dispositivo del collaudo
+        if: always() && env.IPHONE != ''
+        run: xcrun simctl shutdown "$IPHONE"
