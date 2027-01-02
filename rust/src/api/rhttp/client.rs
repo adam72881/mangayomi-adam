@@ -130,10 +130,18 @@ fn webpki_tls_config() -> Result<rustls::ClientConfig, RhttpError> {
         .cloned()
         .unwrap_or_else(|| std::sync::Arc::new(rustls::crypto::aws_lc_rs::default_provider()));
 
-    rustls::ClientConfig::builder_with_provider(provider)
+    let mut config = rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
-        .map_err(|e| RhttpError::RhttpUnknownError(format!("TLS setup failed: {e:?}")))
-        .map(|builder| builder.with_root_certificates(roots).with_no_client_auth())
+        .map_err(|e| RhttpError::RhttpUnknownError(format!("TLS setup failed: {e:?}")))?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+
+    // reqwest dichiara ALPN solo nella configurazione TLS che costruisce da sé,
+    // non in quella ricevuta da `use_preconfigured_tls`. Senza questa riga la
+    // connessione ripiega su HTTP/1.1 e i siti dietro Cloudflare rispondono 403
+    // a richieste che la 0.9.97, con HTTP/2, riceveva regolarmente.
+    config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+    Ok(config)
 }
 
 /// Whether the caller asked for something the bundled-roots config cannot
@@ -440,6 +448,17 @@ mod tls_tests {
     }
 
     #[test]
+    fn the_bundled_config_offers_http2() {
+        // Le estensioni chiedono certificati verificati e passano da qui.
+        // Senza ALPN si usa HTTP/1.1 e Cloudflare blocca le fonti.
+        let config = webpki_tls_config().expect("config should build");
+        assert_eq!(
+            config.alpn_protocols,
+            vec![b"h2".to_vec(), b"http/1.1".to_vec()]
+        );
+    }
+
+    #[test]
     fn ordinary_settings_use_the_bundled_roots() {
         // The case that was crashing on Android: no custom TLS at all.
         assert!(!wants_custom_tls(&None));
@@ -474,5 +493,24 @@ mod tls_tests {
             .unwrap()
             .block_on(async { client.client.get("https://github.com").send().await });
         assert!(response.is_ok(), "request failed: {:?}", response.err());
+    }
+
+    /// Con le impostazioni usate dalle estensioni (certificati verificati, un
+    /// salto per volta) un server che offre HTTP/2 deve rispondere in HTTP/2.
+    #[test]
+    #[ignore]
+    fn the_extension_client_negotiates_http2() {
+        let settings = ClientSettings {
+            throw_on_status_code: false,
+            redirect_settings: Some(RedirectSettings::NoRedirect),
+            tls_settings: tls(|_| {}),
+            ..ClientSettings::default()
+        };
+        let client = create_client(settings).expect("client");
+        let response = tokio::runtime::Runtime::new()
+            .unwrap()
+            .block_on(async { client.client.get("https://github.com").send().await })
+            .expect("request");
+        assert_eq!(response.version(), reqwest::Version::HTTP_2);
     }
 }

@@ -604,12 +604,13 @@ void applyDefaultUserAgent(BaseRequest request, String? userAgent) {
 bool hasUserAgentHeader(Map<String, String> headers) =>
     headers.keys.any((key) => key.toLowerCase() == HttpHeaders.userAgentHeader);
 
-// Come nella 0.9.97, su iOS una richiesta anonima senza identità
-// dichiarata usa il trasporto nativo, non la WebView Android predefinita.
+// Il valore predefinito descrive una WebView Android e su iOS non va usato.
+// Non mandare nulla, come faceva la 145, non è un'alternativa: diversi siti
+// rispondono 403 a chi non si dichiara, anche quando la fonte è corretta.
 // Non modificare le scelte esplicite dell'utente o della fonte.
-String? sourceDefaultUserAgent(String? setting, {required bool isIOS}) {
+String sourceDefaultUserAgent(String? setting, {required bool isIOS}) {
   final value = normalizeUserAgent(setting ?? defaultUserAgent);
-  if (isIOS && value == defaultUserAgent) return null;
+  if (isIOS && value == defaultUserAgent) return defaultIosUserAgent;
   return value;
 }
 

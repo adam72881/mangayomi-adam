@@ -7,6 +7,12 @@ import 'package:mangayomi/providers/l10n_providers.dart';
 const defaultUserAgent =
     "Mozilla/5.0 (Linux; Android 13; 22081212UG Build/TKQ1.220829.002; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/114.0.5735.131 Mobile Safari/537.36";
 
+/// Identità usata su iPhone quando né la persona né la fonte ne indicano una.
+/// [defaultUserAgent] descrive Android, mentre senza alcuno user agent diversi
+/// siti rifiutano la richiesta con HTTP 403.
+const defaultIosUserAgent =
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1";
+
 /// Used only for requests to AniList, imdbapi.dev, subtitle/watch-order services
 /// NOT sent to installed sources. Those Cloudflare-protected APIs reject
 /// non-browser UAs, and the user's configurable [defaultUserAgent]-derived

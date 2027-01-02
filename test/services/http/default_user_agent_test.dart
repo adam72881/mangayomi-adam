@@ -3,14 +3,21 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:mangayomi/services/http/m_client.dart';
+import 'package:mangayomi/utils/constant.dart';
 
 void main() {
   group('default extension user agent', () {
-    test('144: una richiesta anonima iOS non eredita il profilo Android', () {
+    test('146: una richiesta anonima su iOS si presenta come iPhone', () {
       final predefinito = sourceDefaultUserAgent(null, isIOS: false);
-      expect(predefinito, isNotEmpty);
-      expect(sourceDefaultUserAgent(null, isIOS: true), isNull);
-      expect(sourceDefaultUserAgent(predefinito, isIOS: true), isNull);
+      expect(predefinito, contains('Android'));
+      expect(defaultIosUserAgent, contains('iPhone'));
+      expect(defaultIosUserAgent, isNot(contains('Android')));
+      for (final impostazione in [null, predefinito, '"$predefinito"']) {
+        expect(
+          sourceDefaultUserAgent(impostazione, isIOS: true),
+          defaultIosUserAgent,
+        );
+      }
       expect(sourceDefaultUserAgent('Personale', isIOS: true), 'Personale');
       final richiesta = http.Request('GET', Uri.https('fonte.test', '/'));
       applyStoredRequestHeaders(
@@ -20,7 +27,7 @@ void main() {
         fallbackUserAgent: sourceDefaultUserAgent(predefinito, isIOS: true),
         useDefaultUserAgent: true,
       );
-      expect(richiesta.headers, isNot(contains('User-Agent')));
+      expect(richiesta.headers['User-Agent'], defaultIosUserAgent);
     });
 
     test(
