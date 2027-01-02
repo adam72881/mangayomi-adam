@@ -35,6 +35,7 @@ class JsExtensionService implements ExtensionService {
   String? _currentEntry;
   String? detailCursor;
   late JsDomSelector _jsDomSelector;
+  JsHttpClient? _http;
 
   final void Function(JavascriptRuntime)? _diagnosticBridge;
 
@@ -52,7 +53,7 @@ class JsExtensionService implements ExtensionService {
     runtime = getJavascriptRuntime();
     final bridge = _diagnosticBridge;
     if (bridge == null) {
-      JsHttpClient(runtime, source: source.toMSource()).init();
+      _http = JsHttpClient(runtime, source: source.toMSource())..init();
     } else {
       JsHttpClient.installClientApi(runtime);
       bridge(runtime);
@@ -209,7 +210,10 @@ void 0;
     // Mark dead before cancelling HTTP. Cancelled requests complete as
     // microtasks and must not invoke resolve/reject on a freed context.
     runtime.markDead();
-    if (_diagnosticBridge == null) cancelAllExtensionHttp();
+    // Solo le richieste di questo motore: nello stesso isolate un altro
+    // può essere aperto, per esempio per leggere le preferenze iniziali.
+    _http?.dispose();
+    _http = null;
     _jsDomSelector.dispose();
     disposeJsPolyfills(runtime);
     runtime.dispose();

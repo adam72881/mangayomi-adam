@@ -25,23 +25,42 @@ Future<HttpResponse> requestInternalGeneric(HttpRequest request) async {
   try {
     final cancelRefCompleter = Completer<rust_lib.CancellationToken>();
     final responseCompleter = Completer<rust.HttpResponse>();
-    Stream<Uint8List> stream = rust.makeHttpRequestReceiveStream(
-      client: request.client?.ref,
-      settings: request.settings?.toRustType(),
-      method: request.method,
-      url: url,
-      query: request.query?.entries.map((e) => (e.key, e.value)).toList(),
-      headers: request.headers,
-      body: request.body,
-      onResponse: (r) => responseCompleter.complete(r),
-      onError: (e) => responseCompleter.completeError(e),
-      onCancelToken: (cancelRef) => cancelRefCompleter.complete(cancelRef),
-      cancelable: request.cancelToken != null,
+    late final Stream<Uint8List> stream;
+    // Il codice generato non attende l'esito della funzione nativa. Chiudendo
+    // un client, l'annullamento restava quindi un errore non gestito, che in
+    // un worker delle estensioni ne causava lo spegnimento, mentre chi aveva
+    // fatto la richiesta aspettava invano una risposta.
+    runZonedGuarded(
+      () {
+        stream = rust.makeHttpRequestReceiveStream(
+          client: request.client?.ref,
+          settings: request.settings?.toRustType(),
+          method: request.method,
+          url: url,
+          query: request.query?.entries.map((e) => (e.key, e.value)).toList(),
+          headers: request.headers,
+          body: request.body,
+          onResponse: (r) => responseCompleter.complete(r),
+          onError: (e) => responseCompleter.completeError(e),
+          onCancelToken: (cancelRef) => cancelRefCompleter.complete(cancelRef),
+          cancelable: request.cancelToken != null,
+        );
+      },
+      (error, stackTrace) {
+        if (!responseCompleter.isCompleted) {
+          responseCompleter.completeError(error, stackTrace);
+        } else if (error is! rust_error.RhttpError_RhttpCancelError) {
+          Zone.current.handleUncaughtError(error, stackTrace);
+        }
+      },
     );
 
     final cancelToken = request.cancelToken;
     if (cancelToken != null) {
-      final cancelRef = await cancelRefCompleter.future;
+      final cancelRef = await Future.any([
+        cancelRefCompleter.future,
+        responseCompleter.future.then((_) => cancelRefCompleter.future),
+      ]);
       cancelToken.setRef(cancelRef);
     }
 

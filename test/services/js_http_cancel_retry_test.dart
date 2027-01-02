@@ -2,6 +2,7 @@
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:mangayomi/providers/storage_provider.dart';
 import 'package:mangayomi/services/http/custom_extended_image_provider.dart';
@@ -14,14 +15,20 @@ import 'package:http/io_client.dart' as io;
 import 'package:http/testing.dart';
 import 'package:mangayomi/services/http/rhttp/rhttp.dart' as native;
 import 'package:mangayomi/src/rust/api/rhttp/client.dart' as bridge;
+import 'package:mangayomi/src/rust/api/rhttp/error.dart' show RhttpError;
+import 'package:mangayomi/src/rust/api/rhttp/http.dart' as rust_http;
 import 'package:mangayomi/src/rust/frb_generated.dart' show RustLib, RustLibApi;
+import 'package:mangayomi/src/rust/lib.dart' show CancellationToken;
 
 import 'package:flutter_qjs/flutter_qjs.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:isar_community/isar.dart';
 import 'package:mangayomi/eval/javascript/http.dart';
+import 'package:mangayomi/eval/javascript/service.dart';
 import 'package:mangayomi/main.dart' as app;
 import 'package:mangayomi/services/http/m_client.dart';
+import 'package:mangayomi/services/isolate_service.dart' show spawnSourceWorker;
 import 'package:mangayomi/models/settings.dart';
 import 'package:mangayomi/models/source.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
@@ -54,6 +61,7 @@ class _Handle implements bridge.RequestClient {
 
 class _Bridge implements RustLibApi {
   bridge.ClientSettings? last;
+  void Function()? cancelRequest;
 
   @override
   bridge.RequestClient crateApiRhttpHttpRegisterClientSync({
@@ -68,8 +76,63 @@ class _Bridge implements RustLibApi {
     required bridge.RequestClient client,
   }) async {}
 
+  // Come il codice generato: l'esito della funzione nativa non è atteso da
+  // nessuno e, dopo un annullamento, nessuna delle due callback viene chiamata.
+  @override
+  Stream<Uint8List> crateApiRhttpHttpMakeHttpRequestReceiveStream({
+    bridge.RequestClient? client,
+    bridge.ClientSettings? settings,
+    required rust_http.HttpMethod method,
+    required String url,
+    List<(String, String)>? query,
+    rust_http.HttpHeaders? headers,
+    Uint8List? body,
+    required FutureOr<void> Function(rust_http.HttpResponse) onResponse,
+    required FutureOr<void> Function(RhttpError) onError,
+    required FutureOr<void> Function(CancellationToken) onCancelToken,
+    required bool cancelable,
+  }) {
+    final outcome = Completer<void>();
+    cancelRequest = () {
+      outcome.completeError(const RhttpError.rhttpCancelError());
+    };
+    unawaited(outcome.future);
+    return const Stream.empty();
+  }
+
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+Future<String> _cancelInWorker() async {
+  final api = _Bridge();
+  RustLib.initMock(api: api);
+  final client = native.RhttpCompatibleClient.createSync();
+  final reply = client.get(Uri.parse('https://fonte.test/elenco'));
+  while (api.cancelRequest == null) {
+    await Future<void>.delayed(Duration.zero);
+  }
+  api.cancelRequest!();
+  try {
+    await reply.timeout(const Duration(seconds: 2));
+    return 'risposta';
+  } on TimeoutException {
+    return 'in attesa';
+  } on http.ClientException catch (_) {
+    return 'annullata';
+  }
+}
+
+void _workerWithStrayError(SendPort out) {
+  final commands = ReceivePort();
+  out.send(commands.sendPort);
+  commands.listen((command) {
+    if (command == 'errore') {
+      unawaited(Future<void>.error(StateError('errore sfuggito alla fonte')));
+    } else {
+      out.send('attivo');
+    }
+  });
 }
 
 Future<List<bool>> _transportInWorker() async {
@@ -112,6 +175,39 @@ void main() {
       expect(flags, everyElement(isTrue), reason: flags.toString());
     }
     expect(RustLib.instance.initialized, before);
+  });
+
+  test(
+    '146: annullare una richiesta nativa la conclude senza spegnere il motore',
+    () async {
+      // Con un errore non gestito Isolate.run termina con un RemoteError.
+      expect(await Isolate.run(_cancelInWorker), 'annullata');
+    },
+  );
+
+  test('146: un errore sfuggito a una fonte non spegne il motore', () async {
+    final port = ReceivePort();
+    addTearDown(port.close);
+    final messages = StreamIterator<dynamic>(port);
+    final worker = await spawnSourceWorker(
+      _workerWithStrayError,
+      port.sendPort,
+      onError: port.sendPort,
+    );
+    addTearDown(() => worker.kill(priority: Isolate.immediate));
+    Future<dynamic> next() async {
+      expect(
+        await messages.moveNext().timeout(const Duration(seconds: 5)),
+        isTrue,
+      );
+      return messages.current;
+    }
+
+    final commands = await next() as SendPort;
+    commands.send('errore');
+    expect((await next() as List).first, contains('errore sfuggito'));
+    commands.send('stato');
+    expect(await next(), 'attivo');
   });
 
   test(
@@ -613,6 +709,67 @@ void main() {
     await ExtensionHttpLifetime().run(
       () async => expect(extensionHttpCancelled(null), isFalse),
     );
+  });
+
+  test(
+    '146: chiudere un motore non annulla le richieste di un altro',
+    () async {
+      await preparaArchivio();
+      FlutterSecureStorage.setMockInitialValues({});
+      final ricevuta = Completer<void>();
+      final rispondi = Completer<void>();
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      server.listen((request) async {
+        if (!ricevuta.isCompleted) ricevuta.complete();
+        await rispondi.future;
+        request.response.write('arrivata');
+        await request.response.close();
+      });
+      JsExtensionService apri(int id) => JsExtensionService(
+        Source(
+          id: id,
+          name: 'Prova $id',
+          baseUrl: 'https://fonte.test',
+          sourceCode:
+              '''
+class DefaultExtension extends MProvider {
+  getHeaders() { return {}; }
+  async getPopular() {
+    const pagina = await new Client({useDartHttpClient: true})
+      .get('http://127.0.0.1:${server.port}/');
+    return {list: [{name: pagina.body, link: '/'}], hasNextPage: false};
+  }
+}
+''',
+        )..sourceCodeLanguage = SourceCodeLanguage.javascript,
+      );
+      final aperta = apri(146001);
+      addTearDown(aperta.dispose);
+      // Come la riserva che legge le preferenze iniziali di un'altra fonte e
+      // viene eliminata dalla cache mentre la prima aspetta la risposta.
+      final riserva = apri(146002)..getHeaders();
+      final lettura = aperta.getPopular(1);
+      await ricevuta.future.timeout(const Duration(seconds: 5));
+      riserva.dispose();
+      rispondi.complete();
+      final pagina = await lettura.timeout(const Duration(seconds: 5));
+      expect(pagina.list.single.name, 'arrivata');
+    },
+  );
+
+  test('146: ogni motore chiude una sola volta i propri client', () {
+    final mio = ExtensionHttpLifetime();
+    final altro = ExtensionHttpLifetime();
+    var miei = 0;
+    var altrui = 0;
+    mio.own(() => miei++);
+    altro.own(() => altrui++);
+    mio.cancel();
+    expect((miei, altrui), (1, 0));
+    expect((mio.cancelled, altro.cancelled), (true, false));
+    cancelAllExtensionHttp();
+    expect((miei, altrui), (1, 1));
   });
 
   test(

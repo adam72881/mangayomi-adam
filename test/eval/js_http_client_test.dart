@@ -75,7 +75,8 @@ void main() {
     expect(received, 'GET');
   });
 
-  test('429 waits for Retry-After and then retries once', () async {
+  // Dalla 145 i nuovi tentativi partono solo su richiesta della fonte.
+  test('429 waits for Retry-After and retries once when asked to', () async {
     var hits = 0;
     await server.close(force: true);
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
@@ -90,7 +91,7 @@ void main() {
       await request.response.close();
     });
     final started = DateTime.now();
-    await call('get("$url", {})');
+    await call('get("$url", {}, 30000, {retry: true})');
     expect(hits, 2);
     expect(
       DateTime.now().difference(started).inMilliseconds,

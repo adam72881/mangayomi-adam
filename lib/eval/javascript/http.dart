@@ -16,12 +16,33 @@ import 'package:http/http.dart' as http;
 // avviate. La cancellazione interrompe pure le attese fra due tentativi.
 class ExtensionHttpLifetime {
   final _stop = Completer<void>();
+  final _clients = <void Function()>{};
   static final _key = Object();
   static ExtensionHttpLifetime? get current =>
       Zone.current[_key] as ExtensionHttpLifetime?;
   bool get cancelled => _stop.isCompleted;
+
+  /// Lega un client a questo motore: si chiude con lui e non con gli altri
+  /// motori aperti nello stesso isolate.
+  void own(void Function() close) {
+    _clients.add(close);
+    registerExtensionHttpClient(close);
+  }
+
+  void release(void Function() close) {
+    _clients.remove(close);
+    _extensionHttpClients.remove(close);
+  }
+
   void cancel() {
     if (!cancelled) _stop.complete();
+    _extensionHttpClients.remove(cancel);
+    for (final close in _clients.toList()) {
+      release(close);
+      try {
+        close();
+      } catch (_) {}
+    }
   }
 
   void check() {
@@ -84,9 +105,10 @@ void cancelAllExtensionHttp() {
       entry.value();
     } catch (_) {}
   }
-  final clients = List<void Function()>.of(_extensionHttpClients);
-  _extensionHttpClients.clear();
-  for (final close in clients) {
+  // La chiusura di un motore toglie dall'elenco anche i suoi client.
+  while (_extensionHttpClients.isNotEmpty) {
+    final close = _extensionHttpClients.first;
+    _extensionHttpClients.remove(close);
     try {
       close();
     } catch (_) {}
@@ -107,8 +129,14 @@ class JsHttpClient {
   final MSource? source;
   JsHttpClient(this.runtime, {this.source});
 
+  final _lifetime = ExtensionHttpLifetime();
+
+  /// Annulla soltanto le richieste di questo motore. Una riserva eliminata
+  /// dalla cache non deve interrompere l'estensione che si sta aprendo.
+  void dispose() => _lifetime.cancel();
+
   void init() {
-    final lifetime = ExtensionHttpLifetime();
+    final lifetime = _lifetime;
     final browserCheck = SourceBrowserCheck.current;
     registerExtensionHttpClient(lifetime.cancel);
     Future<dynamic> bridge(Future<dynamic> Function() run) => _bridgeHttp(() {
@@ -140,7 +168,7 @@ class JsHttpClient {
             showCloudFlareError: false,
             dedicated: true,
           );
-          registerExtensionHttpClient(created.close);
+          lifetime.own(created.close);
           return created;
         },
       );
@@ -592,12 +620,18 @@ Future<http.Response> _sendCancellable({
     showCloudFlareError: false,
     dedicated: true,
   );
-  registerExtensionHttpClient(client.close);
+  final owner = ExtensionHttpLifetime.current;
+  if (owner == null) {
+    registerExtensionHttpClient(client.close);
+  } else {
+    owner.own(client.close);
+  }
   _inflightHttp[requestId] = client.close;
   try {
     return await sendWith(client);
   } finally {
     _inflightHttp.remove(requestId);
+    owner?.release(client.close);
     _extensionHttpClients.remove(client.close);
     client.close();
   }

@@ -29,6 +29,24 @@ class _IsolateData {
   _IsolateData({required this.sendPort, required this.rootIsolateToken});
 }
 
+/// Avvia un motore che resta attivo dopo un errore asincrono sfuggito a una
+/// fonte, come l'isolate principale usato dalla 0.9.97. Di norma Dart termina
+/// l'isolate: il motore spento sembrava ancora libero e la chiamata successiva
+/// restava in attesa fino alla scadenza.
+@visibleForTesting
+Future<Isolate> spawnSourceWorker<T>(
+  void Function(T) entryPoint,
+  T message, {
+  SendPort? onError,
+}) {
+  return Isolate.spawn(
+    entryPoint,
+    message,
+    errorsAreFatal: false,
+    onError: onError,
+  );
+}
+
 class _IsolateWorker {
   Isolate? isolate;
   ReceivePort? receivePort;
@@ -41,16 +59,26 @@ class _IsolateWorker {
 
   Future<void> start(RootIsolateToken rootToken) async {
     receivePort = ReceivePort();
-    isolate = await Isolate.spawn(
+    isolate = await spawnSourceWorker(
       GetIsolateService._getIsolateServiceEntryPoint,
       _IsolateData(
         sendPort: receivePort!.sendPort,
         rootIsolateToken: rootToken,
       ),
+      onError: receivePort!.sendPort,
     );
 
     final completer = Completer<SendPort>();
     receiveSub = receivePort!.listen((message) {
+      // Errore non gestito nel motore: testo e traccia, senza altri dati.
+      if (message is List && message.isNotEmpty) {
+        recordDiagnosis(
+          kind: 'motore',
+          message:
+              'Errore non gestito: ${'${message.first}'.split('\n').first}',
+        );
+        return;
+      }
       if (message is SendPort) {
         if (!completer.isCompleted) completer.complete(message);
       }
