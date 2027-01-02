@@ -131,10 +131,8 @@ class JsHttpClient {
           final created = MClient.init(
             source: source,
             reqcopyWith: sourceTransportOptions(map),
-            // Source requests must send the same User-Agent the hidden
-            // Cloudflare engine used, on every platform. iOS used to omit it
-            // unless a cookie was already stored, so clearance retries did not
-            // match the solve.
+            // MCookieManager distingue il browser effettivo dalla stringa
+            // predefinita, che su iOS non deve simulare Android.
             useDefaultUserAgent: true,
             // A cancelled call closes its own client. The shared pool must
             // stay open for the next source call.
@@ -353,7 +351,6 @@ Future<String> _httpGetBytes(
     final argsList = _argList(args);
     final httpClient = client(argsList[1]);
     final headers = call.headers;
-    final options = (retry: call.retry, requestId: call.requestId);
     final timeout = call.timeout;
     final reqcopyWith = argsList.length > 1 && argsList[1] is Map
         ? (argsList[1] as Map).toMapStringDynamic
@@ -365,13 +362,14 @@ Future<String> _httpGetBytes(
       headers: headers,
       body: null,
       timeout: timeout,
-      requestId: options.requestId,
+      requestId: call.requestId,
       fallback: httpClient,
       reqcopyWith: reqcopyWith,
     );
     if (response.statusCode == 429 &&
-        !extensionHttpCancelled(options.requestId) &&
-        httpMethodMayRetry('GET', retry: options.retry)) {
+        call.retry == true &&
+        SourceBrowserCheck.current?.manualRetry != true &&
+        !extensionHttpCancelled(call.requestId)) {
       await _waitRetryAfter(response.headers['retry-after']);
       response = await _sendCancellable(
         source: source,
@@ -380,7 +378,7 @@ Future<String> _httpGetBytes(
         headers: headers,
         body: null,
         timeout: timeout,
-        requestId: options.requestId,
+        requestId: call.requestId,
         fallback: httpClient,
         reqcopyWith: reqcopyWith,
       );
@@ -772,10 +770,13 @@ Future<http.Response> followRedirectsCapturingCookies({
           'Cloudflare: ${uri.host} richiede un controllo (HTTP ${response.statusCode}).',
         );
       }
-      throw CloudflareChallengeException(
-        'Verifica Cloudflare richiesta (HTTP ${response.statusCode}).',
-        statusCode: response.statusCode,
-        url: uri.origin,
+      // Come per una normale risposta HTTP, il client JS riceve lo stato
+      // invece di un'eccezione. Non esporre il documento di verifica, gli
+      // altri header o i dati della richiesta all'estensione.
+      return http.Response(
+        '',
+        response.statusCode,
+        headers: const {'cf-mitigated': 'challenge'},
       );
     }
     check?.receivedResponse(uri, response.statusCode);
@@ -861,16 +862,18 @@ Future<String> _sendHttp(
       lastError = error;
       response = null;
     }
-    // A successful first response is returned immediately. Retries happen
-    // only after a timeout, a 429, or a 5xx, and only when the method allows it.
+    // Come in 0.9.97, una risposta HTTP è già un risultato. Ripetere
+    // 429 e 5xx solo su richiesta della fonte, mai un controllo del browser.
+    // Senza risposta si applica ancora la politica degli errori di rete.
     final status = response?.statusCode ?? 0;
-    // Closing the client makes the call throw. That is a cancel, not a
-    // timeout, and the same URL must not be requested again.
     final retryable =
         allowRetry &&
-        lastError is! CloudflareChallengeException &&
         !extensionHttpCancelled(call.requestId) &&
-        (lastError != null || status == 429 || status >= 500);
+        (response == null
+            ? lastError is! CloudflareChallengeException
+            : call.retry == true &&
+                  (status == 429 || status >= 500) &&
+                  !isCloudflare(response));
     if (!retryable || attempt == attempts) break;
     if (status == 429) {
       await _waitRetryAfter(response?.headers['retry-after']);

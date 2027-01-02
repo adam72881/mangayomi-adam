@@ -6,6 +6,69 @@ import 'package:mangayomi/services/http/m_client.dart';
 
 void main() {
   group('default extension user agent', () {
+    test('144: una richiesta anonima iOS non eredita il profilo Android', () {
+      final predefinito = sourceDefaultUserAgent(null, isIOS: false);
+      expect(predefinito, isNotEmpty);
+      expect(sourceDefaultUserAgent(null, isIOS: true), isNull);
+      expect(sourceDefaultUserAgent(predefinito, isIOS: true), isNull);
+      expect(sourceDefaultUserAgent('Personale', isIOS: true), 'Personale');
+      final richiesta = http.Request('GET', Uri.https('fonte.test', '/'));
+      applyStoredRequestHeaders(
+        richiesta,
+        cookieHeaders: const {},
+        userAgent: null,
+        fallbackUserAgent: sourceDefaultUserAgent(predefinito, isIOS: true),
+        useDefaultUserAgent: true,
+      );
+      expect(richiesta.headers, isNot(contains('User-Agent')));
+    });
+
+    test(
+      '144: un valore generico o non pertinente non sostituisce la fonte',
+      () {
+        String? inviato(String salvato, {String? agente, String? esplicito}) {
+          final richiesta = http.Request(
+            'GET',
+            Uri.https('fonte.test', '/catalogo'),
+          )..headers['User-Agent'] = 'Estensione';
+          if (esplicito != null) richiesta.headers['Cookie'] = esplicito;
+          applyStoredRequestHeaders(
+            richiesta,
+            cookieHeaders: {HttpHeaders.cookieHeader: salvato},
+            userAgent: agente,
+            fallbackUserAgent: 'Generico',
+            useDefaultUserAgent: true,
+          );
+          return richiesta.headers[HttpHeaders.userAgentHeader];
+        }
+
+        const dato = 'cf_clearance=esempio';
+        expect(inviato(dato), 'Estensione');
+        expect(inviato(dato, agente: '   '), 'Estensione');
+        expect(inviato('non_$dato', agente: 'Browser'), 'Estensione');
+        expect(inviato('cf_clearance=', agente: 'Browser'), 'Estensione');
+        expect(
+          inviato(dato, agente: 'Browser', esplicito: 'cf_clearance=diverso'),
+          'Estensione',
+        );
+        expect(inviato(dato, agente: 'Browser'), 'Browser');
+        expect(
+          inviato(dato, agente: 'Browser', esplicito: 'lang=it'),
+          'Browser',
+        );
+
+        final senza = http.Request('GET', Uri.https('fonte.test', '/catalogo'));
+        applyStoredRequestHeaders(
+          senza,
+          cookieHeaders: const {},
+          userAgent: null,
+          fallbackUserAgent: 'Generico',
+          useDefaultUserAgent: true,
+        );
+        expect(senza.headers['User-Agent'], 'Generico');
+      },
+    );
+
     test('is added even when the site has no saved cookie', () {
       final request = http.Request(
         'GET',

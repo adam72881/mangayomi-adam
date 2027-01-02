@@ -47,10 +47,14 @@ Future<bool> _showCheck(Source source, String url, bool directLogin) async {
     );
     if (!accepted || !context.mounted) return false;
   }
+  // Non dipendere dal cambio di cronologia della WebView: la verifica
+  // può terminare restando sulla stessa pagina.
+  final browser = directLogin ? null : VerificationBrowser(Uri.parse(url));
   await Navigator.of(context).push(
     MaterialPageRoute<void>(
       builder: (_) => MangaWebView(
         url: url,
+        verificationBrowser: browser,
         title: directLogin
             ? 'Accedi a SocialMediaGirls'
             : 'Verifica richiesta dal sito',
@@ -61,7 +65,8 @@ Future<bool> _showCheck(Source source, String url, bool directLogin) async {
   if (id == null) return true;
   try {
     // La verifica del sito non equivale a un nuovo login.
-    await MClient.setCookie(url, '', null);
+    final userAgent = await browser?.finish() ?? '';
+    await MClient.setCookie(url, userAgent, null);
     final previous = await sourceLoginStore.readSession(id);
     if (!directLogin &&
         previous != null &&

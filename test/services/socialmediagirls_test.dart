@@ -106,9 +106,9 @@ Client.prototype.get = async () => ({statusCode: 200,
     () async {
       const link = '/threads/guida.42/';
       const fixture = r'''
-let calls = 0;
+const richieste = [];
 Client.prototype.get = async function(url) {
-  calls++;
+  richieste.push(url);
   const id = url.endsWith('page-2') ? '22' : '11';
   return {statusCode: 200, body: `<html data-template="thread_view" data-logged-in="false">
     <h1 class="p-title-value">Guida</h1>
@@ -132,10 +132,19 @@ Client.prototype.get = async function(url) {
       expect(detail.hasDiscussion, isTrue);
       expect(detail.episodePage!.autoContinue, isFalse);
       expect(detail.chapters!.single.url, '$_base/media/prova.mp4');
-      expect(provider.runtime.evaluate('calls').stringResult, '1');
+      // Da ospite leggiamo solo la prima pagina e la più recente. Lo stesso
+      // video su entrambe non deve produrre due episodi, né altre letture.
+      expect(detail.episodePage!.pagesDone, 2);
+      expect(detail.episodePage!.pagesTotal, 2);
+      expect(detail.episodePage!.hasNextPage, isFalse);
+      expect(
+        provider.runtime.evaluate('richieste.join(",")').stringResult,
+        '$_base$link,$_base${link}page-2',
+      );
+      // Il passaggio a Discussione riusa entrambe le pagine nella cache.
       final second = _provider(fixture);
       final page = (await second.getForumPosts(link, 1, null))!;
-      expect(second.runtime.evaluate('calls').stringResult, '1');
+      expect(second.runtime.evaluate('richieste.length').stringResult, '0');
       expect(page.page, 2);
       expect(page.totalPages, 2);
       expect(page.cursor, '1');
@@ -161,7 +170,15 @@ Client.prototype.get = async function(url) {
       final end = (await second.getForumPosts(link, 1, page.cursor))!;
       expect(end.posts.single.id, '11');
       expect(end.hasNextPage, isFalse);
-      expect(second.runtime.evaluate('calls').stringResult, '1');
+      expect(second.runtime.evaluate('richieste.length').stringResult, '0');
+      // Dopo il primo utilizzo la pagina non deve rimanere bloccata in cache.
+      final refreshed = (await second.getForumPosts(link, 2, 'goto'))!;
+      expect(refreshed.page, 2);
+      expect(refreshed.posts.single.id, '22');
+      expect(
+        second.runtime.evaluate('richieste.join(",")').stringResult,
+        '$_base${link}page-2',
+      );
     },
   );
 
@@ -348,6 +365,52 @@ Client.prototype.post = async (url, headers, body) => {
       expect(provider.runtime.evaluate('submits').stringResult, '1');
     },
   );
+
+  test('144: da schede con logo e link visibili agli stessi episodi, senza altre richieste', () async {
+    const thread = '/threads/prova.801/';
+    final js = _provider(r'''
+let letture = 0;
+Client.prototype.get = async url => {
+  if (url !== FORUM + '/threads/prova.801/') throw Error('Richiesta esterna non ammessa');
+  letture++;
+  return {statusCode: 200, body: `<html data-template="thread_view" data-logged-in="false">
+  <body><article class="message--post" id="js-post-300"><article class="message-body"><div class="bbWrapper">
+    <div class="bbCodeBlock--unfurl"><a href="https://turbo.cr/">Logo</a>
+    <a href="https://turbo.cr/v/Prova">Video</a><img src="https://example.org/prova.jpg"></div>
+    <a href="turbo.cr/embed/Prova">Stesso video</a>
+    <div class="bbCodeBlock--unfurl"><a href="https://gofile.io/">Logo</a>
+    <a href="https://gofile.io/d/Cartella">Album</a></div>
+    <div hidden><a href="https://turbo.cr/v/Nascosto">Non visibile</a></div>
+    <a href="/goto/link-confirmation/">https://turbo.cr/embed/DaConfermare</a>
+  </div></article></article>
+  <article class="message--post" id="js-post-301"><article class="message-body"><div class="bbWrapper">
+    Secondo:https://filester.me/d/Secondo
+  </div></article></article></body></html>`};
+};
+''');
+    final scheda = await js.getDetail(thread);
+    final righe = scheda.episodePage!.episodes;
+    expect(righe, hasLength(3));
+    expect(
+      righe.where((e) => e.kind == 'folder').single.url,
+      'https://gofile.io/d/Cartella',
+    );
+    final video = righe.where((e) => e.kind == 'video').toList();
+    expect(video.first.name, startsWith('Video 2 · Pagina 1'));
+    expect(video.last.name, startsWith('Video 1 · Pagina 1'));
+    expect(video.last.thumbnailUrl, 'https://example.org/prova.jpg');
+    final forum = (await js.getForumPosts(thread, 1, null))!;
+    final blocchi = forum.posts.expand((p) => p.blocks).toList();
+    expect(
+      blocchi.where((b) => b.type == 'link').single.url,
+      '$_base/goto/link-confirmation/',
+    );
+    expect(
+      blocchi.where((b) => b.isVideo).map((b) => b.url),
+      video.map((v) => v.url),
+    );
+    expect(js.runtime.evaluate('letture').stringResult, '1');
+  });
 
   test('141: raccolte in Video e Discussione senza letture anticipate né conferme automatiche', () async {
     const thread = '/threads/viaggio.800/';

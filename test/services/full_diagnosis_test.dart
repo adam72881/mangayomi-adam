@@ -830,6 +830,59 @@ void main() {
     ]);
     expect(task.packet!.content, isNot(contains('Invalida')));
   });
+  test(
+    '144: le due letture in più sono riservate a Recenti di Stripchat',
+    () async {
+      const stripchat = 7720431957;
+      Future<CheckPart> misura(int id, int richieste, int previste) async {
+        final sito = probeSources[id]!;
+        final host = sito.hosts.first;
+        final codice =
+            '''
+        class DefaultExtension extends MProvider {
+          get supportsLatest() { return true; }
+          async getPopular() {
+            const client = new Client();
+            await client.get('https://$host/');
+            await client.get('https://$host/');
+            return {list:[{name:'Prova',link:'/esempio'}],hasNextPage:false};
+          }
+          async getDetail(url) { return {name:'Prova',link:url,episodes:[]}; }
+          async getLatestUpdates() {
+            const client = new Client();
+            for (let i = 0; i < $richieste; i++) {
+              await client.get('https://$host/');
+            }
+            return {list:[{name:'Prova',link:'/esempio'}],hasNextPage:false};
+          }
+          getFilterList() { return []; }
+        }
+      ''';
+        final source = _source(codice)
+          ..id = id
+          ..baseUrl = 'https://$host'
+          ..sourceCodeUrl = sito.url;
+        var letture = 0;
+        final rete = DiagnosticHttp(
+          makeClient: () => MockClient((req) async {
+            letture++;
+            expect(req.url.host, host);
+            expect(req.headers, isNot(contains('cookie')));
+            expect(req.headers, isNot(contains('authorization')));
+            return _json({'ok': true});
+          }),
+        );
+        final esiti = await SourceProbe(id, rete).check(source);
+        expect(letture, previste);
+        return esiti.singleWhere((parte) => parte.step == CheckStep.latest);
+      }
+
+      expect((await misura(stripchat, 6, 8)).state, CheckState.ok);
+      expect((await misura(stripchat, 7, 8)).state, CheckState.budget);
+      expect((await misura(_id, 6, 6)).state, CheckState.budget);
+    },
+  );
+
   test('Home HTTP 200 e verifica solo su Popolari: fasi separate, nessun tentativo dopo il blocco', () async {
     final paths = <String>[];
     final network = DiagnosticHttp(

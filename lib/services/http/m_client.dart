@@ -22,7 +22,6 @@ import 'package:mangayomi/services/http/doh/doh_resolver.dart';
 import 'package:mangayomi/services/http/doh/doh_providers.dart';
 import 'package:mangayomi/services/http/doh/doh_custom_store.dart';
 import 'package:mangayomi/services/http/cf_proxy_store.dart';
-import 'package:mangayomi/services/http/cloudflare_challenge.dart';
 import 'package:mangayomi/services/http/cookie_domain.dart';
 import 'package:mangayomi/services/remote_webview/remote_webview_host.dart';
 import 'package:mangayomi/utils/localized_message.dart';
@@ -269,12 +268,13 @@ class MClient {
         : settings;
 
     final sourceName = source?.name;
+    final transport = httpClient(
+      settings: clientSettings,
+      reqcopyWith: reqcopyWith,
+      dedicated: dedicated,
+    );
     return InterceptedClient.build(
-      client: httpClient(
-        settings: clientSettings,
-        reqcopyWith: reqcopyWith,
-        dedicated: dedicated,
-      ),
+      client: transport,
       retryPolicy: ResolveCloudFlareChallenge(
         showCloudFlareError,
         sourceBaseUrl: source?.baseUrl,
@@ -286,7 +286,11 @@ class MClient {
           sourceId: source?.id,
           sourceBaseUrl: source?.baseUrl,
         ),
-        LoggerInterceptor(showCloudFlareError, sourceName: sourceName),
+        LoggerInterceptor(
+          showCloudFlareError,
+          sourceName: sourceName,
+          nativeTransport: transport is rhttp.RhttpCompatibleClient,
+        ),
       ],
     );
   }
@@ -521,9 +525,10 @@ class MCookieManager extends InterceptorContract {
     applyStoredRequestHeaders(
       request,
       cookieHeaders: cookie,
-      userAgent: (solvedUa != null && solvedUa.isNotEmpty)
-          ? solvedUa
-          : (settings?.userAgent ?? defaultUserAgent),
+      userAgent: solvedUa,
+      fallbackUserAgent: useDefaultUserAgent
+          ? sourceDefaultUserAgent(settings?.userAgent, isIOS: Platform.isIOS)
+          : settings?.userAgent ?? defaultUserAgent,
       useDefaultUserAgent: useDefaultUserAgent,
     );
     final id = sourceId;
@@ -599,11 +604,21 @@ void applyDefaultUserAgent(BaseRequest request, String? userAgent) {
 bool hasUserAgentHeader(Map<String, String> headers) =>
     headers.keys.any((key) => key.toLowerCase() == HttpHeaders.userAgentHeader);
 
+// Come nella 0.9.97, su iOS una richiesta anonima senza identità
+// dichiarata usa il trasporto nativo, non la WebView Android predefinita.
+// Non modificare le scelte esplicite dell'utente o della fonte.
+String? sourceDefaultUserAgent(String? setting, {required bool isIOS}) {
+  final value = normalizeUserAgent(setting ?? defaultUserAgent);
+  if (isIOS && value == defaultUserAgent) return null;
+  return value;
+}
+
 @visibleForTesting
 void applyStoredRequestHeaders(
   BaseRequest request, {
   required Map<String, String> cookieHeaders,
   required String? userAgent,
+  String? fallbackUserAgent,
   required bool useDefaultUserAgent,
 }) {
   if (cookieHeaders.isNotEmpty) {
@@ -632,19 +647,32 @@ void applyStoredRequestHeaders(
       }
     }
   }
+  // Il valore predefinito non identifica il browser che ha effettuato
+  // la verifica: non deve sostituire quello esplicito dell'estensione.
+  final browser = normalizeUserAgent(userAgent ?? '');
   if (cookieHeaders.isNotEmpty || useDefaultUserAgent) {
-    applyDefaultUserAgent(request, userAgent);
-  }
-  // Cloudflare binds cf_clearance to the User-Agent that solved the challenge.
-  // An extension that sends its own User-Agent must still use that saved value
-  // when the clearance cookie is on the request.
-  final cookie = request.headers[HttpHeaders.cookieHeader] ?? '';
-  if (userAgent != null &&
-      cookie.toLowerCase().contains('cf_clearance=') &&
-      normalizeUserAgent(userAgent).isNotEmpty) {
-    request.headers[HttpHeaders.userAgentHeader] = normalizeUserAgent(
-      userAgent,
+    applyDefaultUserAgent(
+      request,
+      browser.isEmpty ? fallbackUserAgent : browser,
     );
+  }
+  if (browser.isEmpty || cookieHeaders.isEmpty) return;
+
+  // Solo se la richiesta usa effettivamente il dato della stessa origine.
+  // Non basta una sottostringa o un valore fornito dalla fonte stessa.
+  String? verificationPair(String? header) {
+    for (final part in (header ?? '').split(';')) {
+      final pair = part.trim();
+      const prefix = 'cf_clearance=';
+      if (pair.startsWith(prefix) && pair.length > prefix.length) return pair;
+    }
+    return null;
+  }
+
+  final saved = verificationPair(cookieHeaders[HttpHeaders.cookieHeader]);
+  if (saved != null &&
+      saved == verificationPair(request.headers[HttpHeaders.cookieHeader])) {
+    request.headers[HttpHeaders.userAgentHeader] = browser;
   }
 }
 
@@ -725,7 +753,12 @@ String redactHeadersInText(String text) =>
     text.replaceAllMapped(_redactedHeaderInText, (m) => '${m[1]}: <redacted>');
 
 class LoggerInterceptor extends InterceptorContract {
-  LoggerInterceptor(this.showCloudFlareError, {this.sourceName});
+  LoggerInterceptor(
+    this.showCloudFlareError, {
+    this.sourceName,
+    this.nativeTransport,
+  });
+  final bool? nativeTransport;
   bool showCloudFlareError;
   final String? sourceName;
   @override
@@ -751,7 +784,12 @@ class LoggerInterceptor extends InterceptorContract {
       kind: 'http',
       sourceName: sourceName,
       message:
-          '${response.request?.method ?? ''} ${response.request?.url ?? ''} -> ${response.statusCode}',
+          '${response.request?.method ?? ''} ${response.request?.url ?? ''} -> ${response.statusCode}'
+          '${nativeTransport == null
+              ? ''
+              : nativeTransport!
+              ? ' [rhttp]'
+              : ' [Dart]'}',
     );
     if (showCloudFlareError) {
       final cloudflare = isCloudflare(response);
@@ -785,14 +823,6 @@ class LoggerInterceptor extends InterceptorContract {
               _showCloudflareAlert(response, sourceName: sourceName);
             }
           } catch (_) {}
-          // Retry already ran before this interceptor. A remaining challenge
-          // must fail with status and message, never a bare String: the JS
-          // bridge turns a String into a JavaScript string with no status.
-          throw CloudflareChallengeException(
-            _cloudflareErrorMessage(response, sourceName: sourceName),
-            statusCode: response.statusCode,
-            url: response.request?.url.toString(),
-          );
         }
       }
     }
@@ -880,13 +910,6 @@ String _cloudflareSubject(BaseResponse response, String? sourceName) {
   return host.isNotEmpty ? host : 'Questa fonte';
 }
 
-/// Explains a challenge that no clearance path could solve. A reader that
-/// shows this instead of an empty page says why the source returned nothing.
-String _cloudflareErrorMessage(BaseResponse response, {String? sourceName}) {
-  final subject = _cloudflareSubject(response, sourceName);
-  return '$subject: verifica Cloudflare richiesta (HTTP ${response.statusCode}).';
-}
-
 final _challengeTitle = RegExp(
   r'<title\b[^>]*>\s*(?:Just a moment|Un attimo|Checking your browser)[.…\s]*</title\s*>',
   caseSensitive: false,
@@ -913,27 +936,37 @@ String _responseStart(BaseResponse response) {
   );
 }
 
+// null: nessuna indicazione; false: il server indica un altro esito.
+// Riconosciamo il valore anche con intestazioni ripetute, ma non le
+// copiamo nel bridge JavaScript.
+bool? challengeHeader(BaseResponse response) {
+  bool? result;
+  for (final entry in response.headers.entries) {
+    if (entry.key.trim().toLowerCase() != 'cf-mitigated') continue;
+    result = false;
+    final values = entry.value.toLowerCase().split(',').map((v) => v.trim());
+    if (values.contains('challenge')) return true;
+  }
+  return result;
+}
+
+/// Come in 0.9.97, solo il segnale del server avvia la verifica. Non
+/// confondere un documento JSON o un limite di richieste con la pagina HTML.
 bool isCloudflare(BaseResponse response) {
   final code = response.statusCode;
   if (code == 429 || code == 401 || code == 451) return false;
-  // Una descrizione o un errore JSON possono citare esattamente le parole
-  // della verifica. Controllare il documento, non stringhe dei risultati.
+  if (challengeHeader(response) != true) return false;
   final body = _responseStart(response);
-  if (body.startsWith('{') || body.startsWith('[')) return false;
-  // L'intestazione esplicita vale anche per una risposta HTML con stato 200.
-  var sawMitigatedHeader = false;
-  for (final entry in response.headers.entries) {
-    if (entry.key.trim().toLowerCase() == 'cf-mitigated') {
-      sawMitigatedHeader = true;
-      // Cloudflare documents `cf-mitigated: challenge` as the authoritative
-      // Challenge Page signal. Repeated headers arrive folded into one
-      // comma-separated value.
-      final values = entry.value.toLowerCase().split(',').map((v) => v.trim());
-      if (values.contains('challenge')) return true;
-    }
-  }
-  if (sawMitigatedHeader) return false;
+  return !body.startsWith('{') && !body.startsWith('[');
+}
+
+/// Indizi per la sola diagnosi, non un motivo per interrompere la risposta,
+/// aprire una pagina di verifica o ripetere la richiesta.
+bool looksLikeInterstitial(BaseResponse response) {
+  final code = response.statusCode;
   if (code != 200 && code != 403 && code != 503) return false;
+  if (challengeHeader(response) != null) return false;
+  final body = _responseStart(response);
   if (!body.startsWith('<')) return false;
   final head = body
       .split(RegExp(r'</head\s*>|<body\b', caseSensitive: false))

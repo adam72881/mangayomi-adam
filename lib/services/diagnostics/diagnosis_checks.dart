@@ -309,13 +309,8 @@ CheckState networkFailure(Object error) {
 }
 
 CheckState responseState(http.Response response) {
-  if (isCloudflare(response)) {
-    final signal =
-        response.headers['cf-mitigated']?.toLowerCase().split(',') ?? const [];
-    return signal.any((s) => s.trim() == 'challenge')
-        ? CheckState.challenge
-        : CheckState.interstitial;
-  }
+  if (isCloudflare(response)) return CheckState.challenge;
+  if (looksLikeInterstitial(response)) return CheckState.interstitial;
   return switch (response.statusCode) {
     >= 200 && < 300 => CheckState.ok,
     >= 300 && < 400 => CheckState.redirect,

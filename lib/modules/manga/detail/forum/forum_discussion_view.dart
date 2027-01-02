@@ -55,6 +55,7 @@ class _ForumDiscussionViewState extends ConsumerState<ForumDiscussionView> {
   bool _loading = true;
   bool _translating = false;
   bool _openingVideo = false;
+  Future<void>? _savingEpisodes;
   int _pagesWithoutNewPosts = 0;
   int _request = 0;
   late int _session;
@@ -209,20 +210,12 @@ class _ForumDiscussionViewState extends ConsumerState<ForumDiscussionView> {
             !mounted ||
             epoch != _request ||
             _session != forumPageCache.sessionRevision(manga.sourceId ?? 0);
-        try {
-          await syncSocialForumEpisodes(
-            manga: manga,
-            posts: fresh,
-            stopped: obsolete,
-          );
-        } catch (_) {
-          if (!obsolete()) {
-            botToast(
-              'Episodi non salvati. Aggiorna la discussione per riprovare.',
-            );
-          }
-        }
         if (obsolete()) return;
+        final hasMedia =
+            manga.sourceId == socialMediaGirlsSourceId &&
+            fresh.any(
+              (post) => post.blocks.any((b) => b.isVideo || b.type == 'folder'),
+            );
         setState(() {
           if (replace) {
             _posts.clear();
@@ -245,7 +238,9 @@ class _ForumDiscussionViewState extends ConsumerState<ForumDiscussionView> {
           _page = page;
           _next = next;
           _totalPages = loaded.totalPages ?? (replace ? null : _totalPages);
-          _loading = false;
+          // Mostra subito tutti i messaggi. Soltanto l'avanzamento automatico
+          // e il lettore attendono la scrittura degli episodi nel database.
+          _loading = hasMedia;
         });
         if (replace) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -259,6 +254,31 @@ class _ForumDiscussionViewState extends ConsumerState<ForumDiscussionView> {
               offset.clamp(0.0, controller.position.maxScrollExtent).toDouble(),
             );
           });
+        }
+        if (hasMedia) {
+          Future<void> saveVisiblePage() async {
+            await WidgetsBinding.instance.endOfFrame;
+            if (obsolete()) return;
+            try {
+              await syncSocialForumEpisodes(
+                manga: manga,
+                posts: fresh,
+                stopped: obsolete,
+              );
+            } catch (_) {
+              if (!obsolete()) {
+                botToast(
+                  'Episodi non salvati. Aggiorna la discussione per riprovare.',
+                );
+              }
+            }
+          }
+
+          final pending = _savingEpisodes = saveVisiblePage();
+          await pending;
+          if (_savingEpisodes == pending) _savingEpisodes = null;
+          if (obsolete()) return;
+          setState(() => _loading = false);
         }
         await _rememberSeen(fresh, opening: start == _first);
         return;
@@ -384,6 +404,12 @@ class _ForumDiscussionViewState extends ConsumerState<ForumDiscussionView> {
     if (_openingVideo) return;
     _openingVideo = true;
     try {
+      final pending = _savingEpisodes;
+      if (pending != null) {
+        final epoch = _request;
+        await pending;
+        if (!mounted || epoch != _request) return;
+      }
       final video = post.videoFor(url);
       final chapter = await chapterForForumVideo(
         manga: widget.manga,
@@ -408,6 +434,8 @@ class _ForumDiscussionViewState extends ConsumerState<ForumDiscussionView> {
     bool obsolete() =>
         !mounted ||
         _session != session ||
+        session != forumPageCache.sessionRevision(manga.sourceId ?? 0) ||
+        !_posts.contains(post) ||
         manga.id != widget.manga.id ||
         manga.link != widget.manga.link;
     // La conferma rimane un'azione dell'utente sul sito. Non risolvere
@@ -438,10 +466,16 @@ class _ForumDiscussionViewState extends ConsumerState<ForumDiscussionView> {
       posts: [confirmed],
       stopped: obsolete,
     );
-    if (!mounted || obsolete()) return;
+    if (obsolete()) return;
+    final updated = confirmedSocialForumPost(post, url, media);
+    if (updated != post) {
+      setState(() {
+        _posts[_posts.indexOf(post)] = updated;
+      });
+    }
     if (media.isVideo) {
       await _openVideo(confirmed, media.url!);
-    } else {
+    } else if (mounted) {
       await openForumFolder(context, manga, media.url!);
     }
   }

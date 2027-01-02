@@ -22,7 +22,6 @@ import 'package:isar_community/isar.dart';
 import 'package:mangayomi/eval/javascript/http.dart';
 import 'package:mangayomi/main.dart' as app;
 import 'package:mangayomi/services/http/m_client.dart';
-import 'package:mangayomi/services/http/cloudflare_challenge.dart';
 import 'package:mangayomi/models/settings.dart';
 import 'package:mangayomi/models/source.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
@@ -114,6 +113,77 @@ void main() {
     }
     expect(RustLib.instance.initialized, before);
   });
+
+  test(
+    '144: i due rinvii regionali non propagano dati della pagina privata',
+    () async {
+      final inviate = <http.Request>[];
+      final client = MockClient((r) async {
+        inviate.add(r);
+        switch (r.url.host) {
+          case 'stripchat.com':
+            return http.Response(
+              '',
+              302,
+              headers: {'location': 'https://it.stripchat.com/'},
+            );
+          case 'it.stripchat.com':
+            return http.Response(
+              '',
+              301,
+              headers: {'location': 'https://ita.stripchat.com/'},
+            );
+          case 'ita.stripchat.com':
+            return http.Response(
+              'Accesso negato',
+              403,
+              headers: {'server': 'cloudflare'},
+            );
+          default:
+            throw StateError('Origine non prevista');
+        }
+      });
+      addTearDown(client.close);
+      var verifiche = 0;
+      final esito = await followRedirectsCapturingCookies(
+        client: client,
+        method: 'GET',
+        url: 'https://stripchat.com/',
+        headers: const {
+          'Accept': 'text/html',
+          'Accept-Language': 'it',
+          'User-Agent': 'Browser indicato dalla fonte',
+          'Origin': 'https://stripchat.com',
+          'Referer': 'https://stripchat.com/?esempio=riservato',
+          'Cookie': 'dato=riservato',
+          'Authorization': 'riservato',
+        },
+        body: null,
+        timeout: const Duration(seconds: 3),
+        followRedirects: true,
+        maxRedirects: 3,
+        browserReview: (risposta) async {
+          verifiche++;
+          return false;
+        },
+      );
+      expect(inviate.map((r) => r.url.host), [
+        'stripchat.com',
+        'it.stripchat.com',
+        'ita.stripchat.com',
+      ]);
+      for (final richiesta in inviate.skip(1)) {
+        for (final chiave in ['Cookie', 'Authorization', 'Origin', 'Referer']) {
+          expect(richiesta.headers[chiave], isNull);
+        }
+        expect(richiesta.headers['Accept-Language'], 'it');
+        expect(richiesta.headers['User-Agent'], 'Browser indicato dalla fonte');
+      }
+      expect(verifiche, 0);
+      expect(esito.statusCode, 403);
+      expect(esito.body, 'Accesso negato');
+    },
+  );
 
   test('143: una sola richiesta per salto e nessuna credenziale tra origini diverse', () async {
     final requests = <http.Request>[];
@@ -290,6 +360,133 @@ void main() {
     },
   );
 
+  test('145: titolo HTML e stato HTTP non aprono il browser', () async {
+    const body =
+        '<head><title>Just a moment...</title></head>'
+        '<body>_cf_chl_opt</body>';
+    var richieste = 0;
+    var verifiche = 0;
+    final client = MockClient((request) async {
+      richieste++;
+      return http.Response(
+        body,
+        int.parse(request.url.pathSegments.single),
+        headers: {'server': 'cloudflare', 'x-test': 'risposta'},
+      );
+    });
+    addTearDown(client.close);
+    final check = SourceBrowserCheck('Prova');
+    for (final stato in [200, 403, 503]) {
+      final risposta = await check.run(
+        () => followRedirectsCapturingCookies(
+          client: client,
+          method: 'GET',
+          url: 'https://fonte.test/$stato',
+          headers: null,
+          body: null,
+          timeout: const Duration(seconds: 3),
+          followRedirects: true,
+          maxRedirects: 0,
+          browserReview: (_) async {
+            verifiche++;
+            return false;
+          },
+        ),
+      );
+      expect(risposta.statusCode, stato);
+      expect(risposta.headers['x-test'], 'risposta');
+      expect(risposta.body, body);
+      expect(check.started, isFalse);
+      expect(check.blocked, isFalse);
+    }
+    expect(richieste, 3);
+    expect(verifiche, 0);
+  });
+
+  test(
+    '145: QuickJS conserva gli errori HTTP e rispetta i retry espliciti',
+    () async {
+      await preparaArchivio();
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      final calls = <String, int>{};
+      const body = '<title>Just a moment...</title>';
+      server.listen((request) async {
+        await request.drain<void>();
+        final path = request.uri.pathSegments.single;
+        final count = calls.update(path, (n) => n + 1, ifAbsent: () => 1);
+        final response = request.response;
+        response.statusCode = switch (path) {
+          'temporaneo' => count == 1 ? 503 : 200,
+          'bytes' => 429,
+          'verifica' || 'verificaBytes' => 503,
+          _ => int.parse(path),
+        };
+        response.headers.set('x-test', 'solo-nel-test');
+        if (path.startsWith('verifica')) {
+          response.headers.set('cf-mitigated', 'challenge');
+        }
+        response.write(body);
+        await response.close();
+      });
+      final url = 'http://${server.address.address}:${server.port}';
+      final runtime = getJavascriptRuntime();
+      addTearDown(() {
+        runtime.markDead();
+        cancelAllExtensionHttp();
+        runtime.dispose();
+      });
+      final check = SourceBrowserCheck('Prova');
+      await check.run(() async {
+        JsHttpClient(runtime).init();
+        Future<Map<String, dynamic>> read(String call) async {
+          final evaluated = await runtime.evaluateAsync('''
+          (async () => {
+            const client = new Client({useDartHttpClient: true});
+            const result = await client.$call;
+            return JSON.stringify(result);
+          })()
+        ''');
+          final result = await runtime.handlePromise(evaluated);
+          expect(result.isError, isFalse, reason: result.stringResult);
+          return jsonDecode(result.stringResult) as Map<String, dynamic>;
+        }
+
+        for (final status in [403, 429, 503]) {
+          final result = await read('get("$url/$status", {}, 5000)');
+          expect(result['statusCode'], status);
+          expect(result['headers']['x-test'], 'solo-nel-test');
+          expect(result['body'], body);
+          expect(calls['$status'], 1);
+        }
+        final bytes = await read('getBytes("$url/bytes", {}, 5000)');
+        expect(bytes['statusCode'], 429);
+        expect(bytes['bodyBytes'], base64Encode(utf8.encode(body)));
+        expect(calls['bytes'], 1);
+        final result = await read(
+          'get("$url/temporaneo", {}, 5000, {retry: true})',
+        );
+        expect(result['statusCode'], 200);
+        expect(calls['temporaneo'], 2);
+        expect(check.started, isFalse);
+        expect(check.blocked, isFalse);
+        final challenge = await read(
+          'get("$url/verifica", {}, 5000, {retry: true})',
+        );
+        expect(challenge['statusCode'], 503);
+        expect(challenge['headers'], {'cf-mitigated': 'challenge'});
+        expect(challenge['body'], isEmpty);
+        expect(calls['verifica'], 1);
+        expect(check.blocked, isTrue);
+        final page = await read('getBytes("$url/verificaBytes", {}, 5000)');
+        expect(page['statusCode'], 503);
+        expect(page['headers'], {'cf-mitigated': 'challenge'});
+        expect(page['bodyBytes'], isEmpty);
+        expect(calls['verificaBytes'], 1);
+      });
+    },
+  );
+
   test('140: dopo la verifica rilegge una volta lo stesso indirizzo con send in streaming', () async {
     await preparaArchivio();
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
@@ -304,6 +501,7 @@ void main() {
         request.response.write('[]');
       } else {
         request.response.headers.contentType = ContentType.html;
+        request.response.headers.set('cf-mitigated', 'challenge');
         request.response.write('<title>Just a moment</title>_cf_chl_opt');
       }
       await request.response.close();
@@ -336,17 +534,11 @@ void main() {
     expect(await read(), '[]');
     expect(calls, ['GET /lista?page=2', 'GET /lista?page=2']);
     expect(reviewed, 1);
-    await expectLater(read(), throwsA(isA<CloudflareChallengeException>()));
+    expect(await read(), isEmpty);
     expect(calls.length, 4);
     expect(reviewed, 2);
-    await expectLater(
-      read(manual: true),
-      throwsA(isA<CloudflareChallengeException>()),
-    );
-    await expectLater(
-      read(method: 'POST'),
-      throwsA(isA<CloudflareChallengeException>()),
-    );
+    expect(await read(manual: true), isEmpty);
+    expect(await read(method: 'POST'), isEmpty);
     expect(calls.length, 6);
     expect(reviewed, 2);
   });
@@ -391,7 +583,7 @@ void main() {
       }
     });
     final primo = SourceBrowserCheck('Prova');
-    expect(await leggi(primo), contains('Cloudflare'));
+    expect(await leggi(primo), isEmpty);
     expect(primo.blocked, isTrue);
     expect(richieste, 1);
     final nuovo = SourceBrowserCheck('Prova', manualRetry: true);
