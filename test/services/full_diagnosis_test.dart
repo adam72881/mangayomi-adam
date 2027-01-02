@@ -16,6 +16,7 @@ import 'package:mangayomi/services/diagnostics/diagnosis_log.dart';
 import 'package:mangayomi/services/diagnostics/diagnosis_probe.dart';
 import 'package:mangayomi/services/diagnostics/full_diagnosis.dart';
 import 'package:mangayomi/services/preinstall_extension_repo.dart';
+import 'package:mangayomi/utils/constant.dart' show defaultUserAgent;
 
 const _repo = String.fromEnvironment('SOURCES_DIR');
 const _real = bool.fromEnvironment('CHECK_DIAGNOSIS_PUBLIC');
@@ -25,6 +26,7 @@ const _testValue = 'test-locale-non-inviare';
 const _script = r'''
 class DefaultExtension extends MProvider {
   get supportsLatest() { return true; }
+  getHeaders() { return {'User-Agent':'Agente-di-prova', 'cookie':'altra-sessione', 'Referer':'https://livecamrips.to/'}; }
   async getPopular() {
     if (this.source.additionalParams) throw new Error('Dati privati nel motore');
     const browser = new Client();
@@ -342,6 +344,7 @@ void main() {
     );
     final report = task.packet!.content;
     expect(jsonDecode(report)['build'], appBuildNumber);
+    expect(jsonDecode(report)['variante'], appBuildVariant);
     expect(report, contains('LiveCamRips'));
     for (final private in [
       'Titolo-riservato',
@@ -735,6 +738,77 @@ void main() {
     }
   });
 
+  test(
+    '146 v2: campione senza episodi ma con altre pagine non è un elenco vuoto',
+    () async {
+      const old = "return {name:'Titolo-riservato',link:url,episodes:[]};";
+      for (final progress in <Map<String, Object>>[
+        {'hasNextPage': true},
+        {'partial': true},
+        {'pagesDone': 2, 'pagesTotal': 7},
+      ]) {
+        final data = {
+          'name': 'Scheda',
+          'episodePage': {'episodes': [], ...progress},
+        };
+        final script = _script.replaceFirst(old, 'return ${jsonEncode(data)};');
+        final parts = await _probe(
+          _source(script),
+          (req) async => _catalog(req),
+        );
+        final detail = parts.singleWhere((p) => p.step == CheckStep.detail);
+        expect(detail.state, CheckState.partialEmpty);
+        expect(detail.state.note, isTrue);
+        expect(detail.count, 0);
+        expect(detail.requests, hasLength(1));
+        expect(detail.toJson().containsKey('lettoreProvato'), isFalse);
+      }
+    },
+  );
+
+  test(
+    '146 v2: la scheda di Stripchat non equivale alla riproduzione',
+    () async {
+      const id = 7720431957;
+      final site = probeSources[id]!;
+      final host = site.hosts.first;
+      final script =
+          '''
+class DefaultExtension extends MProvider {
+  get supportsLatest() { return false; }
+  async getPopular() {
+    await new Client().get('https://$host/');
+    return {list: [{name: 'Prova', link: '/Prova'}], hasNextPage: false};
+  }
+  async getDetail(url) {
+    return {name: 'Prova', link: url, chapters: [{name: 'Diretta', url, kind: 'live'}]};
+  }
+  getFilterList() { return []; }
+  async getVideoList() { throw new Error('Riproduzione esclusa'); }
+}
+''';
+      final source = _source(script)
+        ..id = id
+        ..baseUrl = 'https://$host'
+        ..sourceCodeUrl = site.url;
+      var calls = 0;
+      final network = DiagnosticHttp(
+        makeClient: () => MockClient((req) async {
+          calls++;
+          expect(req.url.host, host);
+          return _json({'ok': true});
+        }),
+      );
+      final parts = await SourceProbe(id, network).check(source);
+      final detail = parts.singleWhere((p) => p.step == CheckStep.detail);
+      expect(calls, 1);
+      expect(detail.state, CheckState.ok);
+      expect(detail.count, 1);
+      expect(detail.brief, contains('diretta non provata'));
+      expect(detail.toJson()['lettoreProvato'], isFalse);
+    },
+  );
+
   test('Un forum che segue il rinvio da JavaScript riceve solo la destinazione locale ammessa', () async {
     final script = _script.replaceFirst('const browser = new Client();', '''const first = await new Client({followRedirects:false}).get('https://livecamrips.to/nuovi');
       if (first.statusCode !== 303 || first.headers.location !== '/models') throw new Error('Destinazione mancante');
@@ -888,7 +962,12 @@ void main() {
     final network = DiagnosticHttp(
       makeClient: () => MockClient((request) async {
         paths.add(request.url.path);
-        if (request.url.path == '/') return _catalog(request);
+        if (request.url.path == '/') {
+          expect(request.headers['user-agent'], 'Agente-di-prova');
+          expect(request.headers.containsKey('cookie'), isFalse);
+          expect(request.headers.containsKey('referer'), isFalse);
+          return _catalog(request);
+        }
         return http.Response(
           '<html>...</html>',
           403,
@@ -935,6 +1014,46 @@ void main() {
     expect(parts.first.state, CheckState.limited);
     expect(parts.skip(1).every((p) => p.state == CheckState.skipped), isTrue);
   });
+
+  test('146: la diagnosi si presenta come l’app, anche se la fonte non si dichiara', () async {
+    final senzaIntestazioni = _script.replaceFirst(
+      RegExp(r'  getHeaders\(\).*\n'),
+      '',
+    );
+    expect(senzaIntestazioni, isNot(contains('Agente-di-prova')));
+    for (final (js, agenteHome) in [
+      (_script, 'Agente-di-prova'),
+      (senzaIntestazioni, defaultUserAgent),
+    ]) {
+      final agenti = <String?>[];
+      final network = DiagnosticHttp(
+        // Come i siti reali: 403 a chi non si dichiara.
+        makeClient: () => MockClient((request) async {
+          final agente = request.headers['user-agent'];
+          agenti.add(agente);
+          if (agente != null && agente.isNotEmpty) return _catalog(request);
+          return http.Response(
+            '<html>...</html>',
+            403,
+            headers: {'cf-mitigated': 'challenge'},
+          );
+        }),
+      );
+      final parts = await SourceProbe(
+        _id,
+        network,
+      ).check(_source(js), compareHome: true);
+      expect(parts.take(2).map((p) => p.step), [
+        CheckStep.home,
+        CheckStep.popular,
+      ]);
+      expect(parts.every((p) => p.state == CheckState.ok), isTrue);
+      expect(agenti.first, agenteHome);
+      // Le letture della fonte di prova non indicano alcuna identità.
+      expect(agenti.skip(1).toSet(), {defaultUserAgent});
+    }
+  });
+
   test(
     'Dopo un 503 di GitHub riprova da solo e conferma solo la creazione',
     () async {

@@ -19,6 +19,21 @@ final _notVideo = RegExp(
   caseSensitive: false,
 );
 
+// I messaggi memorizzati prima del nuovo parser possono contenere
+// ancora www o la porta HTTPS standard. Non cambiare altri host o percorsi.
+final _bunkrAddress = RegExp(
+  r'^https://(?:www\.)?(bunkr\.[a-z]+)(?::443)?(?=/[afv]/)',
+  caseSensitive: false,
+);
+
+String _canonicalForumUrl(String url) {
+  final address = _bunkrAddress.firstMatch(url);
+  if (address == null) return url;
+  final host = address[1]!.toLowerCase();
+  if (!isForumBunkrHost(host)) return url;
+  return 'https://$host${url.substring(address.end)}';
+}
+
 bool socialForumConfirmation(Uri uri) =>
     uri.scheme == 'https' &&
     uri.host == 'forums.socialmediagirls.com' &&
@@ -30,12 +45,13 @@ MForumBlock? socialForumMedia(String url, {String? title, String? thumbnail}) {
   if (url.length > 2048 || _notVideo.hasMatch((title ?? '').trim())) {
     return null;
   }
-  final match = _socialPlayer.firstMatch(url);
+  final canonical = _canonicalForumUrl(url);
+  final match = _socialPlayer.firstMatch(canonical);
   if (match == null || _notVideo.hasMatch(match[3]!)) return null;
   final host = match[1]!;
   final type = match[2]!;
   final code = match[3]!;
-  final folder = gofileForumPath(socialMediaGirlsSourceId, url);
+  final folder = gofileForumPath(socialMediaGirlsSourceId, canonical);
   String name;
   String path = type;
   if (folder != null) {

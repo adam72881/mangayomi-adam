@@ -85,6 +85,7 @@ enum CheckStep {
 enum CheckState {
   ok('OK'),
   empty('Elenco vuoto'),
+  partialEmpty('Nessun episodio nelle pagine esaminate, elenco parziale'),
   login('Accesso richiesto'),
   age('Verifica dell’età richiesta'),
   challenge('Verifica Cloudflare indicata dal server'),
@@ -117,6 +118,7 @@ enum CheckState {
   const CheckState(this.label);
   final String label;
   bool get note => const {
+    partialEmpty,
     skipped,
     budget,
     manual,
@@ -213,6 +215,7 @@ class CheckPart {
     this.ms,
     this.requests = const [],
     this.excluded = 0,
+    this.liveCardOnly = false,
   });
   final CheckStep step;
   final CheckState state;
@@ -221,6 +224,7 @@ class CheckPart {
   final int? ms;
   final List<RequestFact> requests;
   final int excluded;
+  final bool liveCardOnly;
 
   String get brief {
     final httpCodes = requests
@@ -235,6 +239,7 @@ class CheckPart {
           step == CheckStep.detail &&
           requests.isEmpty)
         'dati già disponibili',
+      if (liveCardOnly) 'diretta non provata',
     ].join(' · ');
   }
 
@@ -248,6 +253,7 @@ class CheckPart {
     'rigaJS': ?line,
     'ms': ?ms,
     if (excluded > 0) 'escluse': excluded,
+    if (liveCardOnly) 'lettoreProvato': false,
     if (requests.isNotEmpty) 'richieste': requests,
   };
 }

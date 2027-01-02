@@ -366,6 +366,72 @@ Client.prototype.post = async (url, headers, body) => {
     },
   );
 
+  test(
+    '146 v2: distinguere un file Bunkr dal suo album senza aprire i link',
+    () async {
+      const path = '/threads/prova.7801/';
+      final service = _provider(r'''
+let calls = 0;
+Client.prototype.get = async url => {
+  calls++;
+  if (url !== FORUM + '/threads/prova.7801/') throw Error('Lettura esterna non ammessa');
+  return {statusCode: 200, body: `<html data-template="thread_view" data-logged-in="false">
+  <body><article class="message--post" id="js-post-901"><article class="message-body"><div class="bbWrapper">
+    <div class="bbCodeBlock--unfurl">
+    <a href="https://bunkr.cr/">Bunkr</a>
+    <a href="https://www.bunkr.cr/v/ProvaVideo">Collegamento</a>
+    </div>
+    <a href="https://www.bunkr.cr/f/ProvaVideo/">Replica</a>
+    <a href="https://www.bunkr.cr:443/a/ProvaAlbum">Raccolta</a>
+    <a href="https://www.bunkr.cr/f/Archivio.zip">Archivio</a>
+    <a href="https://www.bunkr.cr/i/Immagine">Foto</a>
+    <a href="https://www.bunkr.cr/f/Foto">Esempio.jpg</a>
+    <a href="https://www.bunkr.cr.example.org/f/NonValido">Bunkr</a>
+    <a href="https://www.bunkr.cr:8443/v/NonValido">Porta diversa</a>
+    <a href="https://www.bunkr.cr/f/NonValido?session=demo">Pagina</a>
+    <a href="/goto/link-confirmation/">https://bunkr.cr/f/DaConfermare</a>
+    <div hidden><a href="https://bunkr.cr/f/NonVisibile">Non visibile</a></div>
+    <a href="https://media.example.org/guarda">
+      <video controls><source src="https://media.example.org/film.mp4" type="video/mp4"></video>
+    </a>
+    <a href="https://media.example.org/prova.mp4#t=1.5">Collegamento</a>
+    <a href="https://media.example.org/guarda"><video src="https://altro.example.org/x.mp4"></video></a>
+    <a href="https://media.example.org/file.mp4?session=demo">Solo link</a>
+  </div></article></article></body></html>`};
+};
+''');
+      final detail = await service.getDetail(path);
+      final episodes = detail.episodePage!.episodes;
+      final page = (await service.getForumPosts(path, 1, null))!;
+      final blocks = page.posts.expand((post) => post.blocks).toList();
+      final videos = blocks.where((block) => block.isVideo);
+      final album = blocks.singleWhere((block) => block.type == 'folder');
+      expect(videos, hasLength(3));
+      expect(videos.map((b) => b.url).toSet(), {
+        'https://bunkr.cr/f/ProvaVideo',
+        'https://media.example.org/film.mp4',
+        'https://media.example.org/prova.mp4',
+      });
+      expect(album.url, 'https://bunkr.cr/a/ProvaAlbum');
+      expect(album.episodeId, 'folder:Bunkr:a:ProvaAlbum');
+      expect(episodes, hasLength(4));
+      for (final block in [...videos, album]) {
+        final row = episodes.singleWhere((ep) => ep.url == block.url);
+        expect(row.kind, block.type);
+        expect(row.id, block.episodeId);
+      }
+      expect(
+        blocks.any(
+          (block) =>
+              block.type == 'link' &&
+              block.url == '$_base/goto/link-confirmation/',
+        ),
+        isTrue,
+      );
+      expect(service.runtime.evaluate('calls').stringResult, '1');
+    },
+  );
+
   test('144: da schede con logo e link visibili agli stessi episodi, senza altre richieste', () async {
     const thread = '/threads/prova.801/';
     final js = _provider(r'''

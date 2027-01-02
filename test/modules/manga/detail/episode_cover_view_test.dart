@@ -418,10 +418,25 @@ void main() {
       'folder:Gofile:d:Demo',
     );
     expect(socialForumMedia('https://bunkr.pk/f/Demo')?.isVideo, isTrue);
+    final alias = socialForumMedia('https://www.bunkr.cr/v/ProvaVideo/');
+    expect(alias?.isVideo, isTrue);
+    expect(alias?.url, 'https://bunkr.cr/f/ProvaVideo');
+    expect(alias?.episodeId, alias?.url);
+    final album = socialForumMedia('https://www.bunkr.cr:443/a/ProvaAlbum');
+    expect(album?.type, 'folder');
+    expect(album?.url, 'https://bunkr.cr/a/ProvaAlbum');
+    expect(album?.episodeId, 'folder:Bunkr:a:ProvaAlbum');
     for (final other in [
       confirm,
       '$film?token=prova',
       'https://fake.turbo.cr/embed/Film',
+      'https://www.bunkr.cr/f/Archivio.zip',
+      'https://www.bunkr.cr/i/Immagine',
+      'https://www.bunkr.cr/f/Prova?session=demo',
+      'https://www.bunkr.cr:8443/a/Prova',
+      'https://www.bunkr.cr.example.org/f/Prova',
+      'https://www.bunkr.cr@media.example.org/f/Prova',
+      'https://www.bunkr.example/f/Prova',
       'https://filester.me/f/Album',
       'https://filester.me/d/archivio.zip',
       'https://gofile.io/d/Demo#segreto',

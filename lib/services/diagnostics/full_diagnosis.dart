@@ -143,6 +143,7 @@ class FullDiagnosis extends ChangeNotifier {
         'schema': 1,
         'app': appVersionName,
         'build': appBuildNumber,
+        'variante': appBuildVariant,
         'api': appApiVersion,
         'sistema': Platform.operatingSystem,
         'versioneSistema': ?systemVersion,

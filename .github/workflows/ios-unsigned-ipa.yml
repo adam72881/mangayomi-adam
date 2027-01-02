@@ -153,7 +153,8 @@ jobs:
           /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Info.plist" | tee /tmp/short-version.txt
           /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Info.plist" | tee /tmp/build-version.txt
           grep -qx 'com.kodjodevf.mangayomi' /tmp/bundle-id.txt
-          grep -qx 'Mangayomi' /tmp/display-name.txt
+          # Il nome può indicare la variante, per esempio «Mangayomi 146 v1».
+          grep -Eqx 'Mangayomi( [0-9]+ v[0-9]+)?' /tmp/display-name.txt
           mkdir -p build/ios/iphoneos/Payload
           rm -rf build/ios/iphoneos/Payload/Runner.app
           mv "$APP" build/ios/iphoneos/Payload/Runner.app
@@ -211,7 +212,7 @@ jobs:
               assert pacchetto.testzip() is None
               dati = plistlib.loads(pacchetto.read('Payload/Runner.app/Info.plist'))
           assert dati['CFBundleIdentifier'] == 'com.kodjodevf.mangayomi'
-          assert dati['CFBundleDisplayName'] == 'Mangayomi'
+          assert re.fullmatch(r'Mangayomi( \d+ v\d+)?', dati['CFBundleDisplayName'])
           versione = dati['CFBundleShortVersionString']
           build = str(dati['CFBundleVersion'])
           minimo = dati['MinimumOSVersion']

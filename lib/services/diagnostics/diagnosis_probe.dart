@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show Platform;
 import 'dart:isolate';
 
 import 'package:flutter_qjs/flutter_qjs.dart';
@@ -240,6 +241,7 @@ class SourceProbe {
         }
       }
     }
+    headers.putIfAbsent('user-agent', _defaultAgent);
     for (int redirects = 0; ; redirects++) {
       if (_calls >= _requestLimit) {
         _stop = CheckState.budget;
@@ -305,7 +307,11 @@ class SourceProbe {
     }
   }
 
-  Future<CheckState> _part(CheckStep step, Future<int?> Function() run) async {
+  Future<CheckState> _part(
+    CheckStep step,
+    Future<int?> Function() run, {
+    bool Function()? partialList,
+  }) async {
     final start = _watch.elapsedMilliseconds;
     final first = network.facts.length;
     final before = _excluded;
@@ -319,7 +325,11 @@ class SourceProbe {
     int? line;
     try {
       count = await run().timeout(const Duration(seconds: 12));
-      if (count == 0 && step != CheckStep.filters) state = CheckState.empty;
+      if (count == 0 && step != CheckStep.filters) {
+        state = partialList?.call() == true
+            ? CheckState.partialEmpty
+            : CheckState.empty;
+      }
     } catch (error) {
       state = _scriptFailure(error);
       line = parseJsErrorLocation(error.toString()).line;
@@ -360,6 +370,10 @@ class SourceProbe {
         ms: _watch.elapsedMilliseconds - start,
         requests: events,
         excluded: excluded,
+        liveCardOnly:
+            step == CheckStep.detail &&
+            site.slug == 'stripchat' &&
+            state == CheckState.ok,
       ),
     );
     return state;
@@ -368,11 +382,18 @@ class SourceProbe {
   /// Per le fonti segnalate, una risposta della pagina iniziale e quella
   /// di Popolari sono misure distinte. Nessun dato o cookie passa da una
   /// all'altra. Non simula Chrome e non tenta di superare una verifica.
-  Future<void> _checkHome() async {
+  ///
+  /// Questi siti rifiutano con 403 una richiesta priva di user agent, anche
+  /// quando l'estensione funziona. La pagina va quindi letta con quello che
+  /// la fonte dichiara e invia davvero, altrimenti il rapporto segnalerebbe
+  /// un blocco inesistente e salterebbe tutte le fasi successive.
+  Future<void> _checkHome(String userAgent) async {
     final uri = Uri.https(site.hosts.first, '/');
     _lastStart = _watch.elapsedMilliseconds;
     _calls++;
-    final request = http.Request('GET', uri)..headers['Accept'] = 'text/html';
+    final request = http.Request('GET', uri)
+      ..headers['Accept'] = 'text/html'
+      ..headers['User-Agent'] = userAgent;
     await network.read(request);
     if (network.closed) return;
     final evidence = network.facts.last;
@@ -385,6 +406,30 @@ class SourceProbe {
       ),
     );
     if (evidence.state.stopsRequests) _stop = evidence.state;
+  }
+
+  /// Come nelle letture vere, una fonte che non si dichiara usa l'identità
+  /// predefinita dell'app. Senza, molti siti rispondono 403 e il rapporto
+  /// indicherebbe un blocco che l'estensione non incontra.
+  static String _defaultAgent() =>
+      sourceDefaultUserAgent(null, isIOS: Platform.isIOS);
+
+  /// Lo user agent pubblico della fonte, mai altre sue intestazioni.
+  static String? _declaredAgent(JsExtensionService runtime) {
+    try {
+      for (final entry in runtime.getHeaders().entries) {
+        final value = entry.value.trim();
+        if (entry.key.toLowerCase() == 'user-agent' &&
+            value.isNotEmpty &&
+            value.length <= 512 &&
+            !value.contains(RegExp(r'[\r\n]'))) {
+          return value;
+        }
+      }
+    } catch (_) {
+      // Una fonte può non dichiarare intestazioni comuni.
+    }
+    return null;
   }
 
   Future<List<CheckPart>> check(
@@ -407,7 +452,7 @@ class SourceProbe {
       }
       if (compareHome &&
           const {'livecamrips', 'iwara', 'xchina'}.contains(site.slug)) {
-        await _checkHome();
+        await _checkHome(_declaredAgent(runtime) ?? _defaultAgent());
         if (_stop != null || network.closed) {
           for (final phase in [
             CheckStep.popular,
@@ -441,6 +486,7 @@ class SourceProbe {
             firstLink != null &&
             _stop == null &&
             _calls < maxCalls) {
+          var incomplete = false;
           await _part(CheckStep.detail, () async {
             final detail = await runtime.getDetail(firstLink!);
             // Il titolo può essere ereditato dall'elenco, e le fonti a
@@ -448,6 +494,16 @@ class SourceProbe {
             // Come nella scheda: la pagina inclusa sostituisce l'elenco
             // classico. Non contare due volte le righe né chiamare il player.
             final page = detail.episodePage;
+            // Una sonda senza lettore non può dichiarare vuote le pagine
+            // non lette. Non seguire cursori né fare ulteriori richieste.
+            if (page != null) {
+              final done = page.pagesDone;
+              final total = page.pagesTotal;
+              incomplete =
+                  page.hasNextPage ||
+                  page.partial ||
+                  (done != null && total != null && done >= 0 && done < total);
+            }
             final rows =
                 (page?.episodes ?? detail.chapters)
                     ?.where((item) => (item.url ?? '').trim().isNotEmpty)
@@ -465,7 +521,7 @@ class SourceProbe {
             // Una scheda di soli metadati non dichiara il numero di episodi.
             // Una pagina esplicita e vuota, invece, va segnalata come tale.
             return page != null || rows > 0 ? rows : null;
-          });
+          }, partialList: () => incomplete);
         } else {
           _parts.add(const CheckPart(CheckStep.detail, CheckState.skipped));
         }
